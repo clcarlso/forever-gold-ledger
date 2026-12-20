@@ -60,6 +60,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | Command | Does |
 | --- | --- |
 | `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
+| `/help [command]` | One example per command, a pick list for each command's card, and a Try it button that runs it (or opens the form for it) |
 | `/search` | Pop-up form: type an item name (and quantity), pick from the matches, see its price |
 | `/ping` | Database, provider and data freshness |
 | `/price item quantity` | Walks the book for the exact quantity; says whether the price is cheap, normal or pricey against the last 30 days, with a trend chart; shows supply and data age, plus the order book (units per price, 🧱 walls), the spread between the cheapest listing and the typical price, and competition (listings near the cheapest, undercuts since the last scan) |
@@ -93,7 +94,7 @@ After each hourly market download (in the bot with PGlite, or in `pnpm worker` w
 
 ### Buttons, menus and forms
 
-Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns new commands (`/menu`, `/search`, `/watch`, `/alerts`).
+Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns new commands (`/menu`, `/search`, `/help`, `/watch`, `/alerts`, `/timing`, `/backtest`).
 
 - **Every reply** ends with a row of "what next" buttons (for example, after /sell: Profit, Portfolio, Deals, Menu). They are set in one place, `packages/commands/src/next-steps.ts`.
 - **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
