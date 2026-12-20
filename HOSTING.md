@@ -13,7 +13,78 @@ backup, restarts any of them that crash, and comes back by itself after a reboot
 | `backup` | `pg_dump` once a day into `./backups`, keeping the newest 14. |
 | `web` | Optional dashboard (`--profile dashboard`). Off by default. |
 
-## Option A: an always-on Windows PC (free)
+Commands below that start with `docker compose` run in the repo folder: `/opt/forever-gold-ledger`
+on a server, or the repo folder in PowerShell on a PC.
+
+## Option A: a small Linux server (about $5 to $12 a month)
+
+Any Ubuntu 24.04 VPS with **at least 2 GB of RAM** works (4 GB builds faster). The bot only makes
+outbound connections, so it needs no domain and no open ports. A US location is a little closer to
+Blizzard's US API, but anywhere works.
+
+### 1. Rent the server
+
+Create an Ubuntu 24.04 server at the provider you picked and add your SSH key when it asks (on Windows,
+`ssh-keygen` in PowerShell makes one; paste the contents of `C:\Users\<you>\.ssh\id_ed25519.pub`).
+Note the server's IP address. Check you can log in: `ssh root@<server ip>`.
+
+### 2. Run the setup script on the server
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/clcarlso/forever-gold-ledger/main/deploy/setup-ubuntu.sh | bash
+```
+
+It installs Docker, adds 2 GB of swap, turns on the firewall (SSH only) and automatic security
+updates, and clones the repo into `/opt/forever-gold-ledger`.
+
+### 3. Copy your `.env` up (from the PC)
+
+First add two lines to the `.env` on your PC:
+
+```
+POSTGRES_PASSWORD=<any long random string>
+DISCORD_ALLOWED_GUILD_IDS=<your server id>
+```
+
+The image runs in production mode, which refuses to start without a guild allowlist. Keep
+`DATABASE_URL=pglite://...` as it is: Docker replaces it with the Postgres address. Then, in
+PowerShell in the repo folder:
+
+```powershell
+scp .env root@<server ip>:/opt/forever-gold-ledger/.env
+```
+
+Secrets only travel over SSH this way; never paste them into chat.
+
+### 4. Stop the bot on the PC and copy your data up
+
+Stop `pnpm bot` on the PC (Ctrl+C) so the PGlite folder is not in use, then:
+
+```powershell
+scp -r .data\pglite root@<server ip>:/opt/forever-gold-ledger/pglite-import
+```
+
+### 5. Start the stack and import the data (on the server)
+
+```bash
+cd /opt/forever-gold-ledger
+docker compose up -d --build db migrate          # first build takes a few minutes
+chmod -R a+rwX pglite-import
+docker compose run --rm --no-deps -v ./pglite-import:/import migrate pnpm db:copy --from pglite:///import
+docker compose up -d                             # bot, worker, backup
+docker compose ps                                # db, bot, worker, backup "Up"; migrate "Exited (0)"
+docker compose logs --tail 30 bot
+```
+
+`db:copy` prints each table and its row count. Try a few commands in Discord, then delete
+`pglite-import` on the server. Keep `.data\pglite` on the PC for a while as a fallback, and don't run
+`pnpm bot` on the PC again: two copies of the bot would both answer.
+
+To update later: `cd /opt/forever-gold-ledger && git pull && docker compose up -d --build`.
+To keep a copy of the backups on your PC: `scp -r root@<server ip>:/opt/forever-gold-ledger/backups .`
+
+## Option B: an always-on Windows PC (free)
+
 
 ### 1. Install Docker Desktop
 
@@ -93,11 +164,3 @@ docker compose stop bot worker
 docker compose exec backup pg_restore -d fgl --clean --if-exists /backups/fgl-20261220-1943.dump
 docker compose start bot worker
 ```
-
-## Option B: a small Linux server
-
-The same files run unchanged on any Linux VPS with Docker (Ubuntu 24.04: `curl -fsSL https://get.docker.com | sh`).
-The bot only makes outbound connections, so no ports need opening; Postgres stays bound to the server's
-own localhost. Copy the repo and `.env` over, run `docker compose up -d --build`, and to move data
-from the PC, restore the newest dump from `backups` as above. 1 GB of RAM is too tight for the build;
-pick 2 GB or more.

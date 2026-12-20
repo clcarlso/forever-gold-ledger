@@ -6,3 +6,4 @@ backups
 .env
 *.zip
 .git
+pglite-import
