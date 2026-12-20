@@ -197,7 +197,7 @@ export const COMMANDS: CommandSpec[] = [
       {
         name: "character",
         description: "Load your character, professions and recipes from Blizzard",
-        options: [{ name: "name", description: "First name and surname, e.g. Sigrid Sarkova", type: "string", required: true }],
+        options: [{ name: "name", description: "First name and surname, e.g. Aria Stonefield", type: "string", required: true }],
       },
       {
         name: "learn",

@@ -63,7 +63,7 @@ describe("per-user auction house and the settings panel", () => {
     };
     const characters: CharacterSource = {
       fetchCharacter: async () =>
-        parseCharacter("korvik-sarkova", { name: "Korvik", surname: "Sarkova", level: 23, faction: { type: "ALLIANCE" }, ruleset: { name: "PvP" }, character_class: { name: "Warrior" } }, {}),
+        parseCharacter("bram-stonefield", { name: "Bram", surname: "Stonefield", level: 23, faction: { type: "ALLIANCE" }, ruleset: { name: "PvP" }, character_class: { name: "Warrior" } }, {}),
     };
     env = {
       db: h.db,
@@ -122,14 +122,14 @@ describe("per-user auction house and the settings panel", () => {
     const r = updated(
       await handleComponent(
         env,
-        click("fgl:settings:modal", "form-user", { fields: { house: "us-normal-horde", character: "Korvik Sarkova", cash: "20g", reserve: "25", target_roi: "20" } }),
+        click("fgl:settings:modal", "form-user", { fields: { house: "us-normal-horde", character: "Bram Stonefield", cash: "20g", reserve: "25", target_roi: "20" } }),
       ),
     );
     const out = renderText(r);
-    expect(out).toMatch(/Saved: loaded Korvik Sarkova from Blizzard, updated trading rules, set cash to 20g/);
+    expect(out).toMatch(/Saved: loaded Bram Stonefield from Blizzard, updated trading rules, set cash to 20g/);
     expect(out).toMatch(/Reserve 25.0%/);
-    expect(out).toMatch(/Korvik Sarkova trades on \*\*PvP Alliance US\*\*/);
-    // Korvik is PvP Alliance: the panel offers his house in one tap.
+    expect(out).toMatch(/Bram Stonefield trades on \*\*PvP Alliance US\*\*/);
+    // Bram is PvP Alliance: the panel offers his house in one tap.
     const use = r.controls![1]!.find((b) => b.id === "fgl:settings:use-character-house");
     expect(use && use.kind === "button" && use.label).toBe("Use PvP Alliance");
     const after = renderText(updated(await handleComponent(env, click("fgl:settings:use-character-house", "form-user"))));
