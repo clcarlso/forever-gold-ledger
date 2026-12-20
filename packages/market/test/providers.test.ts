@@ -313,7 +313,7 @@ describe("Umbral Market", () => {
 
   it("finds Normal Horde US as set B, house 114, and skips empty sets", () => {
     expect(findUmbralHouse(HOUSES, market)).toEqual({ set: "B", faction: "horde", houseId: 114 });
-    expect(findUmbralHouse(HOUSES, { ...market, ruleset: "hardcore" })).toBeNull();
+    expect(findUmbralHouse(HOUSES, { ...market, ruleset: "rppvp" })).toBeNull();
   });
 
   it("reads our house from /item and ignores the others", () => {
@@ -406,6 +406,24 @@ describe("AHPrice batch mode", () => {
     expect(log).toHaveLength(2);
     t += 61 * 60_000;
     expect(await p.items(market, [2840])).toEqual([]);
+  });
+
+  it("keeps one table per auction house and never answers one house from another", async () => {
+    const urls: string[] = [];
+    const f = (async (url: string | URL) => {
+      urls.push(String(url));
+      return new Response(CSV);
+    }) as typeof fetch;
+    const p = new AhpriceProvider({ batchEveryMinutes: 15, now: () => now, fetch: f });
+    const pvp: LiveMarket = { ...market, ruleset: "pvp", faction: "alliance", houseId: 110, rulesetId: 1, key: "us-pvp-alliance" };
+    await p.refreshBatch(market);
+    expect(await p.items(pvp, [2840])).toEqual([]);
+    expect(await p.marketSummary!(pvp)).toEqual([]);
+    await p.refreshBatch(pvp);
+    expect(new URL(urls[1]!).search).toBe("?realm=us-pvp-alliance&faction=alliance");
+    expect((await p.marketSummary!(pvp)).every((o) => o.marketKey === "us-pvp-alliance")).toBe(true);
+    expect((await p.marketSummary!(market)).every((o) => o.marketKey === "us-normal-horde")).toBe(true);
+    expect(p.loadedMarkets.sort()).toEqual(["us-normal-horde", "us-pvp-alliance"]);
   });
 
   it("keeps the previous download when a refresh fails", async () => {

@@ -75,7 +75,7 @@ describe("ingestion and freshness (MKT-01, MKT-06)", () => {
       listings: [],
     };
     await expect(ingestSnapshot(h.db, market, base, 30)).rejects.toThrow(MarketValidationError);
-    await expect(ingestSnapshot(h.db, market, { ...base, market: { ...base.market, faction: "horde", ruleset: "hardcore" } }, 30)).rejects.toThrow(MarketValidationError);
+    await expect(ingestSnapshot(h.db, market, { ...base, market: { ...base.market, faction: "horde", ruleset: "pvp" } }, 30)).rejects.toThrow(MarketValidationError);
     await expect(ingestSnapshot(h.db, market, { ...base, market: { ...base.market, faction: "horde", houseId: 2 } }, 30)).rejects.toThrow(MarketValidationError);
   });
 

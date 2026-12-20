@@ -176,6 +176,12 @@ export const characters = pgTable("characters", {
   className: text("class_name").notNull().default("warrior"),
   professions: jsonb("professions").$type<Record<string, number>>().notNull().default({ mining: 150, blacksmithing: 150 }),
   knownRecipeIds: jsonb("known_recipe_ids").$type<number[]>().notNull().default([]),
+  /** Blizzard profile slug ("sigrid-sarkova") when synced from the Profile API; null = entered by hand. */
+  blizzardSlug: text("blizzard_slug"),
+  race: text("race"),
+  faction: text("faction"),
+  ruleset: text("ruleset"),
+  syncedAt: ts("synced_at"),
   active: boolean("active").notNull().default(true),
 });
 

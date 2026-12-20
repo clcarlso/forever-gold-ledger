@@ -49,9 +49,12 @@ export function cid(action: Action, ...args: (string | number | undefined)[]): s
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po"]);
+
+/** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
   const [prefix, action, ...args] = id.split(":");
-  if (prefix !== ID_PREFIX || !action) return null;
+  if (prefix !== ID_PREFIX || !action || !ACTIONS.has(action)) return null;
   return { action: action as Action, args };
 }
 

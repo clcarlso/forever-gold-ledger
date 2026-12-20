@@ -9,3 +9,4 @@ export * from "./service";
 export * from "./observation";
 export * from "./providers";
 export * from "./catalog";
+export * from "./character";

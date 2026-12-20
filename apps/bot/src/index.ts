@@ -4,10 +4,11 @@
  * channel permissions for P0.
  */
 import { Client, Events, GatewayIntentBits, type Interaction } from "discord.js";
-import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand } from "@fgl/commands";
-import { handleComponent } from "./components";
-import { EPHEMERAL, invocationFromInteraction, toDiscordModal, toDiscordReply } from "./discord";
-import { ingestInBot, startHourlyIngest } from "./ingest-schedule";
+import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand, handleComponent, syncCharacters } from "@fgl/commands";
+import { selectedMarkets } from "@fgl/market";
+import { handleQuickAction, isQuickAction } from "./components";
+import { EPHEMERAL, invocationFromInteraction, modalFields, toDiscordModal, toDiscordReply } from "./discord";
+import { ingestInBot, ingestOne, startHourlyIngest } from "./ingest-schedule";
 import { log } from "./log";
 
 const { env, commandEnv, handle } = await createRuntime();
@@ -25,9 +26,12 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 client.once(Events.ClientReady, (c) => {
   log("info", "ready", { user: c.user.tag, guilds: c.guilds.cache.size });
   startLiveBatches();
+  startCharacterSync();
   if (ingestInBot(env, commandEnv.market)) {
     log("info", "market ingest runs in the bot", { provider: commandEnv.market.adapter!.provider });
     stopIngest = startHourlyIngest(commandEnv.market, handle.db);
+    // A user switched to a house nobody had picked: download it now instead of at the next :05.
+    commandEnv.onMarketSelected = (m) => void ingestOne(m).catch((err) => log("error", "ingest failed", { error: String(err) }));
   }
 });
 
@@ -37,22 +41,67 @@ let stopIngest: (() => void) | null = null;
 /**
  * Batch providers (AHPrice) are refreshed here, inside the bot, because their
  * answers live only in this process's memory: they are never written to the database.
+ * With several houses in use, each tick downloads the next house in turn, so the
+ * number of calls stays within the provider's limits however many houses are picked.
  */
 let batchTimer: NodeJS.Timeout | null = null;
 function startLiveBatches(): void {
   const providers = commandEnv.market.batchProviders;
   if (!providers.length) return;
   const everyMs = Math.min(...providers.map((p) => p.batchEveryMinutes!)) * 60_000;
+  let turn = 0;
   const run = async () => {
-    const results = await commandEnv.market.refreshLiveBatches(new Date());
-    for (const r of results) log(r.error ? "warn" : "info", "live batch", r);
+    const houses = await selectedMarkets(handle.db, commandEnv.market.descriptor);
+    const m = houses[turn++ % houses.length]!;
+    const results = await commandEnv.market.forMarket(m).refreshLiveBatches(new Date());
+    for (const r of results) log(r.error ? "warn" : "info", "live batch", { market: m.key, ...r });
   };
   void run().catch((err) => log("error", "live batch failed", { error: String(err) }));
   batchTimer = setInterval(() => void run().catch((err) => log("error", "live batch failed", { error: String(err) })), everyMs);
 }
 
+/**
+ * Characters linked with /settings character are reloaded from Blizzard every
+ * hour, so new recipes and skill points show up without typing them in.
+ * Blizzard updates a profile when the player logs out.
+ */
+let characterTimer: NodeJS.Timeout | null = null;
+function startCharacterSync(): void {
+  if (!commandEnv.characters) return;
+  const run = async () => {
+    for (const r of await syncCharacters(commandEnv)) log(r.ok ? "info" : "warn", "character sync", r);
+  };
+  void run().catch((err) => log("error", "character sync failed", { error: String(err) }));
+  characterTimer = setInterval(() => void run().catch((err) => log("error", "character sync failed", { error: String(err) })), 60 * 60_000);
+}
+
 client.on(Events.InteractionCreate, async (interaction: Interaction) => {
   try {
+    if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && isQuickAction(interaction.customId)) {
+      await handleQuickAction(commandEnv, interaction);
+      log("info", "component", { id: interaction.customId, user: interaction.user.id });
+      return;
+    }
+    if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith("fgl:")) {
+      const caller = { discordUserId: interaction.user.id, displayName: interaction.user.username, guildId: interaction.guildId };
+      const result = await handleComponent(commandEnv, {
+        customId: interaction.customId,
+        values: interaction.isStringSelectMenu() ? interaction.values : undefined,
+        fields: interaction.isModalSubmit() ? modalFields(interaction) : undefined,
+        interactionId: interaction.id,
+        caller,
+      });
+      if ("modal" in result) {
+        if (!interaction.isModalSubmit()) await interaction.showModal(toDiscordModal(result.modal));
+        return;
+      }
+      const payload = toDiscordReply(result.update);
+      // Replace the ephemeral panel the click came from; a modal opened elsewhere gets its own reply.
+      if (interaction.isModalSubmit() && !interaction.isFromMessage()) await interaction.reply({ embeds: payload.embeds, components: payload.components, flags: EPHEMERAL });
+      else await interaction.update({ embeds: payload.embeds, components: payload.components, content: payload.content ?? null });
+      log("info", "component", { id: interaction.customId, user: interaction.user.id });
+      return;
+    }
     if (interaction.isAutocomplete()) {
       const caller = { discordUserId: interaction.user.id, guildId: interaction.guildId };
       if (!authorize(commandEnv, caller).ok) return interaction.respond([]);
@@ -64,7 +113,6 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
       if (!kind) return interaction.respond([]);
       return interaction.respond(await autocomplete(commandEnv, kind, String(focused.value)));
     }
-    if (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) return await handleComponent(commandEnv, interaction);
     if (!interaction.isChatInputCommand()) return;
     const spec = findCommand(interaction.commandName);
     const ephemeral = spec?.ephemeral ?? true;
@@ -89,6 +137,7 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
     if (batchTimer) clearInterval(batchTimer);
+    if (characterTimer) clearInterval(characterTimer);
     stopIngest?.();
     await client.destroy();
     await handle.close();

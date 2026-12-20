@@ -14,41 +14,19 @@ export interface Embed {
   footer?: string;
   color?: number;
 }
-export interface Button {
-  kind: "button";
-  /** Interaction id (see interactions.ts). */
-  id: string;
-  label: string;
-  emoji?: string;
-  style?: "primary" | "secondary" | "success" | "danger";
-}
-export interface SelectOption {
-  label: string;
-  value: string;
-  description?: string;
-  emoji?: string;
-}
-export interface Select {
-  kind: "select";
-  id: string;
-  placeholder: string;
-  options: SelectOption[];
-}
-/** One row: up to five buttons, or one select menu. */
-export type ComponentRow = Button[] | [Select];
+/** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
+export type Control =
+  | { kind: "select"; id: string; placeholder: string; options: { label: string; value: string; description?: string; selected?: boolean; emoji?: string }[] }
+  | { kind: "button"; id: string; label: string; style: "primary" | "secondary" | "success" | "danger"; emoji?: string };
 
-export interface ModalInput {
-  id: string;
-  label: string;
-  value?: string;
-  placeholder?: string;
-  required?: boolean;
-}
-/** A pop-up form. A reply that carries one shows only the form. */
-export interface Modal {
+/** A pop-up form. Selects inside a modal need Discord's label component (discord.js 14.23+). */
+export interface ModalSpec {
   id: string;
   title: string;
-  inputs: ModalInput[];
+  fields: (
+    | { kind: "text"; id: string; label: string; value?: string; placeholder?: string; required?: boolean; description?: string }
+    | { kind: "select"; id: string; label: string; description?: string; options: { label: string; value: string; selected?: boolean }[] }
+  )[];
 }
 
 export interface Reply {
@@ -56,9 +34,10 @@ export interface Reply {
   content?: string;
   embeds: Embed[];
   links?: { label: string; url: string }[];
-  /** Buttons and select menus under the embeds (Discord allows five rows with link buttons). */
-  components?: ComponentRow[];
-  modal?: Modal;
+  /** Rows of controls (each inner array is one row; selects take a row alone). */
+  controls?: Control[][];
+  /** A pop-up form to show instead of a message (e.g. /search). */
+  modal?: ModalSpec;
 }
 
 export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };
@@ -126,7 +105,7 @@ export function renderText(reply: Reply): string {
   const out: string[] = [];
   if (reply.modal) {
     out.push(`[form: ${reply.modal.title}]`);
-    for (const i of reply.modal.inputs) out.push(`  ${i.label}${i.value ? ` = ${i.value}` : ""}`);
+    for (const i of reply.modal.fields) out.push(`  ${i.label}${i.kind === "text" && i.value ? ` = ${i.value}` : ""}`);
     return out.join("\n");
   }
   if (reply.content) out.push(reply.content);
@@ -136,10 +115,8 @@ export function renderText(reply: Reply): string {
     for (const f of e.fields ?? []) out.push(`-- ${f.name}\n${f.value}`);
     if (e.footer) out.push(`[${e.footer}]`);
   }
-  for (const row of reply.components ?? []) {
-    const first = row[0];
-    if (first?.kind === "select") out.push(`[menu: ${first.placeholder}] ${first.options.map((o) => o.label).join(" | ")}`);
-    else out.push((row as Button[]).map((b) => `[${b.emoji ? `${b.emoji} ` : ""}${b.label}]`).join(" "));
+  for (const row of reply.controls ?? []) {
+    out.push(row.map((c) => (c.kind === "select" ? `[menu: ${c.placeholder}] ${c.options.map((o) => o.label).join(" | ")}` : `[${c.emoji ? `${c.emoji} ` : ""}${c.label}]`)).join(" "));
   }
   for (const l of reply.links ?? []) out.push(`${l.label}: ${l.url}`);
   out.push(reply.ephemeral ? "(only visible to you)" : "(visible to the channel)");

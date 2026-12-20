@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
-import { NORMAL_HORDE_US, type MarketDescriptor } from "@fgl/core";
-import { jobRuns, type Db } from "@fgl/db";
+import { marketByKey, NORMAL_HORDE_US, type MarketDescriptor } from "@fgl/core";
+import { jobRuns, userPreferences, type Db } from "@fgl/db";
 import {
   assessFreshness,
   DEFAULT_STALE_AFTER_MS,
@@ -88,6 +88,23 @@ export class MarketService {
     this.descriptor = opts.market ?? NORMAL_HORDE_US;
     this.staleAfterMs = opts.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
     this.historyDays = opts.historyDays ?? 7;
+  }
+
+  private readonly others = new Map<string, MarketService>();
+
+  /**
+   * The same sources (Blizzard, live providers) for another auction house.
+   * Each user picks a house in /settings; commands read it through this.
+   */
+  forMarket(market: MarketDescriptor): MarketService {
+    if (market.key === this.descriptor.key) return this;
+    let s = this.others.get(market.key);
+    if (!s) {
+      s = new MarketService(this.db, { ...this.opts, market });
+      s.healthCache = null;
+      this.others.set(market.key, s);
+    }
+    return s;
   }
 
   private healthCache: { at: number; value: ProviderHealth } | null = null;
@@ -314,7 +331,7 @@ export class MarketService {
     const market = await ensureMarket(this.db, this.descriptor);
     const [run] = await this.db
       .insert(jobRuns)
-      .values({ jobName: `ingest:${adapter.provider}`, dedupeKey: now.toISOString(), scheduledFor: now, details: {} })
+      .values({ jobName: `ingest:${adapter.provider}`, dedupeKey: `${this.descriptor.key}@${now.toISOString()}`, scheduledFor: now, details: {} })
       .onConflictDoNothing()
       .returning({ id: jobRuns.id });
     try {
@@ -328,6 +345,21 @@ export class MarketService {
       return { status: "duplicate", snapshotId: null, listings: 0, items: 0, skipped: 0, error: message };
     }
   }
+}
+
+/**
+ * The auction houses someone looks at: every house picked in /settings plus the
+ * default. The hourly Blizzard download covers only these, so the database
+ * holds listings for houses in use and nothing else.
+ */
+export async function selectedMarkets(db: Db, fallback: MarketDescriptor = NORMAL_HORDE_US): Promise<MarketDescriptor[]> {
+  const rows = await db.selectDistinct({ key: userPreferences.marketKey }).from(userPreferences);
+  const out = [fallback];
+  for (const r of rows) {
+    const m = marketByKey(r.key);
+    if (m && !out.some((x) => x.key === m.key)) out.push(m);
+  }
+  return out;
 }
 
 /** Load the fixture catalog, its history and its current snapshot into the database. */

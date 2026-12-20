@@ -27,7 +27,7 @@ afterAll(() => h.close());
 
 const caller = { discordUserId: "clicker", displayName: "Clicker", guildId: "guild-1" };
 const ev = (customId: string, extra: Partial<ComponentEvent> = {}): ComponentEvent => ({ customId, interactionId: `c-${++seq}`, caller, ...extra });
-const ids = (r: Reply) => (r.components ?? []).flat().map((c) => c.id);
+const ids = (r: Reply) => (r.controls ?? []).flat().map((c) => c.id);
 
 describe("interaction ids", () => {
   it("round-trip and fit Discord's 100-character limit", () => {
@@ -55,7 +55,7 @@ describe("menu and search", () => {
 
   it("a search with several matches offers a pick list, and picking shows the price", async () => {
     const found = await interact(env, ev(cid("sF"), { fields: { query: "bar", quantity: "20" } }));
-    const select = found.components?.[0]?.[0];
+    const select = found.controls?.[0]?.[0];
     expect(select?.kind).toBe("select");
     expect(select?.id).toBe(cid("pk", 20));
     const picked = await interact(env, ev(cid("pk", 20), { values: ["2840"] }));
@@ -73,12 +73,12 @@ describe("menu and search", () => {
 describe("price card", () => {
   it("changes quantity through a form and records a buy prefilled from the quote", async () => {
     const form = formFor(cid("pq", 2840, 5));
-    expect(form?.inputs[0]).toMatchObject({ id: "quantity", value: "5" });
+    expect(form?.fields[0]).toMatchObject({ id: "quantity", value: "5" });
     const r = await interact(env, ev(form!.id, { fields: { quantity: "55" } }));
     expect(renderText(r)).toContain("**77s 66c** total");
     const buyId = ids(r).find((i) => i.startsWith("fgl:b:"))!;
     const buyForm = formFor(buyId)!;
-    expect(buyForm.inputs.map((i) => i.value)).toEqual(["55", "1s 42c", undefined]);
+    expect(buyForm.fields.map((i) => (i.kind === "text" ? i.value : undefined))).toEqual(["55", "1s 42c", undefined]);
     const bought = await interact(env, ev(buyForm.id, { fields: { quantity: "55", price: "1s 42c", notes: "" } }));
     expect(renderText(bought)).toMatch(/Bought 55 × Copper Bar/);
   });
@@ -91,12 +91,12 @@ describe("price card", () => {
 describe("deals and portfolio", () => {
   it("records a deal picked from the menu, once per submission", async () => {
     const deals = await interact(env, ev(cid("m", "deals")));
-    const select = deals.components?.[0]?.[0];
+    const select = deals.controls?.[0]?.[0];
     expect(select?.kind === "select" && select.id).toBe(cid("db"));
     const value = select?.kind === "select" ? select.options[0]!.value : "";
     const form = formFor(cid("db"), [value])!;
     expect(form.title).toBe("Record a purchase");
-    const submit = ev(form.id, { fields: { quantity: form.inputs[0]!.value!, price: form.inputs[1]!.value! } });
+    const submit = ev(form.id, { fields: { quantity: (form.fields[0] as { value?: string }).value!, price: (form.fields[1] as { value?: string }).value! } });
     expect(renderText(await interact(env, submit))).toMatch(/🛒 Bought/);
     expect(renderText(await interact(env, submit))).toMatch(/already recorded/);
   });
@@ -109,10 +109,10 @@ describe("deals and portfolio", () => {
 
   it("portfolio offers sell and list menus for what you hold", async () => {
     const p = await interact(env, ev(cid("po")));
-    const menus = (p.components ?? []).map((row) => row[0]).filter((c) => c?.kind === "select").map((c) => c!.id);
+    const menus = (p.controls ?? []).map((row) => row[0]).filter((c) => c?.kind === "select").map((c) => c!.id);
     expect(menus).toEqual([cid("sp"), cid("lp")]);
     const sellForm = formFor(cid("sp"), ["2840:10:0"])!;
-    expect(sellForm.inputs.map((i) => i.value)).toEqual(["10", undefined]);
+    expect(sellForm.fields.map((i) => (i.kind === "text" ? i.value : undefined))).toEqual(["10", undefined]);
     const listed = await interact(env, ev(formFor(cid("lp"), ["2840:10:0"])!.id, { fields: { quantity: "10", price: "2s", deposit: "" } }));
     expect(renderText(listed)).toMatch(/Listed 10 × Copper Bar/);
     const sold = await interact(env, ev(sellForm.id, { fields: { quantity: "10", price: "2s" } }));

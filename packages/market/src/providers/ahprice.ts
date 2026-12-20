@@ -24,9 +24,9 @@ export interface AhpriceConfig extends LiveProviderConfig {
 export class AhpriceProvider extends BaseLiveProvider {
   readonly policy = PROVIDER_POLICIES.ahprice;
   readonly batchEveryMinutes: number;
-  private table = new Map<number, ItemObservation>();
-  private tableAt: Date | null = null;
-  private lastBatch: { at: Date; priced: number; error?: string } | null = null;
+  /** One downloaded table per auction house (market key), each kept at most an hour. */
+  private tables = new Map<string, { rows: Map<number, ItemObservation>; at: Date }>();
+  private lastBatch: { at: Date; priced: number; market: string; error?: string } | null = null;
 
   /** Present only in batch mode: lets /deals, /invest and valuations read the whole table. */
   readonly marketSummary?: (m: LiveMarket) => Promise<ItemObservation[]>;
@@ -34,7 +34,7 @@ export class AhpriceProvider extends BaseLiveProvider {
   constructor(cfg: AhpriceConfig = {}) {
     super(cfg);
     this.batchEveryMinutes = Math.max(0, cfg.batchEveryMinutes ?? 0);
-    if (this.batchEveryMinutes > 0) this.marketSummary = async () => this.tableRows();
+    if (this.batchEveryMinutes > 0) this.marketSummary = async (m) => this.tableRows(m.key);
   }
 
   protected baseUrl(): string {
@@ -70,31 +70,36 @@ export class AhpriceProvider extends BaseLiveProvider {
       const { body } = await this.get(`/api/v1/export/prices.csv?${qs}`, "text", { bypassCache: true });
       const rows = parseAhpriceCsv(String(body), m.key, this.now(), this.attribution());
       if (!rows.length) throw new Error("AHPrice export had no priced items");
-      this.table = new Map(rows.map((o) => [o.itemId, o]));
-      this.tableAt = this.now();
-      this.lastBatch = { at: this.tableAt, priced: rows.length };
+      const at = this.now();
+      this.tables.set(m.key, { rows: new Map(rows.map((o) => [o.itemId, o])), at });
+      this.lastBatch = { at, priced: rows.length, market: m.key };
       return { priced: rows.length, calls: 1 };
     } catch (err) {
-      this.lastBatch = { at: this.now(), priced: 0, error: err instanceof Error ? err.message : String(err) };
+      this.lastBatch = { at: this.now(), priced: 0, market: m.key, error: err instanceof Error ? err.message : String(err) };
       throw err;
     }
   }
 
   /** The batch table, if it is still within AHPrice's retention window (we keep answers at most an hour). */
-  private tableRows(): ItemObservation[] {
-    if (!this.tableAt) return [];
-    if (this.now().getTime() - this.tableAt.getTime() > this.policy.maxStoreSeconds! * 1000) {
-      this.table.clear();
-      this.tableAt = null;
+  private tableRows(marketKey: string): ItemObservation[] {
+    const t = this.tables.get(marketKey);
+    if (!t) return [];
+    if (this.now().getTime() - t.at.getTime() > this.policy.maxStoreSeconds! * 1000) {
+      this.tables.delete(marketKey);
       return [];
     }
-    return [...this.table.values()];
+    return [...t.rows.values()];
+  }
+
+  /** Houses with a table still in memory. */
+  get loadedMarkets(): string[] {
+    return [...this.tables.keys()].filter((k) => this.tableRows(k).length > 0);
   }
 
   async items(m: LiveMarket, itemIds: number[]): Promise<ItemObservation[]> {
     if (this.batchEveryMinutes > 0) {
       const want = new Set(itemIds);
-      return this.tableRows().filter((o) => want.has(o.itemId));
+      return this.tableRows(m.key).filter((o) => want.has(o.itemId));
     }
     const out: ItemObservation[] = [];
     for (let i = 0; i < itemIds.length; i += AHPRICE_BATCH_SIZE) out.push(...(await this.fetchPrices(m, itemIds.slice(i, i + AHPRICE_BATCH_SIZE))));
@@ -114,9 +119,10 @@ export class AhpriceProvider extends BaseLiveProvider {
     const head = `${key}; whole market every ${this.batchEveryMinutes} min`;
     if (!b) return { ok: true, detail: `${head}, first download pending` };
     const mins = Math.round((this.now().getTime() - b.at.getTime()) / 60_000);
-    const held = this.tableRows().length;
+    const held = this.tableRows(b.market).length;
     if (b.error) return { ok: held > 0, detail: `${head}; last try ${mins}m ago failed (${b.error})${held ? `, still answering from the previous ${held} items` : ""}` };
-    return { ok: true, detail: `${head}; last ${mins}m ago, ${b.priced} items` };
+    const houses = this.loadedMarkets;
+    return { ok: true, detail: `${head}; last ${mins}m ago, ${b.priced} items${houses.length > 1 ? ` (${houses.length} houses loaded)` : ""}` };
   }
 }
 

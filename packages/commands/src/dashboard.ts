@@ -1,7 +1,7 @@
 import { formatLocal } from "@fgl/core";
 import { ahCut, viewItemMarket } from "@fgl/engine";
 import type { CommandEnv } from "./handlers";
-import { settingsFromPreferences } from "./handlers";
+import { settingsFromPreferences, userMarket } from "./handlers";
 
 /**
  * One read model for both Discord (/portfolio) and the web dashboard, so the
@@ -11,8 +11,9 @@ export async function getPortfolioView(env: CommandEnv, discordUserId: string) {
   const user = await env.ledger.ensureUser(discordUserId, { character: env.defaultCharacter });
   const { preferences, character } = await env.ledger.profile(user.id);
   const settings = settingsFromPreferences(preferences);
-  const ctx = await env.market.context(env.now());
-  const lookup = await env.market.lookup(ctx);
+  const market = userMarket(env, preferences);
+  const ctx = await market.context(env.now());
+  const lookup = await market.lookup(ctx);
   const names = new Map(lookup.infos.map((i) => [i.id, i.name]));
   const netUnitValue = (itemId: number) => {
     const v = viewItemMarket(lookup.book(itemId), lookup.history(itemId), lookup.reference?.(itemId));

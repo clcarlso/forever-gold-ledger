@@ -1,7 +1,7 @@
 import { formatMoney } from "@fgl/core";
 import { authorize, execute, type Caller, type Invocation, type OptionValue } from "./handlers";
 import { cid, parseCid, responseMode, type Action } from "./ids";
-import { errorReply, type Modal, type Reply } from "./render";
+import { errorReply, type ModalSpec, type Reply } from "./render";
 
 /** A click, menu choice or form submission, independent of discord.js. */
 export interface ComponentEvent {
@@ -21,7 +21,7 @@ const n = (v: string | undefined) => (v === undefined || v === "" ? undefined : 
 const money = (copper: string | undefined) => (copper && Number(copper) > 0 ? formatMoney(Number(copper)) : undefined);
 
 /** The pop-up form for an action that opens one; null for any other action. */
-export function formFor(customId: string, values: string[] = []): Modal | null {
+export function formFor(customId: string, values: string[] = []): ModalSpec | null {
   const parsed = parseCid(customId);
   if (!parsed || responseMode(parsed.action) !== "form") return null;
   const { action, args } = parsed;
@@ -34,51 +34,51 @@ export function formFor(customId: string, values: string[] = []): Modal | null {
       return {
         id: cid("pqF", a[0]),
         title: "How many?",
-        inputs: [{ id: "quantity", label: "Units to price", value: a[1] ?? "1", placeholder: "e.g. 20" }],
+        fields: [{ kind: "text", required: true, id: "quantity", label: "Units to price", value: a[1] ?? "1", placeholder: "e.g. 20" }],
       };
     case "b":
     case "db":
       return {
         id: cid("bF", a[0]),
         title: "Record a purchase",
-        inputs: [
-          { id: "quantity", label: "Units bought", value: a[1], placeholder: "e.g. 20" },
-          { id: "price", label: "Price paid per unit", value: money(a[2]), placeholder: "e.g. 1s 40c" },
-          { id: "notes", label: "Note (optional)", required: false },
+        fields: [
+          { kind: "text", required: true, id: "quantity", label: "Units bought", value: a[1], placeholder: "e.g. 20" },
+          { kind: "text", required: true, id: "price", label: "Price paid per unit", value: money(a[2]), placeholder: "e.g. 1s 40c" },
+          { kind: "text", id: "notes", label: "Note (optional)", required: false },
         ],
       };
     case "dB":
-      return { id: cid("dBF"), title: "Deals budget", inputs: [{ id: "budget", label: "How much gold to use?", placeholder: "e.g. 5g or 2g 50s" }] };
+      return { id: cid("dBF"), title: "Deals budget", fields: [{ kind: "text", required: true, id: "budget", label: "How much gold to use?", placeholder: "e.g. 5g or 2g 50s" }] };
     case "sp":
       return {
         id: cid("slF", a[0]),
         title: "Record a sale",
-        inputs: [
-          { id: "quantity", label: "Units sold", value: a[1], placeholder: "e.g. 12" },
-          { id: "price", label: "Sale price per unit", value: money(a[2]), placeholder: "e.g. 2s 39c" },
+        fields: [
+          { kind: "text", required: true, id: "quantity", label: "Units sold", value: a[1], placeholder: "e.g. 12" },
+          { kind: "text", required: true, id: "price", label: "Sale price per unit", value: money(a[2]), placeholder: "e.g. 2s 39c" },
         ],
       };
     case "lp":
       return {
         id: cid("lF", a[0]),
         title: "Record a listing",
-        inputs: [
-          { id: "quantity", label: "Units listed", value: a[1], placeholder: "e.g. 20" },
-          { id: "price", label: "Listing price per unit", value: money(a[2]), placeholder: "e.g. 2s 39c" },
-          { id: "deposit", label: "Deposit paid (optional)", required: false, placeholder: "e.g. 12c" },
+        fields: [
+          { kind: "text", required: true, id: "quantity", label: "Units listed", value: a[1], placeholder: "e.g. 20" },
+          { kind: "text", required: true, id: "price", label: "Listing price per unit", value: money(a[2]), placeholder: "e.g. 2s 39c" },
+          { kind: "text", id: "deposit", label: "Deposit paid (optional)", required: false, placeholder: "e.g. 12c" },
         ],
       };
   }
   return null;
 }
 
-export function searchForm(): Modal {
+export function searchForm(): ModalSpec {
   return {
     id: cid("sF"),
     title: "Find an item",
-    inputs: [
-      { id: "query", label: "Item name or ID", placeholder: "e.g. copper bar" },
-      { id: "quantity", label: "How many? (optional)", required: false, placeholder: "1" },
+    fields: [
+      { kind: "text", required: true, id: "query", label: "Item name or ID", placeholder: "e.g. copper bar" },
+      { kind: "text", id: "quantity", label: "How many? (optional)", required: false, placeholder: "1" },
     ],
   };
 }
