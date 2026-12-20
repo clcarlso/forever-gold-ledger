@@ -122,7 +122,7 @@ describe("/settings character", () => {
   it("warns when the character trades on another auction house", async () => {
     const out = renderText(await execute(env, inv("character", { name: "korvik sarkova" }, "korvik-user")));
     expect(out).toMatch(/Different auction house/);
-    expect(out).toMatch(/Korvik Sarkova is Alliance PvP/);
+    expect(out).toMatch(/Korvik Sarkova trades on \*\*PvP Alliance US\*\*/);
   });
 
   it("explains an unknown name", async () => {
@@ -146,7 +146,7 @@ describe("/settings character", () => {
 });
 
 describe("marketMismatch", () => {
-  const market = { faction: "horde", ruleset: "normal", label: "US Normal Horde" };
+  const market = { key: "us-normal-horde", faction: "horde", ruleset: "normal", label: "Normal Horde US" };
   it("is quiet for hand-entered characters and matching ones", () => {
     expect(marketMismatch({ name: "Main", faction: null, ruleset: null }, market)).toBeNull();
     expect(marketMismatch({ name: "Sigrid", faction: "horde", ruleset: "normal" }, market)).toBeNull();

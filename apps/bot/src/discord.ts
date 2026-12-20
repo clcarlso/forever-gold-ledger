@@ -6,13 +6,20 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ComponentType,
+  LabelBuilder,
+  ModalBuilder,
+  StringSelectMenuBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  type ModalSubmitInteraction,
   SlashCommandBuilder,
   SlashCommandSubcommandBuilder,
   type ChatInputCommandInteraction,
   type InteractionEditReplyOptions,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from "discord.js";
-import { COMMANDS, type CommandSpec, type Invocation, type OptionSpec, type Reply } from "@fgl/commands";
+import { COMMANDS, type CommandSpec, type Control, type Invocation, type ModalSpec, type OptionSpec, type Reply } from "@fgl/commands";
 
 type OptionHost = SlashCommandBuilder | SlashCommandSubcommandBuilder;
 
@@ -96,10 +103,64 @@ export function toDiscordReply(reply: Reply): InteractionEditReplyOptions {
     if (e.footer) eb.setFooter({ text: e.footer.slice(0, 2048) });
     return eb;
   });
-  const components = reply.links?.length
-    ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...reply.links.slice(0, 5).map((l) => new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(l.label).setURL(l.url)))]
-    : [];
+  const components: ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>[] = (reply.controls ?? []).slice(0, 4).map(controlRow);
+  if (reply.links?.length) {
+    components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...reply.links.slice(0, 5).map((l) => new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(l.label).setURL(l.url))));
+  }
   return { content: reply.content, embeds, components };
+}
+
+const BUTTON_STYLE = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger } as const;
+
+function selectMenu(id: string, placeholder: string, options: { label: string; value: string; description?: string; selected?: boolean; emoji?: string }[]): StringSelectMenuBuilder {
+  return new StringSelectMenuBuilder()
+    .setCustomId(id)
+    .setPlaceholder(placeholder.slice(0, 150))
+    .addOptions(
+      options.slice(0, 25).map((o) => ({ label: o.label.slice(0, 100), value: o.value, description: o.description?.slice(0, 100), default: o.selected, emoji: o.emoji })),
+    );
+}
+
+function controlRow(row: Control[]): ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder> {
+  const select = row.find((c) => c.kind === "select");
+  if (select && select.kind === "select") return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(selectMenu(select.id, select.placeholder, select.options));
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    ...row.slice(0, 5).flatMap((c) => {
+      if (c.kind !== "button") return [];
+      const b = new ButtonBuilder().setCustomId(c.id).setLabel(c.label.slice(0, 80)).setStyle(BUTTON_STYLE[c.style]);
+      if (c.emoji) b.setEmoji(c.emoji);
+      return [b];
+    }),
+  );
+}
+
+/** A pop-up form: text boxes and (inside labels) select menus. */
+export function toDiscordModal(spec: ModalSpec): ModalBuilder {
+  const m = new ModalBuilder().setCustomId(spec.id).setTitle(spec.title.slice(0, 45));
+  for (const f of spec.fields.slice(0, 5)) {
+    const label = new LabelBuilder().setLabel(f.label.slice(0, 45));
+    if (f.description) label.setDescription(f.description.slice(0, 100));
+    if (f.kind === "select") {
+      label.setStringSelectMenuComponent(selectMenu(f.id, f.label, f.options).setRequired(true));
+    } else {
+      const t = new TextInputBuilder().setCustomId(f.id).setStyle(TextInputStyle.Short).setRequired(!!f.required);
+      if (f.value) t.setValue(f.value.slice(0, 4000));
+      if (f.placeholder) t.setPlaceholder(f.placeholder.slice(0, 100));
+      label.setTextInputComponent(t);
+    }
+    m.addLabelComponents(label);
+  }
+  return m;
+}
+
+/** Text boxes by id, and each select menu as its first chosen value. */
+export function modalFields(i: ModalSubmitInteraction): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [id, f] of i.fields.fields) {
+    if (f.type === ComponentType.TextInput) out[id] = f.value;
+    else if (f.type === ComponentType.StringSelect) out[id] = f.values[0] ?? "";
+  }
+  return out;
 }
 
 export const EPHEMERAL = MessageFlags.Ephemeral;

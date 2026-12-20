@@ -14,11 +14,28 @@ export interface Embed {
   footer?: string;
   color?: number;
 }
+/** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
+export type Control =
+  | { kind: "select"; id: string; placeholder: string; options: { label: string; value: string; description?: string; selected?: boolean; emoji?: string }[] }
+  | { kind: "button"; id: string; label: string; style: "primary" | "secondary" | "success" | "danger"; emoji?: string };
+
+/** A pop-up form. Selects inside a modal need Discord's label component (discord.js 14.23+). */
+export interface ModalSpec {
+  id: string;
+  title: string;
+  fields: (
+    | { kind: "text"; id: string; label: string; value?: string; placeholder?: string; required?: boolean; description?: string }
+    | { kind: "select"; id: string; label: string; description?: string; options: { label: string; value: string; selected?: boolean }[] }
+  )[];
+}
+
 export interface Reply {
   ephemeral: boolean;
   content?: string;
   embeds: Embed[];
   links?: { label: string; url: string }[];
+  /** Rows of controls (each inner array is one row; selects take a row alone). */
+  controls?: Control[][];
 }
 
 export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };

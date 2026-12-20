@@ -19,8 +19,9 @@ export class AhledgerProvider extends BaseLiveProvider {
     return `forever.${m.ruleset}.${m.faction}.${m.region}`;
   }
 
+  /** AHledger lists Normal, PvP and RP houses for Horde and Alliance (/v1/markets, 2026-12-20). */
   supports(m: LiveMarket): boolean {
-    return m.faction !== "neutral";
+    return m.faction !== "neutral" && ["normal", "pvp", "rp"].includes(m.ruleset);
   }
 
   /** /v1/pricetable/{market}: every item in one call (max 60 per market per hour). */

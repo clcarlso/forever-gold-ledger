@@ -1,4 +1,4 @@
-import { loadDotEnv, loadEnv, NORMAL_HORDE_US, resolveDatabaseUrl, type AppEnv } from "@fgl/core";
+import { loadDotEnv, loadEnv, marketByKey, NORMAL_HORDE_US, resolveDatabaseUrl, type AppEnv } from "@fgl/core";
 import { migrateDb, openDb, type DbHandle } from "@fgl/db";
 import { Ledger } from "@fgl/ledger";
 import {
@@ -85,7 +85,8 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
   if (liveProviders.length) setInterval(() => liveProviders.forEach((p) => p instanceof BaseLiveProvider && p.purgeCache()), 15_000).unref();
   const fixtureMode = adapter instanceof FixtureAdapter;
   const market = new MarketService(handle.db, {
-    market: NORMAL_HORDE_US,
+    // Default house for new users; each user can pick another in /settings.
+    market: marketByKey(env.MARKET_KEY) ?? NORMAL_HORDE_US,
     adapter,
     liveProviders,
     staleAfterMs: env.STALE_AFTER_MINUTES * 60_000,

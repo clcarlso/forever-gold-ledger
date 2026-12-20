@@ -4,14 +4,24 @@
  */
 import { DEFAULT_TIMEZONE, formatLocal, nextLocalTime, type AppEnv } from "@fgl/core";
 import type { Db } from "@fgl/db";
-import { purgeExpiredSnapshots, type MarketService } from "@fgl/market";
+import { purgeExpiredSnapshots, selectedMarkets, type MarketService } from "@fgl/market";
 import { log } from "./log";
 
+/** Download every auction house someone has picked in /settings (plus the default), then purge expired rows. */
 export async function ingestTick(market: MarketService, db: Db): Promise<void> {
   const now = new Date();
-  const result = await market.refresh(now);
+  for (const m of await selectedMarkets(db, market.descriptor)) {
+    const result = await market.forMarket(m).refresh(now);
+    log(result.error ? "warn" : "info", "ingest", { market: m.key, ...result });
+  }
   const purged = await purgeExpiredSnapshots(db, now);
-  log(result.error ? "warn" : "info", "ingest", { ...result, purged });
+  log("info", "purge", { purged });
+}
+
+/** Download one house now (a user just switched to a house with no listings yet). */
+export async function ingestOne(market: MarketService): Promise<void> {
+  const result = await market.refresh(new Date());
+  log(result.error ? "warn" : "info", "ingest", { market: market.descriptor.key, ...result });
 }
 
 /** Start the hourly schedule (after one run now). Returns a stop function. */
