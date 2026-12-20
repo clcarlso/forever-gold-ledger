@@ -18,6 +18,8 @@ export type Action =
   | "pk"
   /** Refresh a price card: pr:<itemId>:<qty> */
   | "pr"
+  /** Best times to buy and list an item: tm:<itemId>:<qty> */
+  | "tm"
   /** Open the quantity form for a price card: pq:<itemId>:<qty> */
   | "pq"
   /** Quantity form submitted: pqF:<itemId> */
@@ -49,7 +51,7 @@ export function cid(action: Action, ...args: (string | number | undefined)[]): s
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -75,6 +77,7 @@ export function responseMode(action: Action): "form" | "update" | "new" {
       return "form";
     case "pk":
     case "pr":
+    case "tm":
     case "pqF":
     case "dr":
     case "dBF":

@@ -58,7 +58,7 @@ function niceStep(range: number, ticks: number): number {
   return Math.round(10 * mag);
 }
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function dateLabel(d: Date, timeZone: string, withHour: boolean): string {
   return withHour
@@ -187,7 +187,7 @@ export function trendSvg(trend: PriceTrend, opts: { timeZone?: string; credit?: 
 }
 
 let fontFiles: string[] | null = null;
-function fonts(): string[] {
+export function fonts(): string[] {
   if (!fontFiles) {
     const require = createRequire(import.meta.url);
     const dir = path.join(path.dirname(require.resolve("dejavu-fonts-ttf/package.json")), "ttf");

@@ -48,6 +48,13 @@ export const COMMANDS: CommandSpec[] = [
     ephemeral: true,
     defer: true,
   },
+  {
+    name: "timing",
+    description: "Best hours and days to buy and to list an item (your time zone)",
+    options: [item],
+    ephemeral: true,
+    defer: true,
+  },
   { name: "market", description: "Market status, data age and top movers", ephemeral: true, defer: true },
   {
     name: "deals",

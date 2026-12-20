@@ -106,6 +106,8 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return run("price", { item: ev.values?.[0], quantity: n(args[0]) ?? 1 });
     case "pr":
       return run("price", { item: args[0], quantity: n(args[1]) ?? 1 });
+    case "tm":
+      return run("timing", { item: args[0], quantity: n(args[1]) ?? 1 });
     case "pqF":
       return run("price", { item: args[0], quantity: wholeNumber(f.quantity) });
     case "bF":
