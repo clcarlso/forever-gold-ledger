@@ -97,8 +97,8 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
       }
       const payload = toDiscordReply(result.update);
       // Replace the ephemeral panel the click came from; a modal opened elsewhere gets its own reply.
-      if (interaction.isModalSubmit() && !interaction.isFromMessage()) await interaction.reply({ embeds: payload.embeds, components: payload.components, flags: EPHEMERAL });
-      else await interaction.update({ embeds: payload.embeds, components: payload.components, content: payload.content ?? null });
+      if (interaction.isModalSubmit() && !interaction.isFromMessage()) await interaction.reply({ embeds: payload.embeds, components: payload.components, files: payload.files, flags: EPHEMERAL });
+      else await interaction.update({ embeds: payload.embeds, components: payload.components, files: payload.files, attachments: [], content: payload.content ?? null });
       log("info", "component", { id: interaction.customId, user: interaction.user.id });
       return;
     }
@@ -122,7 +122,7 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
     if (reply.modal && !interaction.deferred) return await interaction.showModal(toDiscordModal(reply.modal));
     const payload = toDiscordReply(reply);
     if (interaction.deferred) await interaction.editReply(payload);
-    else await interaction.reply({ ...payload, content: payload.content ?? undefined, flags: reply.ephemeral ? EPHEMERAL : undefined });
+    else await interaction.reply({ embeds: payload.embeds, components: payload.components, files: payload.files, content: payload.content ?? undefined, flags: reply.ephemeral ? EPHEMERAL : undefined });
     log("info", "command", { command: interaction.commandName, user: interaction.user.id, ms: Date.now() - started });
   } catch (err) {
     log("error", "interaction failed", { error: err instanceof Error ? err.message : String(err) });

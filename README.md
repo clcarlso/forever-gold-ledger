@@ -62,7 +62,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
 | `/search` | Pop-up form: type an item name (and quantity), pick from the matches, see its price |
 | `/ping` | Database, provider and data freshness |
-| `/price item quantity` | Walks the book for the exact quantity; shows history, supply and data age |
+| `/price item quantity` | Walks the book for the exact quantity; says whether the price is cheap, normal or pricey against the last 30 days, with a trend chart; shows supply and data age |
 | `/market` | House, data age, top movers, data gaps |
 | `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit and confidence |
 | `/craft opportunities [profession] [crafts]` | Crafts your skill allows; known vs. not-yet-confirmed recipes; owned stock used first |
@@ -111,6 +111,8 @@ The app reads market data from several providers through two kinds of adapter, a
 
 - **Snapshot providers** (`MARKET_PROVIDER`): whole-market order books we may store and analyse, for at most 30 days. Blizzard, the fixture for tests and demos, or `none` (the default: live prices only). Order-book depth (needed to walk the book for a quote or a deal) only comes from here.
 - **Live providers** (`LIVE_PROVIDERS`): queried when a command needs them, cached in memory for no longer than the provider allows, and never written to the database. AHledger, AHPrice, AuctionHouse.fyi and Umbral Market.
+
+**Price history.** Each hourly Blizzard snapshot stores every item's lowest buyout and listed supply. `/price` charts the last 30 days of those hourly prices (Blizzard allows 30 days of storage; older rows are purged) and compares the current lowest buyout with them: *cheap* means at least 10% under the 30-day median and in the cheapest quarter of hours, *very cheap* at least 30% under and in the cheapest tenth (and the mirror image for *pricey*). A verdict needs a day of history. The chart is a PNG drawn by the bot (resvg with bundled DejaVu Sans), credited to Blizzard; the reply also carries a one-line text trend for when images are off. To keep the database small, full listings are kept for 24 hours only; older snapshots keep just their per-item price points. AHledger and AHPrice data are never stored, so they are not part of the history.
 
 For each item, `/price` gathers every source, scores each observation on freshness (decays to zero at the stale threshold), provider reliability (drops after failures), completeness (book, lowest price, typical price, history, volume) and agreement with independent sources, picks the best one, and shows a cross-check. Blizzard, AuctionHouse TK and Umbral Market count as one source in cross-checks because TK and Umbral Market republish Blizzard's snapshots. `/deals`, `/craft opportunities`, `/invest` and portfolio valuations use AHledger's 7-day median and estimated sales per day when it is enabled; deals still need a stored order book.
 
