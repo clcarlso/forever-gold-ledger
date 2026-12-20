@@ -113,6 +113,37 @@ describe("flip alerts", () => {
   });
 });
 
+describe("stop-loss alerts", () => {
+  it("DMs once when a holding sells well below cost, again only after a further drop", async () => {
+    // Copper Bar's cheapest listing in the fixture is 90c: paying 2s is a 55% drop.
+    const bought = await execute(env, inv("buy", "", { item: "Copper Bar", quantity: 10, price: "2s" }, "holder"));
+    expect(renderText(bought)).not.toMatch(/Couldn't do that/);
+    expect(await pending("holder")).toHaveLength(0);
+    const on = renderText(await execute(env, inv("alerts", "stoploss", { on: true, drop: 20 }, "holder")));
+    expect(on).toMatch(/Stop-loss \*\*on\*\*/);
+    await checkAlerts(env);
+    const dms = await pending("holder");
+    expect(dms).toHaveLength(1);
+    const dm = renderText(dms[0]!.reply);
+    expect(dm).toMatch(/Copper Bar is down 55/);
+    expect(dm).toMatch(/You hold \*\*10\*\*/);
+    expect(dm).toMatch(/after the AH cut/);
+    await markAlertSent(env, dms[0]!.id, clock);
+    // Same snapshot, and no further 20% step: nothing new.
+    await checkAlerts(env);
+    expect(await pending("holder")).toHaveLength(0);
+  });
+
+  it("stays quiet for holdings near cost and when off", async () => {
+    await execute(env, inv("buy", "", { item: "Copper Bar", quantity: 5, price: "95c" }, "near-cost"));
+    await execute(env, inv("alerts", "stoploss", {}, "near-cost"));
+    await checkAlerts(env);
+    expect(await pending("near-cost")).toHaveLength(0);
+    const off = await click(ALERT_IDS.toggleStopLoss, "holder", "guild-1");
+    expect("update" in off && renderText(off.update)).toMatch(/Stop-loss alerts \*\*off\*\*/);
+  });
+});
+
 describe("DM buttons and settings", () => {
   it("snooze and stop work under a DM; panel buttons do not", async () => {
     await execute(env, inv("watch", "add", { item: "Copper Bar", price: "50g" }, "dm-user"));

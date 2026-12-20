@@ -11,7 +11,7 @@
  */
 import { MoneyError, parseMoney, toLocal } from "@fgl/core";
 import { alertEvents, alertRules, items, users } from "@fgl/db";
-import { buyoutLevels, findDeals, planCaps, type Deal } from "@fgl/engine";
+import { ahCut, buyoutLevels, findDeals, planCaps, type Deal } from "@fgl/engine";
 import { LedgerError } from "@fgl/ledger";
 import type { MarketContext, MarketService } from "@fgl/market";
 import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
@@ -33,6 +33,12 @@ import { COLORS, clip, confidence, errorReply, g, gs, marketFooter, roi, sellTim
 
 export const SIGNAL_BELOW = "price_below";
 export const SIGNAL_FLIP = "flip";
+/** Stop-loss: something you hold is now selling well below what you paid. */
+export const SIGNAL_STOP_LOSS = "stop_loss";
+/** Default stop-loss drop: 15% below your average cost. */
+export const DEFAULT_STOP_LOSS_BPS = 1_500;
+/** The same holding is not flagged again within this many minutes (unless it falls a further step). */
+export const STOP_LOSS_REPEAT_MINUTES = 24 * 60;
 const SIGNAL_TEST = "test";
 
 /** Default minimum profit for a flip alert: 50s. */
@@ -54,6 +60,7 @@ type EventRow = typeof alertEvents.$inferSelect;
 const AL = "fgl:al";
 export const ALERT_IDS = {
   toggleFlips: `${AL}:flips`,
+  toggleStopLoss: `${AL}:stoploss`,
   test: `${AL}:test`,
   remove: `${AL}:rm`,
   refresh: `${AL}:view`,
@@ -72,6 +79,11 @@ export function isAlertComponent(customId: string): boolean {
 function opt(inv: Invocation, name: string): string | undefined {
   const v = inv.options[name];
   return v === undefined || v === null || v === "" ? undefined : String(v);
+}
+
+/** 1500 bps → "15%" */
+function wholePct(bps: number): string {
+  return `${Math.round(bps / 100)}%`;
 }
 
 function hourLabel(h: number): string {
@@ -110,6 +122,9 @@ async function userRules(env: CommandEnv, userId: number): Promise<RuleRow[]> {
 
 function targetOf(rule: RuleRow): number {
   return Number((rule.params as { targetCopper?: number }).targetCopper ?? 0);
+}
+function dropBpsOf(rule: RuleRow | undefined): number {
+  return Number((rule?.params as { dropBps?: number } | undefined)?.dropBps ?? DEFAULT_STOP_LOSS_BPS);
 }
 function minProfitOf(rule: RuleRow | undefined): number {
   return Number((rule?.params as { minProfitCopper?: number } | undefined)?.minProfitCopper ?? DEFAULT_FLIP_MIN_PROFIT);
@@ -170,6 +185,18 @@ export async function alertsCommand(env: CommandEnv, inv: Invocation, u: UserCtx
       const rule = await setFlipAlerts(env, u.userId, enabled, minProfit);
       return alertsPanel(env, u, enabled ? `💰 Flip alerts **on**: I'll DM you flips worth **${gs(minProfitOf(rule))}** or more.` : "💰 Flip alerts **off**.");
     }
+    case "stoploss": {
+      const on = inv.options.on;
+      const enabled = on === undefined ? true : on === true || on === "true";
+      const drop = inv.options.drop === undefined || inv.options.drop === "" ? undefined : Number(inv.options.drop);
+      if (drop !== undefined && !(drop >= 1 && drop <= 90)) throw new UserError("The drop is a percent from 1 to 90.");
+      const rule = await setStopLoss(env, u.userId, enabled, drop === undefined ? undefined : Math.round(drop * 100));
+      return alertsPanel(
+        env,
+        u,
+        enabled ? `🔻 Stop-loss **on**: I'll DM you when something you hold sells for **${wholePct(dropBpsOf(rule))}** or more below what you paid.` : "🔻 Stop-loss alerts **off**.",
+      );
+    }
     case "quiet": {
       const off = inv.options.off === true || inv.options.off === "true";
       const start = inv.options.start === undefined ? undefined : Number(inv.options.start);
@@ -201,6 +228,17 @@ async function setFlipAlerts(env: CommandEnv, userId: number, enabled: boolean, 
   return row!;
 }
 
+async function setStopLoss(env: CommandEnv, userId: number, enabled: boolean, dropBps?: number): Promise<RuleRow> {
+  const [existing] = await env.db.select().from(alertRules).where(and(eq(alertRules.userId, userId), eq(alertRules.signal, SIGNAL_STOP_LOSS)));
+  const params = { dropBps: dropBps ?? dropBpsOf(existing) };
+  if (existing) {
+    const [row] = await env.db.update(alertRules).set({ enabled, params, snoozedUntil: enabled ? null : existing.snoozedUntil }).where(eq(alertRules.id, existing.id)).returning();
+    return row!;
+  }
+  const [row] = await env.db.insert(alertRules).values({ userId, signal: SIGNAL_STOP_LOSS, params, enabled, cooldownMinutes: STOP_LOSS_REPEAT_MINUTES }).returning();
+  return row!;
+}
+
 const DM_HELP =
   "I couldn't DM you. In Discord, open the server's menu → **Privacy Settings** and turn on **Direct Messages**, then tap 📨 **Test DM**.";
 
@@ -209,6 +247,7 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
   const rules = await userRules(env, u.userId);
   const watches = rules.filter((r) => r.signal === SIGNAL_BELOW);
   const flip = rules.find((r) => r.signal === SIGNAL_FLIP);
+  const stop = rules.find((r) => r.signal === SIGNAL_STOP_LOSS);
   const names = await itemNames(env, watches.map((w) => w.itemId!).filter(Boolean));
   const ctx = await u.market.context(now);
 
@@ -231,6 +270,11 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
     ? flip.snoozedUntil && flip.snoozedUntil > now
       ? `💤 Snoozed until ${toLocalShort(flip.snoozedUntil, u.preferences.timezone)}`
       : `🟢 On · profit ≥ **${gs(minProfitOf(flip))}** · medium or high confidence`
+    : "⚪ Off";
+  const stopLine = stop?.enabled
+    ? stop.snoozedUntil && stop.snoozedUntil > now
+      ? `💤 Snoozed until ${toLocalShort(stop.snoozedUntil, u.preferences.timezone)}`
+      : `🟢 On · DM when something you hold sells **${wholePct(dropBpsOf(stop))}+** below what you paid`
     : "⚪ Off";
   const qs = u.preferences.alertQuietStart;
   const qe = u.preferences.alertQuietEnd;
@@ -257,6 +301,7 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
     fields: [
       { name: `👀 Watchlist (${watches.length})`, value: lines.length ? clip(lines.join("\n")) : "Nothing yet. Add one with `/watch add`." },
       { name: "💰 Flip alerts", value: flipLine },
+      { name: "🔻 Stop-loss (what you hold)", value: stopLine },
       { name: "🌙 Quiet hours", value: quiet, inline: true },
     ],
     footer: marketFooter(ctx, u.preferences.timezone),
@@ -273,6 +318,7 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
     ]);
   controls.push([
     { kind: "button", id: ALERT_IDS.toggleFlips, label: flip?.enabled ? "Flip alerts off" : "Flip alerts on", emoji: "💰", style: flip?.enabled ? "secondary" : "success" },
+    { kind: "button", id: ALERT_IDS.toggleStopLoss, label: stop?.enabled ? "Stop-loss off" : "Stop-loss on", emoji: "🔻", style: stop?.enabled ? "secondary" : "success" },
     { kind: "button", id: ALERT_IDS.test, label: "Test DM", emoji: "📨", style: "secondary" },
     { kind: "button", id: ALERT_IDS.refresh, label: "Refresh", emoji: "🔄", style: "secondary" },
   ]);
@@ -300,15 +346,23 @@ export async function handleAlertComponent(env: CommandEnv, c: ComponentInvocati
       const user = await env.ledger.getUserByDiscordId(c.caller.discordUserId);
       const [rule] = user ? await env.db.select().from(alertRules).where(and(eq(alertRules.id, Number(arg)), eq(alertRules.userId, user.id))) : [];
       if (!rule) return { update: dmNote("This alert was already removed.") };
-      const name = rule.itemId ? ((await itemNames(env, [rule.itemId])).get(rule.itemId) ?? `item ${rule.itemId}`) : "flips";
+      const name = rule.itemId ? ((await itemNames(env, [rule.itemId])).get(rule.itemId) ?? `item ${rule.itemId}`) : rule.signal === SIGNAL_STOP_LOSS ? "stop-loss" : "flips";
       if (action === "snooze") {
         const until = new Date(env.now().getTime() + 24 * 60 * 60_000);
         await env.db.update(alertRules).set({ snoozedUntil: until }).where(eq(alertRules.id, rule.id));
         return { update: dmNote(`💤 Snoozed alerts for **${name}** for 24 hours. /alerts shows them all.`) };
       }
-      if (rule.signal === SIGNAL_FLIP) await env.db.update(alertRules).set({ enabled: false }).where(eq(alertRules.id, rule.id));
+      if (rule.signal === SIGNAL_FLIP || rule.signal === SIGNAL_STOP_LOSS) await env.db.update(alertRules).set({ enabled: false }).where(eq(alertRules.id, rule.id));
       else await env.db.delete(alertRules).where(eq(alertRules.id, rule.id));
-      return { update: dmNote(rule.signal === SIGNAL_FLIP ? "🔕 Flip alerts are off. Turn them back on with /alerts." : `🔕 Stopped watching **${name}**.`) };
+      return {
+        update: dmNote(
+          rule.signal === SIGNAL_FLIP
+            ? "🔕 Flip alerts are off. Turn them back on with /alerts."
+            : rule.signal === SIGNAL_STOP_LOSS
+              ? "🔕 Stop-loss alerts are off. Turn them back on with /alerts."
+              : `🔕 Stopped watching **${name}**.`,
+        ),
+      };
     }
     const u = await userCtx(env, c.caller);
     switch (action) {
@@ -317,6 +371,14 @@ export async function handleAlertComponent(env: CommandEnv, c: ComponentInvocati
         const enabled = !existing?.enabled;
         const rule = await setFlipAlerts(env, u.userId, enabled);
         return { update: await alertsPanel(env, u, enabled ? `💰 Flip alerts **on** (profit ≥ ${gs(minProfitOf(rule))}). Change the minimum with \`/alerts flips\`.` : "💰 Flip alerts **off**.") };
+      }
+      case "stoploss": {
+        const [existing] = await env.db.select().from(alertRules).where(and(eq(alertRules.userId, u.userId), eq(alertRules.signal, SIGNAL_STOP_LOSS)));
+        const enabled = !existing?.enabled;
+        const rule = await setStopLoss(env, u.userId, enabled);
+        return {
+          update: await alertsPanel(env, u, enabled ? `🔻 Stop-loss **on** (${wholePct(dropBpsOf(rule))} below what you paid). Change it with \`/alerts stoploss\`.` : "🔻 Stop-loss alerts **off**."),
+        };
       }
       case "rm": {
         const id = Number(c.values?.[0]);
@@ -416,6 +478,8 @@ export async function checkAlerts(env: CommandEnv, now: Date = env.now()): Promi
     }
     const flip = list.find((r) => r.signal === SIGNAL_FLIP);
     if (flip && active(flip) && (await checkFlips(env, u, ctx, flip, now))) result.queued++;
+    const stop = list.find((r) => r.signal === SIGNAL_STOP_LOSS);
+    if (stop && active(stop)) result.queued += await checkStopLoss(env, u, ctx, stop, now);
   }
   return result;
 }
@@ -530,6 +594,104 @@ async function checkFlips(env: CommandEnv, u: UserCtx, ctx: MarketContext, rule:
     dedupeKey: `flip:${u.userId}:${ctx.snapshot!.id}`,
     payload,
   });
+  if (queued) await env.db.update(alertRules).set({ lastFiredAt: now }).where(eq(alertRules.id, rule.id));
+  return queued;
+}
+
+/**
+ * One DM per holding that now sells for `dropBps` or more below its average
+ * cost. "Sells for" is the cheapest listing: to sell now you must match it.
+ * The same holding is flagged again only after the repeat window, or sooner if
+ * it falls another full step (e.g. 15% then 30%).
+ */
+async function checkStopLoss(env: CommandEnv, u: UserCtx, ctx: MarketContext, rule: RuleRow, now: Date): Promise<number> {
+  const dropBps = dropBpsOf(rule);
+  const positions = await env.ledger.positions(u.userId);
+  if (!positions.length) return 0;
+  const listed = await env.ledger.listings(u.userId, "active");
+  const names = await itemNames(env, positions.map((p) => p.itemId));
+  const since = new Date(now.getTime() - (rule.cooldownMinutes || STOP_LOSS_REPEAT_MINUTES) * 60_000);
+  const recent = await env.db
+    .select({ itemId: alertEvents.itemId, payload: alertEvents.payload })
+    .from(alertEvents)
+    .where(and(eq(alertEvents.userId, u.userId), eq(alertEvents.signal, SIGNAL_STOP_LOSS), gte(alertEvents.createdAt, since)));
+  const lastDrop = new Map<number, number>();
+  for (const r of recent) {
+    const d = Number((r.payload as { meta?: { dropBps?: number } }).meta?.dropBps ?? 0);
+    if (r.itemId !== null) lastDrop.set(r.itemId, Math.max(lastDrop.get(r.itemId) ?? 0, d));
+  }
+
+  let queued = 0;
+  for (const p of positions) {
+    if (p.quantity <= 0 || p.totalCostCopper <= 0) continue;
+    const avgCost = p.totalCostCopper / p.quantity;
+    const { price, supply } = lowestAsk(await u.market.book(ctx, p.itemId));
+    if (price === null) continue;
+    const actualDrop = Math.floor(((avgCost - price) / avgCost) * 10_000);
+    if (actualDrop < dropBps) continue;
+    // Already flagged recently: only again if it fell at least one more step.
+    const prev = lastDrop.get(p.itemId);
+    if (prev !== undefined && actualDrop < prev + dropBps) continue;
+
+    const name = names.get(p.itemId) ?? `Item ${p.itemId}`;
+    const sellUnit = Math.max(1, price - 1);
+    const gross = sellUnit * p.quantity;
+    const net = gross - ahCut(gross, u.settings.ahCutBps);
+    const loss = net - p.totalCostCopper;
+    const listedQty = listed.filter((l) => l.itemId === p.itemId).reduce((n, l) => n + l.quantity, 0);
+    const myListing = listed.find((l) => l.itemId === p.itemId);
+    // The cheapest listing may be your own: you already chose that price.
+    if (myListing && myListing.unitPriceCopper <= price) continue;
+    const history = (await u.market.history(ctx, [p.itemId])).get(p.itemId) ?? [];
+    const typical = median(history.map((h) => h.minUnitPrice).filter((n) => n > 0));
+    const belowUsual = typical !== null && price < typical * 0.85;
+
+    const payload: Reply & { meta: { dropBps: number } } = {
+      ephemeral: false,
+      meta: { dropBps: actualDrop },
+      embeds: [
+        {
+          title: `🔻 ${name} is down ${wholePct(actualDrop)} from what you paid`,
+          description: [
+            `📦 You hold **${p.quantity}** (avg **${g(Math.round(avgCost))}** each, ${gs(p.totalCostCopper)} total)${listedQty ? `, ${listedQty} listed` : ""}.`,
+            `🏷️ Cheapest now **${g(price)}** · ${supply} listed`,
+            `💸 Selling all at ${g(sellUnit)} brings **${gs(net)}** after the AH cut (**${signed(loss)}**).`,
+            myListing && myListing.unitPriceCopper > price ? `⚠️ Your listing at ${g(myListing.unitPriceCopper)} is undercut.` : null,
+            typical !== null
+              ? belowUsual
+                ? `📊 Usual price this week ${g(typical)}: this looks like a dip, so holding may recover it.`
+                : `📊 Usual price this week ${g(typical)}: the whole market is lower, not just a dip.`
+              : null,
+            "Your call: sell to cap the loss, or hold if you expect a rebound.",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          color: COLORS.warn,
+          footer: marketFooter(ctx, u.preferences.timezone),
+        },
+      ],
+      controls: [
+        [
+          { kind: "button", id: ALERT_IDS.snooze(rule.id), label: "Snooze 24h", emoji: "💤", style: "secondary" },
+          { kind: "button", id: ALERT_IDS.stop(rule.id), label: "Turn off stop-loss", emoji: "🔕", style: "secondary" },
+        ],
+      ],
+    };
+    if (
+      await queueAlert(env, {
+        createdAt: now,
+        userId: u.userId,
+        ruleId: rule.id,
+        signal: SIGNAL_STOP_LOSS,
+        itemId: p.itemId,
+        marketKey: ctx.market.key,
+        snapshotId: ctx.snapshot!.id,
+        dedupeKey: `stop:${rule.id}:${p.itemId}:${ctx.snapshot!.id}`,
+        payload,
+      })
+    )
+      queued++;
+  }
   if (queued) await env.db.update(alertRules).set({ lastFiredAt: now }).where(eq(alertRules.id, rule.id));
   return queued;
 }

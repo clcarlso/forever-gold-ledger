@@ -76,7 +76,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/undo [transaction]` | Audited correction; blocked when later transactions depend on the same stock |
 | `/settings view|set|cash|learn` | Reserve, caps, ROI, AH cut, time zone, skills, tracked cash, known recipes |
 | `/watch add item price`, `/watch remove item`, `/watch list` | Watchlist: a DM when the cheapest listing is at or below your price |
-| `/alerts view`, `/alerts flips [on] [min_profit]`, `/alerts quiet start end` | Alert panel; DM when `/deals` finds a flip worth at least `min_profit` (default 50s); hours with no DMs |
+| `/alerts view`, `/alerts flips [on] [min_profit]`, `/alerts stoploss [on] [drop]`, `/alerts quiet start end` | Alert panel; DM when `/deals` finds a flip worth at least `min_profit` (default 50s); DM when something you hold sells `drop`% (default 15) below what you paid; hours with no DMs |
 
 ### Alerts (DMs)
 
@@ -84,6 +84,7 @@ After each hourly market download (in the bot with PGlite, or in `pnpm worker` w
 
 - **Watchlist**: one DM per dip. It fires when the cheapest listing is at or below the target, then waits until the price goes back above the target before it can fire again (and at most once every 3 hours).
 - **Flips**: the same search as `/deals` (your cash, reserve and position cap), medium or high confidence only, up to 3 per DM. The same item isn't sent again for 6 hours.
+- **Stop-loss**: for each item in your portfolio, a DM when the cheapest listing is at least `drop`% below your average cost. It shows what selling everything now would bring after the AH cut, whether your own listing is undercut, and whether the price looks like a dip compared with the week. The same holding is flagged again only after 24 hours, or sooner if it falls another full step. Nothing is sold for you.
 - **Never from stale data**, never during your quiet hours, and an alert not sent within 2 hours is dropped.
 - DMs have 💤 Snooze 24h and 🔕 Stop buttons. The `/alerts` panel has 📨 Test DM; if it never arrives, turn on Direct Messages from server members in the server's Privacy Settings.
 

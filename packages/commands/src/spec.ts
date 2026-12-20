@@ -240,6 +240,14 @@ export const COMMANDS: CommandSpec[] = [
         ],
       },
       {
+        name: "stoploss",
+        description: "DM me when something I hold sells well below what I paid",
+        options: [
+          { name: "on", description: "Turn stop-loss alerts on or off (default on)", type: "boolean" },
+          { name: "drop", description: "Percent below your average cost (default 15)", type: "number", min: 1, max: 90 },
+        ],
+      },
+      {
         name: "quiet",
         description: "Hours with no alert DMs, in your time zone",
         options: [
