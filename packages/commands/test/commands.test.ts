@@ -82,6 +82,7 @@ describe("market commands", () => {
     expect(t).toMatch(/Very cheap right now\*\*: \d+% under the 2-day median/);
     expect(t).toContain("Only 1 at 90c.");
     expect(t).toMatch(/📈 Last 2 days\nNormal \*\*1s 86c\*\* · usual/);
+    expect(t).toMatch(/📊 Signals\n⏳ \*\*No signal yet\*\*: Needs 4 days of hourly prices/);
     expect(r.embeds[0]!.image).toBe("price-trend.png");
     const png = r.files?.find((f) => f.name === "price-trend.png")?.data;
     expect(png?.subarray(1, 4).toString()).toBe("PNG");
