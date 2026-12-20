@@ -8,7 +8,7 @@ export const AHPRICE_BATCH_SIZE = 50;
 
 export interface AhpriceConfig extends LiveProviderConfig {
   /**
-   * Batch mode: refresh a watchlist every `everyMinutes` in one or a few calls and
+   * Batch mode: download the whole market every `batchEveryMinutes` in one call and
    * answer every command from that in-memory table until the next refresh, so
    * commands never spend the request budget. 0 or unset = call on demand.
    */
@@ -17,15 +17,16 @@ export interface AhpriceConfig extends LiveProviderConfig {
 
 /**
  * AHPrice (https://ahprice.com/developers, OpenAPI at /openapi.json).
- * Free tier is 10 requests an hour and 100 a day; one call prices up to 50
- * items. Pro key: `Authorization: Bearer ahp_...`.
+ * Free tier is 10 requests an hour and 100 a day. /prices takes up to 50
+ * items a call; /export/prices.csv returns every priced item of a market in
+ * one call (free tier), which batch mode uses. Pro key: `Authorization: Bearer ahp_...`.
  */
 export class AhpriceProvider extends BaseLiveProvider {
   readonly policy = PROVIDER_POLICIES.ahprice;
   readonly batchEveryMinutes: number;
   private table = new Map<number, ItemObservation>();
   private tableAt: Date | null = null;
-  private lastBatch: { at: Date; requested: number; priced: number; dropped: number; error?: string } | null = null;
+  private lastBatch: { at: Date; priced: number; error?: string } | null = null;
 
   /** Present only in batch mode: lets /deals, /invest and valuations read the whole table. */
   readonly marketSummary?: (m: LiveMarket) => Promise<ItemObservation[]>;
@@ -48,43 +49,35 @@ export class AhpriceProvider extends BaseLiveProvider {
     return m.faction !== "neutral";
   }
 
-  /** How many calls one batch may make so that refreshing every `batchEveryMinutes` stays inside the hourly and daily limits. */
-  callsPerBatch(): number {
-    if (!this.batchEveryMinutes) return 0;
+  /** Whether refreshing every `batchEveryMinutes` (one call each) fits the hourly and daily limits. */
+  batchFitsBudget(): boolean {
+    if (!this.batchEveryMinutes) return false;
     const limit: RateLimit = this.keyed && this.policy.keyedRateLimit ? this.policy.keyedRateLimit : this.policy.rateLimit;
     const perDay = 1440 / this.batchEveryMinutes;
     const perHour = 60 / this.batchEveryMinutes;
-    const caps = [limit.perDay !== undefined ? Math.floor(limit.perDay / perDay) : Infinity, limit.perHour !== undefined ? Math.floor(limit.perHour / perHour) : Infinity, limit.perMinute ?? Infinity];
-    return Math.max(0, Math.min(...caps));
+    return (limit.perDay === undefined || perDay <= limit.perDay) && (limit.perHour === undefined || perHour <= limit.perHour);
   }
 
   /**
-   * Refresh the watchlist in as few calls as the budget allows. Items beyond
-   * the budget are dropped (and reported), never fetched on demand later.
+   * Download every priced item of the market in one call (/api/v1/export/prices.csv,
+   * free tier) and replace the in-memory table. A failed download keeps the
+   * previous table until it ages out.
    */
-  async refreshBatch(m: LiveMarket, itemIds: number[]): Promise<{ requested: number; priced: number; dropped: number; calls: number }> {
-    const unique = [...new Set(itemIds)];
-    const maxItems = this.callsPerBatch() * AHPRICE_BATCH_SIZE;
-    const ids = unique.slice(0, maxItems);
-    const fresh = new Map<number, ItemObservation>();
-    let calls = 0;
-    let error: string | undefined;
+  async refreshBatch(m: LiveMarket): Promise<{ priced: number; calls: number }> {
+    if (!this.batchFitsBudget()) throw new Error(`AHPrice: a batch every ${this.batchEveryMinutes} min would exceed the request limits`);
+    const qs = new URLSearchParams({ realm: AhpriceProvider.realm(m), faction: m.faction });
     try {
-      for (let i = 0; i < ids.length; i += AHPRICE_BATCH_SIZE) {
-        const rows = await this.fetchPrices(m, ids.slice(i, i + AHPRICE_BATCH_SIZE), true);
-        calls++;
-        for (const o of rows) fresh.set(o.itemId, o);
-      }
+      const { body } = await this.get(`/api/v1/export/prices.csv?${qs}`, "text", { bypassCache: true });
+      const rows = parseAhpriceCsv(String(body), m.key, this.now(), this.attribution());
+      if (!rows.length) throw new Error("AHPrice export had no priced items");
+      this.table = new Map(rows.map((o) => [o.itemId, o]));
+      this.tableAt = this.now();
+      this.lastBatch = { at: this.tableAt, priced: rows.length };
+      return { priced: rows.length, calls: 1 };
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      this.lastBatch = { at: this.now(), priced: 0, error: err instanceof Error ? err.message : String(err) };
+      throw err;
     }
-    const dropped = unique.length - ids.length;
-    this.lastBatch = { at: this.now(), requested: unique.length, priced: fresh.size, dropped, error };
-    if (error && !fresh.size) throw new Error(error); // keep the previous table until it ages out
-    // Replace the table with what this batch returned; older rows go.
-    this.table = fresh;
-    this.tableAt = this.now();
-    return { requested: unique.length, priced: fresh.size, dropped: unique.length - ids.length, calls };
   }
 
   /** The batch table, if it is still within AHPrice's retention window (we keep answers at most an hour). */
@@ -108,9 +101,9 @@ export class AhpriceProvider extends BaseLiveProvider {
     return out;
   }
 
-  private async fetchPrices(m: LiveMarket, ids: number[], bypassCache = false): Promise<ItemObservation[]> {
+  private async fetchPrices(m: LiveMarket, ids: number[]): Promise<ItemObservation[]> {
     const qs = new URLSearchParams({ realm: AhpriceProvider.realm(m), faction: m.faction, ids: ids.join(",") });
-    const { body } = await this.get(`/api/v1/prices?${qs}`, "json", { bypassCache });
+    const { body } = await this.get(`/api/v1/prices?${qs}`);
     return parseAhpricePrices(body, m.key, this.now(), this.attribution());
   }
 
@@ -118,13 +111,49 @@ export class AhpriceProvider extends BaseLiveProvider {
     const key = this.keyed ? "key configured" : "no key (free tier)";
     if (!this.batchEveryMinutes) return { ok: true, detail: key };
     const b = this.lastBatch;
-    if (!b) return { ok: true, detail: `${key}; batched every ${this.batchEveryMinutes} min, first batch pending` };
+    const head = `${key}; whole market every ${this.batchEveryMinutes} min`;
+    if (!b) return { ok: true, detail: `${head}, first download pending` };
     const mins = Math.round((this.now().getTime() - b.at.getTime()) / 60_000);
-    const parts = [`${key}; batched every ${this.batchEveryMinutes} min`, `last ${mins}m ago: ${b.priced} of ${b.requested} items priced`];
-    if (b.dropped) parts.push(`${b.dropped} over the ${this.callsPerBatch() * AHPRICE_BATCH_SIZE}-item budget`);
-    if (b.error) parts.push(`error: ${b.error}`);
-    return { ok: !b.error || b.priced > 0, detail: parts.join(", ") };
+    const held = this.tableRows().length;
+    if (b.error) return { ok: held > 0, detail: `${head}; last try ${mins}m ago failed (${b.error})${held ? `, still answering from the previous ${held} items` : ""}` };
+    return { ok: true, detail: `${head}; last ${mins}m ago, ${b.priced} items` };
   }
+}
+
+/** Split one CSV line, honouring double quotes ("" is a literal quote). */
+function splitCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else cur += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+/**
+ * /api/v1/export/prices.csv: header
+ * `item_id,name,market_avg_copper,latest_floor_copper,samples,last_seen_at,true_value_copper`,
+ * read by column name. Rows without `last_seen_at` are skipped.
+ */
+export function parseAhpriceCsv(text: string, marketKey: string, fetchedAt: Date, attribution: ItemObservation["attribution"]): ItemObservation[] {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
+  const header = splitCsvLine(lines.shift() ?? "").map((h) => h.trim());
+  if (!header.includes("item_id")) throw new Error(`Unexpected AHPrice export header "${header.join(",").slice(0, 60)}"`);
+  const rows = lines.map((l) => Object.fromEntries(splitCsvLine(l).map((v, i) => [header[i] ?? `_${i}`, v === "" ? null : v])));
+  return parseAhpricePrices(rows, marketKey, fetchedAt, attribution);
 }
 
 /** Accepts a list of item-price objects, bare or under items/prices/results. */

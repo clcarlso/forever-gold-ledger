@@ -212,21 +212,16 @@ export class MarketService {
     return this.liveProviders.filter((p) => p.refreshBatch && (p.batchEveryMinutes ?? 0) > 0);
   }
 
-  /**
-   * Refresh every batch provider's watchlist (default: the whole item catalog).
-   * Results stay in the provider's memory only, for at most its retention time.
-   */
-  async refreshLiveBatches(now: Date, watchlist?: number[]): Promise<{ provider: string; requested: number; priced: number; dropped: number; calls: number; error?: string }[]> {
+  /** Refresh every batch provider. Results stay in the provider's memory only, for at most its retention time. */
+  async refreshLiveBatches(now: Date): Promise<{ provider: string; priced: number; calls: number; error?: string }[]> {
     const providers = this.batchProviders;
     if (!providers.length) return [];
-    const ctx = await this.context(now);
-    const market = this.liveMarket(ctx);
-    const ids = watchlist?.length ? watchlist : (await getItems(this.db)).map((r) => r.id);
+    const market = this.liveMarket(await this.context(now));
     const out = [];
     for (const p of providers.filter((x) => x.supports(market))) {
       const errors: string[] = [];
-      const r = await this.callLive(p, () => p.refreshBatch!(market, ids), errors);
-      out.push({ provider: p.policy.id, ...(r ?? { requested: ids.length, priced: 0, dropped: 0, calls: 0 }), ...(errors[0] ? { error: errors[0] } : {}) });
+      const r = await this.callLive(p, () => p.refreshBatch!(market), errors);
+      out.push({ provider: p.policy.id, ...(r ?? { priced: 0, calls: 0 }), ...(errors[0] ? { error: errors[0] } : {}) });
     }
     return out;
   }
