@@ -27,6 +27,11 @@ import {
   type ItemObservation,
   type LiveMarket,
   type ProviderId,
+  UmbralMarketProvider,
+  UMBRAL_USER_AGENT,
+  findUmbralHouse,
+  parseUmbralItem,
+  parseUmbralItems,
 } from "@fgl/market";
 
 // Synthetic payloads written from each provider's documented format (not captured responses).
@@ -250,5 +255,94 @@ describe("market service with a live provider", () => {
     await expect(
       ingestSnapshot(h.db, m, { provider: "ahledger", market: { region: "us", faction: "horde", ruleset: "normal", houseId: 114, namespace: "dynamic-forever-us" }, observedAt: clock, fetchedAt: clock, schemaVersion: 1, listings: [] }, 30),
     ).rejects.toThrow(/may not be stored/);
+  });
+});
+
+// Umbral Market payloads trimmed from real answers fetched on 2026-12-20 (US, set B = PvE, Horde house 114).
+describe("Umbral Market", () => {
+  const ts = 1797782400;
+  const HOUSES = {
+    region: "us",
+    default_set: "B",
+    confirmed: false,
+    sets: [
+      { set: "A", ruleset: "pvp", label: "PvP", empty: false, houses: { alliance: 110, horde: 113, neutral: 116 } },
+      { set: "B", ruleset: "normal", label: "PvE", empty: false, houses: { alliance: 111, horde: 114, neutral: 117 } },
+      { set: "C", ruleset: null, label: "Reserved", empty: true, houses: { alliance: 112, horde: 115, neutral: 118 } },
+    ],
+    updated: ts,
+    scanned: ts + 1943,
+  };
+  const row = { set: "B", label: "PvE", faction: "horde", house: 114, bkey: "", sfx: "", ts, scanned: ts + 1943, minp: 165, mkt: 171, med: 175, qty: 3682, n: 96 };
+  const ITEM = {
+    region: "us",
+    item: { id: 2840, name: "Copper Bar" },
+    prices: [{ ...row, set: "A", label: "PvP", house: 113, minp: 300 }, { ...row, faction: "alliance", house: 111, minp: 120 }, row],
+    tsm: { sold_per_day: 2991.978 },
+    credit: "Data by Umbral Market",
+    url: "https://umbralmarket.com/forever/item/2840",
+  };
+  const ITEMS = {
+    region: "us",
+    set: "B",
+    faction: "horde",
+    house: 114,
+    ts,
+    scanned: ts + 1943,
+    fields: ["id", "bkey", "sfx", "name", "q", "icon", "cls", "sub", "ilvl", "req", "minp", "mkt", "med", "qty", "n", "chg24", "inv", "sold_per_day", "sale_rate", "avg_sale"],
+    rows: [
+      [2840, "", "", "Copper Bar", 1, "inv_ingot_02", 7, 7, 10, 0, 165, 171, 175, 3682, 96, 0.0, 0, 2991.978, 0.891, 147],
+      [35, "", "", "Bent Staff", 1, "inv_staff_08", 2, 10, 2, 1, 3599, 3673, 4200, 17, 17, -42.6, 17, 0.936, 0.312, 599],
+      [15210, "b1", "", "Raider Shortsword", 2, "x", 2, 7, 20, 15, 9000, 9500, 9600, 2, 2, 0, 0, 1, 0.1, 9000],
+      [15210, "b2", "", "Raider Shortsword", 2, "x", 2, 7, 20, 15, 8000, 8800, 9000, 3, 3, 0, 0, 1, 0.1, 8000],
+    ],
+  };
+
+  it("finds Normal Horde US as set B, house 114, and skips empty sets", () => {
+    expect(findUmbralHouse(HOUSES, market)).toEqual({ set: "B", faction: "horde", houseId: 114 });
+    expect(findUmbralHouse(HOUSES, { ...market, ruleset: "hardcore" })).toBeNull();
+  });
+
+  it("reads our house from /item and ignores the others", () => {
+    const o = parseUmbralItem(ITEM, 2840, { set: "B", faction: "horde", houseId: 114 }, "us-normal-horde", now, null)!;
+    expect(o).toMatchObject({ provider: "umbral-market", lineage: "blizzard-api", minUnitPrice: 165, quantity: 3682, typicalPrice: 171, soldPerDay: null });
+    expect(o.observedAt.getTime()).toBe(ts * 1000);
+    expect(parseUmbralItem({ prices: [] }, 2840, { set: "B", faction: "horde", houseId: 114 }, "k", now, null)).toBeNull();
+  });
+
+  it("reads the whole-house /items table and folds variants into one row per item", () => {
+    const rows = parseUmbralItems(ITEMS, "us-normal-horde", now, null);
+    expect(rows).toHaveLength(3);
+    expect(rows.find((r) => r.itemId === 2840)).toMatchObject({ minUnitPrice: 165, typicalPrice: 171, quantity: 3682 });
+    expect(rows.find((r) => r.itemId === 15210)).toMatchObject({ minUnitPrice: 8000, quantity: 5 });
+    expect(() => parseUmbralItems({ rows: [] }, "k", now, null)).toThrow(/timestamp/);
+  });
+
+  it("names itself in the User-Agent, caches /houses, links the item page and credits Umbral Market", async () => {
+    const log: { url: string; ua?: string }[] = [];
+    const f = (async (url: string | URL, init?: RequestInit) => {
+      const u = String(url);
+      log.push({ url: u, ua: (init?.headers as Record<string, string>)["user-agent"] });
+      const body = u.includes("/houses") ? HOUSES : u.includes("/item/2840") ? ITEM : u.includes("/items") ? ITEMS : null;
+      return body ? new Response(JSON.stringify(body)) : new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    const p = new UmbralMarketProvider({ now: () => now, fetch: f });
+    const [o] = await p.items(market, [2840]);
+    await p.marketSummary(market);
+    expect(log.map((l) => new URL(l.url).pathname + new URL(l.url).search)).toEqual([
+      "/api/forever/v1/houses?region=us",
+      "/api/forever/v1/item/2840?region=us",
+      "/api/forever/v1/items?region=us&set=B&faction=horde",
+    ]);
+    expect(log.every((l) => l.ua === UMBRAL_USER_AGENT)).toBe(true);
+    expect(o!.attribution).toEqual({ text: "Data by Umbral Market", url: "https://umbralmarket.com/forever", nofollow: false });
+    expect(o!.itemUrl).toBe("https://umbralmarket.com/forever/item/2840");
+    expect(PROVIDER_POLICIES["umbral-market"]).toMatchObject({ mode: "live", lineage: "blizzard-api", archiveAllowed: false });
+    expect(p.supports({ ...market, faction: "neutral" })).toBe(false);
+  });
+
+  it("counts as the same source as Blizzard in cross-checks", () => {
+    const cc = crossCheck([obs({ provider: "blizzard", lineage: "blizzard-api" }), obs({ provider: "umbral-market", lineage: "blizzard-api", minUnitPrice: 165 })]);
+    expect(cc.lineages).toBe(1);
   });
 });

@@ -97,9 +97,9 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 The app reads market data from several providers through two kinds of adapter, and never treats one provider as the only source of truth.
 
 - **Snapshot providers** (`MARKET_PROVIDER`): whole-market order books we may store and analyse, for at most 30 days. Blizzard, and the fixture for development. Order-book depth (needed to walk the book for a quote or a deal) only comes from here.
-- **Live providers** (`LIVE_PROVIDERS`): queried when a command needs them, cached in memory for no longer than the provider allows, and never written to the database. AHledger, AHPrice and AuctionHouse.fyi.
+- **Live providers** (`LIVE_PROVIDERS`): queried when a command needs them, cached in memory for no longer than the provider allows, and never written to the database. AHledger, AHPrice, AuctionHouse.fyi and Umbral Market.
 
-For each item, `/price` gathers every source, scores each observation on freshness (decays to zero at the stale threshold), provider reliability (drops after failures), completeness (book, lowest price, typical price, history, volume) and agreement with independent sources, picks the best one, and shows a cross-check. Blizzard and AuctionHouse TK count as one source in cross-checks because TK republishes Blizzard's snapshots. `/deals`, `/craft opportunities`, `/invest` and portfolio valuations use AHledger's 7-day median and estimated sales per day when it is enabled; deals still need a stored order book.
+For each item, `/price` gathers every source, scores each observation on freshness (decays to zero at the stale threshold), provider reliability (drops after failures), completeness (book, lowest price, typical price, history, volume) and agreement with independent sources, picks the best one, and shows a cross-check. Blizzard, AuctionHouse TK and Umbral Market count as one source in cross-checks because TK and Umbral Market republish Blizzard's snapshots. `/deals`, `/craft opportunities`, `/invest` and portfolio valuations use AHledger's 7-day median and estimated sales per day when it is enabled; deals still need a stored order book.
 
 Each provider's limits are encoded in `packages/market/src/providers/policy.ts` and enforced in code: retention (live providers can't be stored; Blizzard data is purged after 30 days), our own rate limiter under the published limits, `Retry-After` back-off, and credits. Every reply that shows AHledger data includes a "Prices from AHledger" link, and the dashboard marks it `rel="nofollow"`, as AHledger's terms require.
 
@@ -109,9 +109,12 @@ Each provider's limits are encoded in `packages/market/src/providers/policy.ts` 
 | AHledger | Yes (`forever.normal.horde.us`) | Optional, free | 30/min (300 with key); price table 60/hour | Only for the response's cache time (1 min); archives and model training need a Data licence | Link required, nofollow | Live adapter, offline tests |
 | AHPrice | Yes (`us-normal-horde`) | Optional (Pro) | 10/hour, 100/day | Not stated (we keep ≤ 1 hour) | Not stated (we credit) | Live adapter, offline tests |
 | AuctionHouse.fyi | Yes (`forever.normal.horde.us`, US only) | Optional; contributor or premium for live, depth, volume | Hourly answers, 7 days history | Not stated (we keep ≤ 1 hour) | Not stated (we credit) | Live adapter, offline tests |
+| Umbral Market | Yes (set `B` "PvE", Horde house 114) | None | 200/min per endpoint; asks for about one call per house per hour (we cap at 30/min) | Not stated; no resale or republishing as our own feed (we keep ≤ 1 hour) | Visible "Data by Umbral Market" link; item names link to its item page | Live adapter, tested against real answers |
 | AuctionHouse TK | Yes (`us-2-114`) | None | Poll at most hourly | Not stated (Blizzard-derived, so we use 30 days) | Link appreciated | Not enabled: response fields need checking |
 
-Enable a live provider by adding it to `LIVE_PROVIDERS` in `.env` (and its key if you have one). Nothing is called until you do.
+Enable a live provider by adding it to `LIVE_PROVIDERS` in `.env` (and its key if you have one), for example `LIVE_PROVIDERS=ahledger,umbral-market`. Nothing is called until you do.
+
+Umbral Market needs no key. It gives Blizzard's hourly prices for every item in one call (`/items`), which `/deals`, `/invest` and valuations use as a reference; `/price` asks for the single item. It has no per-listing data, so book walks still come from a stored snapshot. Its `/houses` answer maps Normal Horde US to house 114, matching the Blizzard house id this project expected.
 
 ## Discord setup (you do this)
 

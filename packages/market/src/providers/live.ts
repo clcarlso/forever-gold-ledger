@@ -67,6 +67,10 @@ export abstract class BaseLiveProvider implements LiveProvider {
   abstract items(market: LiveMarket, itemIds: number[]): Promise<ItemObservation[]>;
 
   protected abstract baseUrl(): string;
+  /** Headers every request carries (e.g. a User-Agent a provider asks for). */
+  protected extraHeaders(): Record<string, string> {
+    return {};
+  }
   protected authHeaders(): Record<string, string> {
     return this.cfg.apiKey ? { authorization: `Bearer ${this.cfg.apiKey}` } : {};
   }
@@ -103,7 +107,7 @@ export abstract class BaseLiveProvider implements LiveProvider {
     if (hit) return { body: hit.body, headers: hit.headers };
     const t = this.now().getTime();
     if (t < this.blockedUntil || !this.rateLimiter().tryAcquire()) throw new RateLimitedError(this.policy.label);
-    const res = await this.fetchImpl(url, { headers: { accept: as === "json" ? "application/json" : "text/plain", ...this.authHeaders() } });
+    const res = await this.fetchImpl(url, { headers: { accept: as === "json" ? "application/json" : "text/plain", ...this.extraHeaders(), ...this.authHeaders() } });
     if (res.status === 429 || res.status === 503) {
       const retry = Number(res.headers.get("retry-after") ?? "60");
       this.blockedUntil = t + (Number.isFinite(retry) ? retry : 60) * 1000;

@@ -24,6 +24,8 @@ export interface ItemObservation {
   book: BookLevel[] | null;
   history: PricePoint[] | null;
   attribution: { text: string; url: string; nofollow: boolean } | null;
+  /** The provider's page for this item, when its terms ask us to link item names there. */
+  itemUrl?: string;
 }
 
 export interface ObservationAssessment {

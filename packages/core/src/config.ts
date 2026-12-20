@@ -40,9 +40,9 @@ export const envSchema = z.object({
 
   /**
    * Live providers queried on demand (never stored), comma-separated:
-   * ahledger, ahprice, auctionhouse-fyi. Empty = none are called.
+   * ahledger, ahprice, auctionhouse-fyi, umbral-market. Empty = none are called.
    */
-  LIVE_PROVIDERS: csv.pipe(z.array(z.enum(["ahledger", "ahprice", "auctionhouse-fyi"]))),
+  LIVE_PROVIDERS: csv.pipe(z.array(z.enum(["ahledger", "ahprice", "auctionhouse-fyi", "umbral-market"]))),
   AHLEDGER_API_KEY: z.string().optional(),
   AHPRICE_API_KEY: z.string().optional(),
   AUCTIONHOUSE_FYI_API_KEY: z.string().optional(),

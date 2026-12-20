@@ -12,6 +12,7 @@ import {
   AhledgerProvider,
   AhpriceProvider,
   AuctionhouseFyiProvider,
+  UmbralMarketProvider,
   BaseLiveProvider,
   type LiveProvider,
   type MarketAdapter,
@@ -49,6 +50,8 @@ export function createLiveProviders(env: AppEnv, now: () => Date = () => new Dat
         return new AhpriceProvider({ apiKey: env.AHPRICE_API_KEY, now });
       case "auctionhouse-fyi":
         return new AuctionhouseFyiProvider({ apiKey: env.AUCTIONHOUSE_FYI_API_KEY, now });
+      case "umbral-market":
+        return new UmbralMarketProvider({ now });
     }
   });
 }
