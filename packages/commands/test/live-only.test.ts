@@ -108,16 +108,16 @@ describe("live sources only (MARKET_PROVIDER=none)", () => {
 
   it("/price shows live prices and says a cost needs listings, without the sample book", async () => {
     const out = await run("price", { item: "Militant Shortsword", quantity: 3 });
-    expect(out).toContain("Needs every auction listing");
+    expect(out).toContain("Cost needs every auction listing");
     expect(out).toMatch(/Umbral Market.*lowest 80s \(2 listed\)/);
-    expect(out).not.toMatch(/Fixture data|Book walk/);
+    expect(out).not.toMatch(/Fixture data|What you'd buy/);
     expect(out).toContain("Live sources only · no stored listings");
   });
 
   it("/deals explains why there are none instead of using sample data", async () => {
     const out = await run("deals", { budget: "10g" });
     expect(out).toContain("No auction listings are stored");
-    expect(out).not.toMatch(/Flip:/);
+    expect(out).not.toMatch(/Buy \*\*/);
   });
 
   it("the purge stops if the ledger uses a sample-only item", async () => {

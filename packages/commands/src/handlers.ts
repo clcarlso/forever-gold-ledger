@@ -16,7 +16,7 @@ import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type
 import { countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
-import { COLORS, clip, errorReply, g, marketFooter, pct, type Embed, type EmbedField, type Reply } from "./render";
+import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Embed, type EmbedField, type Reply } from "./render";
 
 export interface Caller {
   discordUserId: string;
@@ -186,7 +186,7 @@ function withDashboard(env: CommandEnv, reply: Reply): Reply {
 
 async function providerLines(env: CommandEnv, now: Date): Promise<string> {
   const rows = await env.market.providerStatuses(now);
-  return rows.length ? rows.map((r) => `${r.ok ? "✅" : "⚠️"} ${r.label} (${r.mode}): ${r.detail}`).join("\n") : "None configured";
+  return rows.length ? rows.map((r) => `${r.ok ? "✅" : "⚠️"} **${r.label}** · ${r.mode}\n${r.detail}`).join("\n") : "None configured";
 }
 
 async function ping(env: CommandEnv): Promise<Reply> {
@@ -196,13 +196,10 @@ async function ping(env: CommandEnv): Promise<Reply> {
     ephemeral: true,
     embeds: [
       {
-        title: "Pong",
+        title: "🏓 Pong",
+        description: dots(`✅ Database OK (${snapshots} snapshot${snapshots === 1 ? "" : "s"})`, `${ctx.freshness.actionable ? "🟢" : "🟠"} Market data ${ctx.freshness.status}`) + `\n${ctx.freshness.explanation}`,
         color: ctx.freshness.actionable ? COLORS.ok : COLORS.warn,
-        fields: [
-          { name: "Database", value: `OK (${snapshots} snapshot(s) stored)`, inline: true },
-          { name: "Providers", value: await providerLines(env, ctx.now) },
-          { name: "Market data", value: `${ctx.freshness.status}. ${ctx.freshness.explanation}` },
-        ],
+        fields: [{ name: "Providers", value: await providerLines(env, ctx.now) }],
         footer: marketFooter(ctx, "America/Chicago"),
       },
     ],
@@ -217,58 +214,56 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const { quote, view } = await env.market.quote(ctx, item.id, qty);
   // Without stored listings there is no book to walk: say so instead of showing an empty book.
   const listings = ctx.snapshot !== null;
-  const fields: EmbedField[] = [
-    { name: "Item", value: `${item.name} (ID ${item.id})`, inline: true },
-    ...(listings
-      ? []
-      : [{ name: `Cost for ${qty}`, value: "Needs every auction listing (a Blizzard snapshot). The live lowest and typical prices are under Sources.", inline: false }]),
-  ];
-  if (listings) fields.push(
-    {
-      name: `Cost for ${qty}`,
-      value:
-        quote.filled === 0
-          ? "Nothing listed with a buyout."
-          : quote.shortfall > 0
-            ? `Only ${quote.filled} available: ${g(quote.totalCost)} total. The other ${quote.shortfall} are not priced.`
-            : `${g(quote.totalCost)} total (avg ${g(quote.averageUnitPrice!)}, last unit ${g(quote.marginalUnitPrice!)})`,
-      inline: true,
-    },
-    { name: "Lowest buyout", value: quote.lowestUnitPrice !== null ? g(quote.lowestUnitPrice) : "none", inline: true },
-    { name: "Listed supply", value: `${quote.availableQuantity} units in ${quote.listingCount} listing(s)`, inline: true },
-  );
+  const lines: string[] = [];
+  if (!listings) lines.push("Cost needs every auction listing (a Blizzard snapshot). Live prices are under Sources.");
+  else if (quote.filled === 0) lines.push("Nothing listed with a buyout.");
+  else if (quote.shortfall > 0) lines.push(`Only **${quote.filled}** for sale: **${g(quote.totalCost)}** total. The other ${quote.shortfall} can't be bought.`);
+  else lines.push(`**${g(quote.totalCost)}** total`, dots(`avg ${g(quote.averageUnitPrice!)}`, qty > 1 && `last unit ${g(quote.marginalUnitPrice!)}`));
+  const fields: EmbedField[] = [];
+  if (listings)
+    fields.push(
+      { name: "Lowest", value: quote.lowestUnitPrice !== null ? g(quote.lowestUnitPrice) : "none", inline: true },
+      { name: "Typical", value: view.history.median !== null ? g(view.history.median) : "unknown", inline: true },
+      { name: "Listed", value: `${quote.availableQuantity.toLocaleString("en-US")} in ${quote.listingCount} listing${quote.listingCount === 1 ? "" : "s"}`, inline: true },
+    );
   if (listings || view.history.samples)
     fields.push({
-      name: `History (${env.market.historyDays}d)`,
+      name: `Last ${env.market.historyDays} days`,
       value: view.history.samples
-        ? `median ${g(view.history.median!)}, range ${g(view.history.low!)}–${g(view.history.high!)}, ${view.history.samples} observations (${view.confidence} confidence)`
-        : "No history yet (inconclusive).",
+        ? dots(`${g(view.history.low!)} to ${g(view.history.high!)}`, `${view.history.samples} observations`, confidence(view.confidence))
+        : "No history yet.",
     });
-  if (quote.fills.length > 1) fields.push({ name: "Book walk", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join("\n")), inline: false });
-  // With live sources and no stored listings, the Cost field already says what is missing.
-  let description = ctx.freshness.actionable || (!listings && env.market.liveProviders.length) ? undefined : `⚠ ${ctx.freshness.explanation}`;
+  if (quote.fills.length > 1) fields.push({ name: "What you'd buy", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join(" · ")) });
+  // With live sources and no stored listings, the first line already says what is missing.
+  const warnings: string[] = [];
+  if (!(ctx.freshness.actionable || (!listings && env.market.liveProviders.length))) warnings.push(`⚠️ ${ctx.freshness.explanation}`);
   if (env.market.liveProviders.length) {
     const sel = await env.market.observeItem(ctx, item.id);
-    const lines = sel.assessed.map((a) => {
+    const srcLines = sel.assessed.map((a) => {
       const o = a.observation;
       const label = policyFor(o.provider as ProviderId).label;
-      const parts = [o.minUnitPrice !== null ? `lowest ${g(o.minUnitPrice)}${o.quantity !== null ? ` (${o.quantity} listed)` : ""}` : null, o.typicalPrice !== null ? `typical ${g(o.typicalPrice)}` : null, o.soldPerDay !== null ? `~${Math.round(o.soldPerDay).toLocaleString("en-US")}/day sold (est.)` : null].filter(Boolean);
-      const name = o.itemUrl ? ` ([${item.name}](${o.itemUrl}))` : "";
-      return `${sel.chosen === a ? "▶ " : ""}${label}${name}: ${parts.join(", ") || "no price"}; ${formatAge(a.ageMs)} old${a.stale ? " (stale)" : ""}`;
+      const head = `${sel.chosen === a ? "▶ " : ""}${o.itemUrl ? `[${label}](${o.itemUrl})` : `**${label}**`}`;
+      const parts = dots(
+        o.minUnitPrice !== null && `lowest ${g(o.minUnitPrice)}${o.quantity !== null ? ` (${o.quantity.toLocaleString("en-US")} listed)` : ""}`,
+        o.typicalPrice !== null && `typical ${g(o.typicalPrice)}`,
+        o.soldPerDay !== null && `~${Math.round(o.soldPerDay).toLocaleString("en-US")} sold/day`,
+        `${formatAge(a.ageMs)} old${a.stale ? " ⚠️ stale" : ""}`,
+      );
+      return `${head}: ${parts || "no price"}`;
     });
-    if (sel.errors.length) lines.push(...sel.errors.map((e) => `⚠ ${e}`));
-    fields.push({ name: "Sources", value: clip(lines.join("\n") || "No source has this item.") });
+    if (sel.errors.length) srcLines.push(...sel.errors.map((e) => `⚠️ ${e}`));
+    fields.push({ name: "Sources", value: clip(srcLines.join("\n") || "No source has this item.") });
     const cc = sel.crossCheck;
     fields.push({
       name: "Cross-check",
       value:
         cc.lineages >= 2
-          ? `${cc.lineages} independent sources; typical price consensus ${g(cc.consensus!)}, spread ${((cc.spread ?? 0) * 100).toFixed(0)}%${cc.agrees ? " (they agree)" : " (they disagree; treat with care)"}. ${sel.reason}`.trim()
+          ? `${cc.agrees ? "✅" : "⚠️"} ${cc.lineages} sources ${cc.agrees ? "agree" : "disagree"}: typical ~${g(cc.consensus!)}, ${((cc.spread ?? 0) * 100).toFixed(0)}% apart. ${sel.reason}`.trim()
           : `${sel.reason} ${cc.notes.join(" ")}`.trim(),
     });
     const chosen = sel.chosen?.observation;
     if (chosen && !chosen.book && ctx.snapshot && chosen.observedAt > ctx.snapshot.observedAt && chosen.minUnitPrice !== null) {
-      description = `${description ? `${description}\n` : ""}A fresher lowest price (${g(chosen.minUnitPrice)}) is shown under Sources; the cost above walks the last stored order book.`;
+      warnings.push(`ℹ️ A fresher lowest price (${g(chosen.minUnitPrice)}) is under Sources; the total walks the last stored listings.`);
     }
     const credit = creditsField(sel.observations.map((o) => o.attribution));
     if (credit) fields.push(credit);
@@ -277,11 +272,11 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     ephemeral: true,
     embeds: [
       {
-        title: `Quote: ${qty} × ${item.name}`,
-        description,
+        title: `💰 ${qty} × ${item.name}`,
+        description: [...lines, ...warnings].join("\n"),
         color: ctx.freshness.actionable ? COLORS.info : COLORS.warn,
         fields,
-        footer: marketFooter(ctx, u.preferences.timezone),
+        footer: `Item ${item.id} · ${marketFooter(ctx, u.preferences.timezone)}`,
       },
     ],
   };
@@ -304,20 +299,25 @@ async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
     ephemeral: true,
     embeds: [
       {
-        title: `Market: ${ctx.market.label}`,
-        description: ctx.freshness.explanation,
+        title: `📊 Market: ${ctx.market.label}`,
+        description: [
+          `${ctx.freshness.actionable ? "🟢" : "🟠"} ${ctx.freshness.explanation}`,
+          dots(
+            `${(ctx.snapshot?.listingCount ?? 0).toLocaleString("en-US")} listings`,
+            missing.length ? `⚠️ ${missing.length} hour${missing.length === 1 ? "" : "s"} missing in the last day` : "no gaps in the last day",
+          ),
+        ].join("\n"),
         color: ctx.freshness.actionable ? COLORS.info : COLORS.warn,
         fields: [
-          { name: "House", value: `${ctx.market.namespace}, house ${ctx.market.houseId}`, inline: true },
-          { name: "Listings in snapshot", value: String(ctx.snapshot?.listingCount ?? 0), inline: true },
           {
-            name: "Top movers vs. typical price",
-            value: movers.length ? movers.map((m) => `${m.name}: ${g(m.now)} vs ${g(m.typical)} (${m.change >= 0 ? "+" : ""}${(m.change * 100).toFixed(0)}%)`).join("\n") : "Not enough history.",
+            name: "Biggest moves vs. typical price",
+            value: movers.length
+              ? movers.map((m) => `${m.change >= 0 ? "📈" : "📉"} **${m.change >= 0 ? "+" : ""}${(m.change * 100).toFixed(0)}%** ${m.name}: ${g(m.now)} (usually ${g(m.typical)})`).join("\n")
+              : "Not enough history.",
           },
-          { name: "Data gaps (24h)", value: missing.length ? `${missing.length} hour(s) with no snapshot` : "None" },
           { name: "Providers", value: await providerLines(env, ctx.now) },
         ],
-        footer: marketFooter(ctx, u.preferences.timezone),
+        footer: `${ctx.market.namespace} house ${ctx.market.houseId} · ${marketFooter(ctx, u.preferences.timezone)}`,
       },
     ],
   };
@@ -345,17 +345,26 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const { dealInputs, cash, lookup } = await engineInputs(env, u, ctx);
   const caps = planCaps(cash, u.settings, money(inv, "budget"));
   const result = findDeals({ inputs: dealInputs, settings: u.settings, budget: Math.min(caps.budget, caps.positionCap || caps.budget), freshness: ctx.freshness, limit: 5 });
+  const perDeal = Math.min(caps.budget, caps.positionCap || caps.budget);
+  const total = result.deals.reduce((n, d) => n + d.expectedProfit, 0);
   const embed: Embed = {
-    title: `Deals within ${g(caps.budget)}`,
-    description: `${result.explanation}${result.actionable ? `\nReserve kept: ${g(caps.reserve)}. Per-position cap: ${g(caps.positionCap)}.` : ""}`,
+    title: result.deals.length ? `💰 ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"} · ${signed(total)} est. profit` : "💰 Deals",
+    description: result.actionable
+      ? [
+          result.deals.length ? `Up to **${g(perDeal)}** each, from **${g(caps.budget)}** to spend (${g(caps.reserve)} kept in reserve).` : result.explanation,
+          result.deals.length ? "Profit is after the AH cut; sell times are estimates." : "",
+        ].filter(Boolean).join("\n")
+      : `⚠️ ${result.explanation}`,
     color: result.actionable ? (result.deals.length ? COLORS.ok : COLORS.info) : COLORS.warn,
     fields: result.deals.map((d, i) => ({
-      name: `${i + 1}. ${d.kind === "vendor" ? "Vendor flip" : "Flip"}: ${d.buyQuantity} × ${d.itemName}`,
+      name: `${i + 1}. ${d.itemName}`,
       value: clip(
         [
-          `Buy at or below **${g(d.maxUnitPrice)}** each: ${g(d.totalCost)} total (avg ${g(d.averageUnitCost)})`,
-          d.kind === "vendor" ? `Sell to a vendor at ${g(d.targetUnitPrice)} each` : `List at ${g(d.targetUnitPrice)} each; after the AH cut and allowance: ${g(d.expectedNetProceeds - d.expenseAllowance)}`,
-          `Est. profit ${g(d.expectedProfit)} (${pct(d.roiBps)}), ~${d.expectedDays < 1 ? "under a day" : `${d.expectedDays.toFixed(1)} days`} to sell (heuristic), ${d.confidence} confidence`,
+          `📈 **${signed(d.expectedProfit)}** (${roi(d.roiBps)}) · ${confidence(d.confidence)}`,
+          `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
+          d.kind === "vendor"
+            ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each`
+            : `🏷️ List at **${g(d.targetUnitPrice)}** each · sells in ${sellTime(d.expectedDays)}`,
         ].join("\n"),
       ),
     })),
@@ -385,17 +394,18 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
     ephemeral: true,
     embeds: [
       {
-        title: "Craft opportunities",
-        description: result.explanation,
+        title: "🔨 Craft opportunities",
+        description: result.actionable ? `${result.explanation}\n✅ recipe you know · ❔ you can learn it (not confirmed)` : `⚠️ ${result.explanation}`,
         color: result.actionable ? COLORS.info : COLORS.warn,
         fields: result.opportunities.map((o, i) => ({
-          name: `${i + 1}. ${o.crafts}× ${o.recipeName} (${o.profession} ${o.skillRequired}${o.status === "known" ? ", known" : ", eligible: not confirmed learned"})`,
+          name: `${i + 1}. ${o.crafts > 1 ? `${o.crafts}× ` : ""}${o.recipeName}`,
           value: clip(
             [
-              `Makes ${o.outputQuantity} ${o.outputName}; list at ${o.targetUnitPrice !== null ? g(o.targetUnitPrice) : "?"} each`,
-              `Materials: ${o.materials.map((m) => `${m.needed} ${m.itemName}${m.fromStock ? ` (${m.fromStock} owned)` : ""}${m.source === "vendor" ? " [vendor]" : ""}`).join(", ")}`,
-              `Cash to buy: ${g(o.cashOutlay)}${o.stockOpportunityCost ? `; owned materials valued at ${g(o.stockOpportunityCost)}` : ""}`,
-              `Est. profit ${g(o.expectedProfit ?? 0)} (${pct(o.roiBps)}); ${o.competition.units} competing unit(s) listed; ${o.confidence} confidence`,
+              `📈 **${signed(o.expectedProfit ?? 0)}** (${roi(o.roiBps)}) · ${confidence(o.confidence)}`,
+              `${o.status === "known" ? "✅" : "❔"} ${o.profession} ${o.skillRequired} · makes ${o.outputQuantity}${o.outputName !== o.recipeName ? ` ${o.outputName}` : ""}`,
+              `🧱 ${o.materials.map((m) => `${m.needed} ${m.itemName}${m.fromStock ? ` (${m.fromStock} owned)` : ""}${m.source === "vendor" ? " (vendor)" : ""}`).join(", ")}`,
+              `🛒 Spend ${gs(o.cashOutlay)}${o.stockOpportunityCost ? ` + ${gs(o.stockOpportunityCost)} of your stock` : ""}`,
+              `🏷️ List at **${o.targetUnitPrice !== null ? g(o.targetUnitPrice) : "?"}** · ${o.competition.units} competing`,
             ].join("\n"),
           ),
         })),
@@ -438,24 +448,27 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
     ephemeral: true,
     embeds: [
       {
-        title: `Investment plan: ${g(plan.budget)} to invest`,
-        description: [plan.explanation, defaultCash ? `Your tracked cash is still the default ${g(plan.cash)} starting amount. Set your real gold with /settings cash.` : null].filter(Boolean).join("\n"),
+        title: `🧭 Investment plan: ${g(plan.budget)} to invest${plan.allocations.length ? ` · ${signed(plan.expectedProfit)} est. profit` : ""}`,
+        description: [
+          plan.actionable ? plan.explanation : `⚠️ ${plan.explanation}`,
+          plan.allocations.length ? `Spend **${gs(plan.allocated)}**, keep ${gs(plan.unallocated)} unspent. Profit assumes everything sells.` : null,
+          defaultCash ? `⚠️ Your tracked cash is still the default ${g(plan.cash)} starting amount. Set your real gold with /settings cash.` : null,
+        ].filter(Boolean).join("\n"),
         color: plan.actionable ? (plan.noTrade ? COLORS.info : COLORS.ok) : COLORS.warn,
         fields: [
           {
             name: "Budget",
             value: `${g(plan.budget)} of ${g(plan.cash)} tracked cash (${g(plan.reserve)} always kept in reserve${plan.budget < plan.cash - plan.reserve ? `; ${g(plan.cash - plan.reserve - plan.budget)} more available` : ""})`,
           },
-          { name: "Most per position", value: g(plan.positionCap), inline: true },
+          { name: "Max per item", value: g(plan.positionCap), inline: true },
           {
-            name: "Bucket limits",
-            value: `Crafting ${g(plan.bucketCaps.crafting)} · Liquid materials ${g(plan.bucketCaps["liquid-materials"])} · Consumables ${g(plan.bucketCaps.consumables)} · Flips ${g(plan.bucketCaps.flips)}`,
+            name: "Limits by type",
+            value: dots(`🔨 Crafting ${gs(plan.bucketCaps.crafting)}`, `🧱 Materials ${gs(plan.bucketCaps["liquid-materials"])}`, `🧪 Consumables ${gs(plan.bucketCaps.consumables)}`, `🔁 Flips ${gs(plan.bucketCaps.flips)}`),
           },
           ...plan.allocations.map((a, i) => ({
             name: `${i + 1}. ${a.label}`,
-            value: clip(`${a.bucket}: ${g(a.capital)} → est. profit ${g(a.expectedProfit)}\n${a.reason}`),
+            value: clip(`${BUCKET_ICON[a.bucket] ?? "•"} ${gs(a.capital)} → **${signed(a.expectedProfit)}**\n_${a.reason}_`),
           })),
-          { name: "Totals", value: `Allocated ${g(plan.allocated)}, unallocated ${g(plan.unallocated)}, est. profit ${g(plan.expectedProfit)} if everything sells (not guaranteed).` },
           ...[creditsField(referenceCredits(lookup.referenceSources))].filter((f): f is EmbedField => f !== null),
         ],
         footer: marketFooter(ctx, u.preferences.timezone),
@@ -464,10 +477,12 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
   });
 }
 
+const BUCKET_ICON: Record<string, string> = { crafting: "🔨", "liquid-materials": "🧱", consumables: "🧪", flips: "🔁" };
+
 async function positionLine(env: CommandEnv, u: UserCtx, itemId: number): Promise<string> {
   const pos = (await env.ledger.positions(u.userId)).find((p) => p.itemId === itemId);
   const account = await env.ledger.account(u.userId);
-  return `Now holding ${pos?.quantity ?? 0}${pos ? ` (avg cost ${g(Math.floor(pos.totalCostCopper / pos.quantity))})` : ""}. Cash: ${g(account.cashCopper)}.`;
+  return dots(`📦 Holding ${pos?.quantity ?? 0}${pos ? ` (avg cost ${g(Math.floor(pos.totalCostCopper / pos.quantity))})` : ""}`, `💵 Cash ${g(account.cashCopper)}`);
 }
 
 async function buy(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -479,8 +494,9 @@ async function buy(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply>
     ephemeral: true,
     embeds: [
       {
-        title: `Recorded purchase #${r.transaction.id}`,
-        description: `Bought ${quantity} × ${item.name} at ${g(unitPrice)} = ${g(quantity * unitPrice)}.\n${await positionLine(env, u, item.id)}${duplicateNote(r)}`,
+        title: `🛒 Bought ${quantity} × ${item.name}`,
+        description: `**${g(quantity * unitPrice)}** total (${g(unitPrice)} each)\n${await positionLine(env, u, item.id)}${duplicateNote(r)}`,
+        footer: `Transaction #${r.transaction.id} · /undo reverses it`,
         color: COLORS.ok,
       },
     ],
@@ -498,8 +514,12 @@ async function craftRecord(env: CommandEnv, inv: Invocation, u: UserCtx): Promis
     ephemeral: true,
     embeds: [
       {
-        title: `Recorded craft #${r.transaction.id}`,
-        description: `${crafts}× ${recipe.name}: used ${consumed.join(", ")}; made ${made.quantity} ${items.get(made.itemId)} with a cost basis of ${g(made.cost)} (${g(Math.floor(made.cost / made.quantity))} each).${duplicateNote(r)}`,
+        title: `🔨 Crafted ${crafts}× ${recipe.name}`,
+        description: [
+          `✨ Made **${made.quantity} ${items.get(made.itemId)}**: cost basis ${g(made.cost)} (${g(Math.floor(made.cost / made.quantity))} each)`,
+          `🧱 Used ${consumed.join(", ")}`,
+        ].join("\n") + duplicateNote(r),
+        footer: `Transaction #${r.transaction.id} · /undo reverses it`,
         color: COLORS.ok,
       },
     ],
@@ -518,8 +538,13 @@ async function list(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
     ephemeral: true,
     embeds: [
       {
-        title: `Recorded listing #${listingId}`,
-        description: `Listed ${quantity} × ${item.name} at ${g(unitPrice)} each${deposit ? ` (deposit ${g(deposit)})` : ""}. If it all sells: ${g(gross)} gross, about ${g(gross - ahCut(gross, u.settings.ahCutBps))} after the AH cut. This is not a sale; record it with /sell when it sells.${duplicateNote(r)}`,
+        title: `🏷️ Listed ${quantity} × ${item.name}`,
+        description: [
+          dots(`**${g(unitPrice)}** each`, deposit && `deposit ${g(deposit)}`),
+          `If it all sells: ${g(gross)}, about **${g(gross - ahCut(gross, u.settings.ahCutBps))}** after the AH cut.`,
+          `This is not a sale yet: use /sell when it sells.`,
+        ].join("\n") + duplicateNote(r),
+        footer: `Listing #${listingId} · transaction #${r.transaction.id}`,
         color: COLORS.ok,
       },
     ],
@@ -534,8 +559,8 @@ async function unlist(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
     ephemeral: true,
     embeds: [
       {
-        title: `Listing #${inv.options.listing} ${reason}`,
-        description: `The items are back in your inventory. Deposit lost: ${g(r.transaction.effects.realizedExpenses)} (counted as an expense).${duplicateNote(r)}`,
+        title: `↩️ Listing #${inv.options.listing} ${reason}`,
+        description: `📦 The items are back in your inventory.\n💸 Deposit lost: ${g(r.transaction.effects.realizedExpenses)} (counted as an expense).${duplicateNote(r)}`,
         color: COLORS.ok,
       },
     ],
@@ -554,13 +579,15 @@ async function sell(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
     ephemeral: true,
     embeds: [
       {
-        title: `Recorded sale #${t.id}`,
+        title: `💸 Sold ${quantity} × ${item.name}`,
         description: [
-          `Sold ${quantity} × ${item.name} at ${g(unitPrice)}: gross ${g(t.grossCopper!)}, AH fee ${g(t.feeCopper!)}, net ${g(e.realizedProceeds)}${refund ? `, deposit returned ${g(refund)}` : ""}.`,
-          `Cost of units sold ${g(e.realizedCost)} → realized profit ${g(t.realizedPnlDeltaCopper)}.`,
+          `${t.realizedPnlDeltaCopper >= 0 ? "📈" : "📉"} Profit **${t.realizedPnlDeltaCopper > 0 ? "+" : ""}${g(t.realizedPnlDeltaCopper)}**`,
+          dots(`${g(unitPrice)} each`, `gross ${g(t.grossCopper!)}`, `AH fee ${g(t.feeCopper!)}`, `net ${g(e.realizedProceeds)}`, refund && `deposit back ${g(refund)}`),
+          `Cost of the units sold: ${g(e.realizedCost)}`,
           await positionLine(env, u, item.id),
         ].join("\n") + duplicateNote(r),
-        color: COLORS.ok,
+        color: t.realizedPnlDeltaCopper >= 0 ? COLORS.ok : COLORS.warn,
+        footer: `Transaction #${t.id} · /undo reverses it`,
       },
     ],
   };
@@ -574,38 +601,43 @@ async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {
     ephemeral: true,
     embeds: [
       {
-        title: "Portfolio",
+        title: "📒 Portfolio",
         color: view.reconciliation.ok ? COLORS.info : COLORS.error,
-        description: view.reconciliation.ok ? undefined : `⚠ Ledger check failed: ${view.reconciliation.issues.join("; ")}`,
+        description: [
+          view.reconciliation.ok ? "" : `⚠️ Ledger check failed: ${view.reconciliation.issues.join("; ")}`,
+          `Worth about **${gs(p.projected.netLiquidationValue)}** if you sold everything now.`,
+        ].filter(Boolean).join("\n"),
         fields: [
-          { name: "Cash", value: g(p.cash), inline: true },
-          { name: "Deposits held", value: g(p.depositsHeld), inline: true },
-          { name: "Inventory cost basis", value: g(p.costBasis), inline: true },
+          { name: "💵 Cash", value: g(p.cash), inline: true },
+          { name: "📦 Inventory cost", value: g(p.costBasis), inline: true },
+          { name: "🏦 Deposits held", value: g(p.depositsHeld), inline: true },
           {
-            name: "Realized (booked)",
-            value: `Proceeds ${g(p.realized.proceeds)} − cost of goods ${g(p.realized.costOfGoodsSold)} − expenses ${g(p.realized.expenses)} = **${g(p.realized.pnl)}**`,
+            name: "✅ Realized profit",
+            value: `**${g(p.realized.pnl)}**\n_proceeds ${g(p.realized.proceeds)} − cost ${g(p.realized.costOfGoodsSold)} − expenses ${g(p.realized.expenses)}_`,
+            inline: true,
           },
           {
-            name: "Projected (not profit until sold)",
-            value: `Inventory ≈ ${g(p.projected.inventoryValue)} after fees; unrealized ${g(p.projected.unrealizedPnl)}; net liquidation ≈ ${g(p.projected.netLiquidationValue)}. Valued from market data ${view.market.freshness.ageMs !== null ? `${formatAge(view.market.freshness.ageMs)} old` : "(none)"}.`,
+            name: "⏳ Unrealized (if sold)",
+            value: `**${signed(p.projected.unrealizedPnl)}**\n_inventory ≈ ${gs(p.projected.inventoryValue)} after fees_`,
+            inline: true,
           },
           {
-            name: "Positions",
+            name: "Holdings",
             value: p.positions.length
               ? clip(
                   p.positions
-                    .map((x) => `${x.name}: ${x.quantity}${x.listedQuantity ? ` (${x.listedQuantity} listed)` : ""} @ ${g(x.averageCost)} avg${x.projectedValue !== null ? `, worth ≈ ${g(x.projectedValue)}` : ""}`)
+                    .map((x) => `**${x.quantity}** ${x.name}${x.listedQuantity ? ` (${x.listedQuantity} listed)` : ""} · avg ${g(x.averageCost)}${x.projectedValue !== null ? ` · worth ≈ ${gs(x.projectedValue)}` : ""}`)
                     .join("\n"),
                 )
-              : "None",
+              : "Nothing yet.",
           },
           {
-            name: "Active listings",
-            value: active.length ? clip(active.map((l) => `#${l.id} ${l.quantity}/${l.originalQuantity} ${l.name} at ${g(l.unitPriceCopper)}`).join("\n")) : "None",
+            name: "On the auction house",
+            value: active.length ? clip(active.map((l) => `#${l.id} · **${l.quantity}**/${l.originalQuantity} ${l.name} at ${g(l.unitPriceCopper)}`).join("\n")) : "Nothing listed.",
           },
           ...[creditsField(view.credits)].filter((f): f is EmbedField => f !== null),
         ],
-        footer: `${view.market.label} · ${view.market.source} · snapshot ${view.market.snapshotAt ?? "none"} (${view.market.freshness.status})`,
+        footer: `${view.market.label} · ${view.market.source} · prices from ${view.market.snapshotAt ?? "no snapshot"}${view.market.freshness.ageMs !== null ? `, ${formatAge(view.market.freshness.ageMs)} old` : ""}${view.market.freshness.status === "fresh" ? "" : ` (${view.market.freshness.status})`}`,
       },
     ],
   });
@@ -620,10 +652,13 @@ async function profit(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
     ephemeral: true,
     embeds: [
       {
-        title: `Realized profit, last ${days} day(s)`,
-        description: `**${g(r.total.pnl)}** from ${r.total.sales} sale(s): proceeds ${g(r.total.proceeds)} − cost ${g(r.total.cost)} − expenses ${g(r.total.expenses)}.\nAll-time realized: ${g(p.realized.pnl)}. Unsold inventory is not counted.`,
-        color: COLORS.info,
-        fields: r.days.slice(-14).map((d) => ({ name: d.day, value: `${g(d.pnl)} (${d.sales} sale(s))`, inline: true })),
+        title: `${r.total.pnl >= 0 ? "📈" : "📉"} Profit, last ${days} day${days === 1 ? "" : "s"}: ${r.total.pnl > 0 ? "+" : ""}${g(r.total.pnl)}`,
+        description: [
+          dots(`${r.total.sales} sale${r.total.sales === 1 ? "" : "s"}`, `proceeds ${g(r.total.proceeds)}`, `cost ${g(r.total.cost)}`, `expenses ${g(r.total.expenses)}`),
+          `All-time: **${g(p.realized.pnl)}**. Unsold items aren't counted.`,
+        ].join("\n"),
+        color: r.total.pnl >= 0 ? COLORS.ok : COLORS.warn,
+        fields: r.days.length ? [{ name: "By day", value: clip(dayBars(r.days.slice(-14))) }] : [],
         footer: `Days in ${u.preferences.timezone}`,
       },
     ],
@@ -636,29 +671,48 @@ async function undo(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
     ephemeral: true,
     embeds: [
       {
-        title: `Undid transaction #${r.transaction.reversesId}`,
-        description: `Recorded correction #${r.transaction.id}. Cash and inventory are back to how they were; the original stays in your history.${duplicateNote(r)}`,
+        title: `↩️ Undid transaction #${r.transaction.reversesId}`,
+        description: `Cash and inventory are back to how they were. The original stays in your history.${duplicateNote(r)}`,
+        footer: `Correction #${r.transaction.id}`,
         color: COLORS.ok,
       },
     ],
   };
 }
 
+/** One line per day with a bar scaled to the largest absolute day. */
+function dayBars(days: { day: string; pnl: number; sales: number }[]): string {
+  const max = Math.max(1, ...days.map((d) => Math.abs(d.pnl)));
+  return days
+    .map((d) => {
+      const n = d.pnl === 0 ? 0 : Math.max(1, Math.round((Math.abs(d.pnl) / max) * 8));
+      const bar = (d.pnl >= 0 ? "🟩" : "🟥").repeat(n) || "▫️";
+      return `\`${d.day.slice(5)}\` ${bar} ${d.pnl > 0 ? "+" : ""}${g(d.pnl)} (${d.sales})`;
+    })
+    .join("\n");
+}
+
 function settingsEmbed(u: UserCtx, cash: number, recipes: RecipeInfo[]): Embed {
   const p = u.preferences;
   const known = recipes.filter((r) => u.character.knownRecipeIds.includes(r.id)).map((r) => r.name);
   return {
-    title: "Settings",
+    title: "⚙️ Settings",
     color: COLORS.info,
     fields: [
+      { name: "Character", value: `${u.character.name}, level ${u.character.level} ${u.character.className}`, inline: true },
+      { name: "Professions", value: Object.entries(u.character.professions).map(([k, v]) => `${k} ${v}`).join("\n") || "none", inline: true },
+      { name: "Cash (tracked)", value: g(cash), inline: true },
       { name: "Market", value: `${p.region.toUpperCase()} ${p.ruleset} ${p.faction}`, inline: true },
       { name: "Time zone", value: p.timezone, inline: true },
-      { name: "Cash (tracked)", value: g(cash), inline: true },
-      { name: "Character", value: `${u.character.name}, level ${u.character.level} ${u.character.className}`, inline: true },
-      { name: "Professions", value: Object.entries(u.character.professions).map(([k, v]) => `${k} ${v}`).join(", ") || "none", inline: true },
       {
         name: "Trading rules",
-        value: `Reserve ${pct(p.reserveBps)} · position cap ${pct(p.positionCapBps)} · target ROI ${pct(p.targetRoiBps)} · AH cut ${pct(p.ahCutBps)} · expense allowance ${pct(p.expenseAllowanceBps)} · crafting budget ${p.craftBudgetCopper === null ? "share of plan" : g(p.craftBudgetCopper)}`,
+        value: [
+          `🛡️ Reserve ${pct(p.reserveBps)} of cash`,
+          `📦 Max ${pct(p.positionCapBps)} in one item`,
+          `🎯 Target return ${pct(p.targetRoiBps)}`,
+          `🏛️ AH cut ${pct(p.ahCutBps)} · expense allowance ${pct(p.expenseAllowanceBps)}`,
+          `🔨 Crafting budget: ${p.craftBudgetCopper === null ? "share of plan" : g(p.craftBudgetCopper)}`,
+        ].join("\n"),
       },
       { name: "Known recipes", value: clip(known.join(", ") || "None confirmed. Use /settings learn.") },
     ],

@@ -26,10 +26,53 @@ export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3
 export const g = formatMoney;
 export const pct = formatBps;
 
+/**
+ * Rounded money for scanning: drops copper at 1g and above, and silver at 100g
+ * and above. Use only where an estimate is shown (profit, totals); prices the
+ * player types or must not exceed stay exact with `g`.
+ */
+export function gs(copper: number): string {
+  const abs = Math.abs(copper);
+  if (abs >= 1_000_000) return formatMoney(Math.sign(copper) * Math.round(abs / 10_000) * 10_000);
+  if (abs >= 10_000) return formatMoney(Math.sign(copper) * Math.round(abs / 100) * 100);
+  return formatMoney(copper);
+}
+
+/** "+1g 45s" / "-3s 2c": signed, rounded money for profit and change. */
+export function signed(copper: number): string {
+  return copper > 0 ? `+${gs(copper)}` : gs(copper);
+}
+
+/** Return on cost, short: "38%", "1,972%". */
+export function roi(bps: number | null): string {
+  if (bps === null) return "n/a";
+  const p = bps / 100;
+  return Math.abs(p) >= 100 ? `${Math.round(p).toLocaleString("en-US")}%` : `${p.toFixed(Math.abs(p) >= 10 ? 0 : 1)}%`;
+}
+
+export const CONFIDENCE_ICON: Record<string, string> = { high: "🟢", medium: "🟡", low: "🔴" };
+
+/** "🟢 high" */
+export function confidence(c: string): string {
+  return `${CONFIDENCE_ICON[c] ?? "⚪"} ${c}`;
+}
+
+/** "under a day", "about a day", "~2.5 days" */
+export function sellTime(days: number): string {
+  if (days < 1) return "under a day";
+  if (days < 1.5) return "about a day";
+  return `~${days.toFixed(days < 10 ? 1 : 0)} days`;
+}
+
+/** Join the non-empty parts of a line with a middle dot. */
+export function dots(...parts: (string | false | 0 | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" · ");
+}
+
 /** Every public-market response carries the market, snapshot time and data source. */
 export function marketFooter(ctx: MarketContext, timeZone: string): string {
   const snap = ctx.snapshot
-    ? `snapshot ${formatLocal(ctx.snapshot.observedAt, timeZone)} (${formatAge(ctx.now.getTime() - ctx.snapshot.observedAt.getTime())} old, ${ctx.freshness.status})`
+    ? `snapshot ${formatLocal(ctx.snapshot.observedAt, timeZone)}, ${formatAge(ctx.now.getTime() - ctx.snapshot.observedAt.getTime())} old${ctx.freshness.status === "fresh" ? "" : ` (${ctx.freshness.status})`}`
     : "no stored listings";
   return `${ctx.market.label} · ${ctx.sourceLabel} · ${snap}`;
 }
