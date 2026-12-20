@@ -78,6 +78,11 @@ export interface Invocation {
   /** Discord interaction id: the idempotency key for ledger writes. */
   interactionId: string;
   caller: Caller;
+  /**
+   * Render a copy to post in the channel: "safe" leaves out the player's gold
+   * and ledger, "full" shows everything. Unset for the player's own view.
+   */
+  share?: "safe" | "full";
 }
 
 export class UserError extends Error {}
@@ -514,6 +519,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         { kind: "button", id: cid("pq", item.id, qty), label: "Quantity", emoji: "🔢", style: "secondary" },
         { kind: "button", id: cid("b", item.id, qty, quote.averageUnitPrice ?? quote.lowestUnitPrice ?? undefined), label: "I bought it", emoji: "🛒", style: "success" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
+        { kind: "button", id: cid("sh", "p", item.id, qty), label: "Share", emoji: "📣", style: "secondary" },
       ],
       // Own row: Discord allows 5 buttons per row and the first row is full once Share is added.
       [{ kind: "button", id: cid("tm", item.id, qty), label: "Best times to buy and list", emoji: "⏰", style: "secondary" }],
@@ -668,10 +674,12 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const perDeal = Math.min(caps.budget, caps.positionCap || caps.budget);
   const total = result.deals.reduce((n, d) => n + d.expectedProfit, 0);
   const embed: Embed = {
-    title: result.deals.length ? `💰 ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"} · ${signed(total)} est. profit` : "💰 Deals",
+    // A shared copy shows prices only: quantities, totals and gold profit are sized to the player's budget.
+    title: result.deals.length ? `💰 ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"}${inv.share ? "" : ` · ${signed(total)} est. profit`}` : "💰 Deals",
     description: result.actionable
       ? [
-          result.deals.length ? `Up to **${g(perDeal)}** each, from **${g(caps.budget)}** to spend (${g(caps.reserve)} kept in reserve).` : result.explanation,
+          // A shared copy leaves out how much gold the player has to spend.
+          result.deals.length ? (inv.share ? "" : `Up to **${g(perDeal)}** each, from **${g(caps.budget)}** to spend (${g(caps.reserve)} kept in reserve).`) : result.explanation,
           result.deals.length ? "Profit is after the AH cut. Tips are best guesses from recent prices." : "",
         ].filter(Boolean).join("\n")
       : `⚠️ ${result.explanation}`,
@@ -680,9 +688,9 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       name: `${i + 1}. ${d.itemName}`,
       value: clip(
         [
-          profitLine(d.expectedProfit, d.roiBps),
+          inv.share ? `📈 **${roi(d.roiBps)}** return` : profitLine(d.expectedProfit, d.roiBps),
           dealTips(d),
-          `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
+          inv.share ? `🛒 Buy at ≤ **${g(d.maxUnitPrice)}** each` : `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
           d.kind === "vendor"
             ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each`
             : `🏷️ List at **${g(d.targetUnitPrice)}** each`,
@@ -714,6 +722,7 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     { kind: "button", id: cid("m", "backtest"), label: "Track record", emoji: "🧪", style: "secondary" },
     { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
   ]);
+  if (result.deals.length) controls[controls.length - 1]!.push({ kind: "button", id: cid("sh", "d", budgetArg), label: "Share", emoji: "📣", style: "secondary" });
   warmIcons(env, result.deals.slice(1).map((d) => d.itemId));
   return withIcon(env, withDashboard(env, { ephemeral: true, embeds: [embed], controls }), result.deals[0]?.itemId);
 }
@@ -1050,6 +1059,7 @@ async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {
   const view = await getPortfolioView(env, inv.caller.discordUserId);
   const p = view.portfolio;
   const active = view.listings.filter((l) => l.status === "active");
+  if (inv.share === "safe") return portfolioWithoutGold(view);
   return withDashboard(env, {
     ephemeral: true,
     embeds: [
@@ -1130,8 +1140,58 @@ function portfolioComponents(
     { kind: "button", id: cid("po"), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
     { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
+    { kind: "button", id: cid("shO"), label: "Share", emoji: "📣", style: "secondary" },
   ]);
   return rows;
+}
+
+/** A portfolio for the channel: what the player holds and how it is going, in percent, with no gold amounts. */
+function portfolioWithoutGold(view: Awaited<ReturnType<typeof getPortfolioView>>): Reply {
+  const p = view.portfolio;
+  const pctOf = (part: number, whole: number) => (whole > 0 ? roi(Math.round((part / whole) * 10_000)) : null);
+  const realized = pctOf(p.realized.pnl, p.realized.costOfGoodsSold);
+  const unrealized = pctOf(p.projected.unrealizedPnl, p.costBasis);
+  const plus = (s: string | null, n: number) => (s === null ? "nothing yet" : `**${n > 0 ? "+" : ""}${s}**`);
+  return {
+    ephemeral: false,
+    embeds: [
+      {
+        title: "📒 Portfolio",
+        description: "Gold amounts are hidden.",
+        color: COLORS.info,
+        fields: [
+          { name: "✅ Return on sales", value: plus(realized, p.realized.pnl), inline: true },
+          { name: "⏳ Holdings if sold now", value: plus(unrealized, p.projected.unrealizedPnl), inline: true },
+          {
+            name: "Holding",
+            value: p.positions.length ? clip(p.positions.map((x) => `${x.name}${x.listedQuantity ? " (on the AH)" : ""}`).join("\n")) : "Nothing yet.",
+          },
+          ...[creditsField(view.credits)].filter((f): f is EmbedField => f !== null),
+        ],
+        footer: view.market.label,
+      },
+    ],
+  };
+}
+
+/** Ask what to share from the portfolio before posting anything. */
+export function portfolioShareChoice(): Reply {
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        title: "📣 Share your portfolio",
+        description: "Everyone in the channel will see it.\n🙈 **Hide gold** shows what you hold and your returns in percent.\n💰 **Show everything** includes your cash, costs and profit.",
+        color: COLORS.info,
+      },
+    ],
+    controls: [
+      [
+        { kind: "button", id: cid("sh", "o", "h"), label: "Hide gold", emoji: "🙈", style: "primary" },
+        { kind: "button", id: cid("sh", "o", "f"), label: "Show everything", emoji: "💰", style: "secondary" },
+      ],
+    ],
+  };
 }
 
 function menu(): Reply {

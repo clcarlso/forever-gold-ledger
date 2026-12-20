@@ -1,8 +1,8 @@
 import { formatMoney } from "@fgl/core";
-import { authorize, execute, type Caller, type Invocation, type OptionValue } from "./handlers";
+import { authorize, execute, portfolioShareChoice, type Caller, type Invocation, type OptionValue } from "./handlers";
 import { cid, parseCid, responseMode, type Action } from "./ids";
 import { helpCard, helpOverview } from "./help";
-import { errorReply, type ModalSpec, type Reply } from "./render";
+import { COLORS, errorReply, type ModalSpec, type Reply } from "./render";
 
 /** A click, menu choice or form submission, independent of discord.js. */
 export interface ComponentEvent {
@@ -125,8 +125,38 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return run("portfolio", {});
     case "h":
       return ev.values?.[0] ? helpCard(ev.values[0]) : helpOverview();
+    case "shO":
+      return portfolioShareChoice();
+    case "sh":
+      return share(env, ev, args);
   }
   return errorReply("This button is from an older version of the bot. Run the command again.");
+}
+
+/**
+ * A copy of a price, deals or portfolio reply for everyone in the channel. It
+ * is worked out again for the person who clicked (nothing is copied from the
+ * private message), without buttons, and says who shared it. Anything that
+ * goes wrong comes back private.
+ */
+async function share(env: Parameters<typeof execute>[0], ev: ComponentEvent, args: string[]): Promise<Reply> {
+  const [kind, a, b] = args;
+  const inv = (name: string, options: Record<string, OptionValue>, share: Invocation["share"]): Invocation => ({ name, options, share, interactionId: ev.interactionId, caller: ev.caller });
+  let reply: Reply;
+  if (kind === "p") reply = await execute(env, inv("price", { item: a, quantity: n(b) ?? 1 }, "full"));
+  else if (kind === "d") reply = await execute(env, inv("deals", { budget: money(a) }, "safe"));
+  else if (kind === "o" && (a === "h" || a === "f")) reply = await execute(env, inv("portfolio", {}, a === "h" ? "safe" : "full"));
+  else return errorReply("This button is from an older version of the bot. Run the command again.");
+  if (reply.embeds[0]?.color === COLORS.error || reply.modal) return { ...reply, ephemeral: true };
+  return publicCopy(reply, ev.caller.displayName);
+}
+
+/** Drop the buttons and dashboard link, make it visible to the channel and credit the person sharing. */
+export function publicCopy(reply: Reply, sharedBy: string | undefined): Reply {
+  const by = `📣 Shared by ${sharedBy ?? "a member"}`;
+  const [first, ...rest] = reply.embeds;
+  const embeds = first ? [{ ...first, footer: first.footer ? `${by} · ${first.footer}` : by }, ...rest] : [];
+  return { ephemeral: false, content: reply.content, embeds };
 }
 
 /** Typed quantities arrive as text; anything that is not a whole number is passed on as-is so the command explains it. */

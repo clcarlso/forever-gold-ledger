@@ -55,7 +55,7 @@ This starts Postgres, runs migrations and loads the catalog, then starts the bot
 
 ## Commands
 
-All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`, `1.5g` or plain copper (`140`).
+All replies are ephemeral (only you see them); price, deals and portfolio replies have a 📣 Share button to post a copy for the channel. Money accepts `1g 20s`, `74s40c`, `1.5g` or plain copper (`140`).
 
 | Command | Does |
 | --- | --- |
@@ -101,6 +101,7 @@ Replies carry buttons so most things need no typing (the settings panel has its 
 - **Several items match**: a pick list instead of an error.
 - **/deals**: "Bought one? Record it…" menu opens a purchase form prefilled from the deal; 🔄 Refresh; 💰 Change budget (form); 🧪 Track record (/backtest).
 - **/portfolio**: "Sold something?" and "Put something up?" menus open sale and listing forms; 🔄 Refresh; 📈 Profit.
+- **📣 Share** (price, deals, portfolio): posts a copy in the channel, without buttons, marked "Shared by" you. Your private reply stays as it is. Shared deals show prices and return % only (no budget, quantities, totals or gold profit). Portfolio asks first: 🙈 Hide gold (what you hold and returns in percent) or 💰 Show everything. If sharing fails, only you see why.
 
 Every form submission is recorded once (the interaction id is the idempotency key), and buttons only open read-only views; anything that records a trade goes through a form you submit. Button ids carry everything they need (`packages/commands/src/ids.ts`), so old buttons keep working after a restart.
 
