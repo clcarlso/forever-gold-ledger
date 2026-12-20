@@ -29,7 +29,7 @@ import {
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
+import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
@@ -63,6 +63,8 @@ export interface CommandEnv {
   characters?: CharacterSource;
   /** Defaults for a newly created character (e.g. recipes known in the fixture). */
   defaultCharacter?: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds">>;
+  /** Item icons from Blizzard's item media API (needs a Blizzard client). */
+  icons?: ItemIconCache;
 }
 
 export type OptionValue = string | number | boolean | undefined;
@@ -209,6 +211,23 @@ export function creditsField(credits: Credit[]): EmbedField | null {
 
 function referenceCredits(sources: ProviderPolicy[]): Credit[] {
   return sources.map((p) => (p.attribution.text ? { text: p.attribution.text, url: p.attribution.url } : null));
+}
+
+/** How long a reply waits for an icon it hasn't cached yet; the fetch keeps going for next time. */
+export const ICON_WAIT_MS = 800;
+
+/** Put the item's icon on the reply's first embed (top right). No icon source or no icon = unchanged. */
+async function withIcon(env: CommandEnv, reply: Reply, itemId: number | undefined): Promise<Reply> {
+  const embed = reply.embeds[0];
+  if (!env.icons || itemId === undefined || !embed) return reply;
+  const url = await env.icons.within(itemId, ICON_WAIT_MS);
+  if (url) embed.thumbnail = url;
+  return reply;
+}
+
+/** Start fetching icons for items a reply's buttons may open next (no waiting). */
+function warmIcons(env: CommandEnv, itemIds: number[]): void {
+  if (env.icons) for (const id of itemIds) void env.icons.iconUrl(id);
 }
 
 function withDashboard(env: CommandEnv, reply: Reply): Reply {
@@ -474,7 +493,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     const analysis = analyzeDepth(book, view.typicalPrice ?? consensus, await u.market.previousBook(ctx, item.id));
     fields.splice(depthAt, 0, ...depthFields(analysis));
   }
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -497,7 +516,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       // Own row: Discord allows 5 buttons per row and the first row is full once Share is added.
       [{ kind: "button", id: cid("tm", item.id, qty), label: "Best times to buy and list", emoji: "⏰", style: "secondary" }],
     ],
-  };
+  }, item.id);
 }
 
 const TIMING_CHART = "best-times.png";
@@ -559,7 +578,7 @@ async function timing(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
   }
 
   const chart = await timingPng(t, { credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` });
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -578,7 +597,7 @@ async function timing(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
       ],
     ],
-  };
+  }, item.id);
 }
 
 async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
@@ -692,7 +711,8 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     { kind: "button", id: cid("m", "backtest"), label: "Track record", emoji: "🧪", style: "secondary" },
     { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
   ]);
-  return withDashboard(env, { ephemeral: true, embeds: [embed], controls });
+  warmIcons(env, result.deals.slice(1).map((d) => d.itemId));
+  return withIcon(env, withDashboard(env, { ephemeral: true, embeds: [embed], controls }), result.deals[0]?.itemId);
 }
 
 const BACKTEST_HOLD_DAYS = 3;
@@ -845,7 +865,7 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
   };
   const credit = creditsField(referenceCredits(lookup.referenceSources));
   if (credit) reply.embeds[0]!.fields = [...(reply.embeds[0]!.fields ?? []), credit];
-  return reply;
+  return withIcon(env, reply, result.opportunities[0]?.outputItemId);
 }
 
 async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -920,7 +940,7 @@ async function buy(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply>
   const quantity = reqInt(inv, "quantity");
   const unitPrice = reqMoney(inv, "price");
   const r = await env.ledger.buy(u.userId, { itemId: item.id, quantity, unitPrice }, writeMeta(inv, str(inv, "notes")));
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -930,7 +950,7 @@ async function buy(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply>
         color: COLORS.ok,
       },
     ],
-  };
+  }, item.id);
 }
 
 async function craftRecord(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -940,7 +960,7 @@ async function craftRecord(env: CommandEnv, inv: Invocation, u: UserCtx): Promis
   const items = new Map((await getItems(env.db, r.transaction.effects.items.map((i) => i.itemId))).map((i) => [i.id, i.name]));
   const consumed = r.transaction.effects.items.filter((i) => i.quantity < 0).map((i) => `${-i.quantity} ${items.get(i.itemId) ?? i.itemId}`);
   const made = r.transaction.effects.items.find((i) => i.quantity > 0)!;
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -953,7 +973,7 @@ async function craftRecord(env: CommandEnv, inv: Invocation, u: UserCtx): Promis
         color: COLORS.ok,
       },
     ],
-  };
+  }, recipe.outputItemId);
 }
 
 async function list(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -964,7 +984,7 @@ async function list(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
   const r = await env.ledger.list(u.userId, { itemId: item.id, quantity, unitPrice, deposit }, writeMeta(inv));
   const listingId = r.transaction.effects.listings[0]?.listingId;
   const gross = quantity * unitPrice;
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -978,7 +998,7 @@ async function list(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
         color: COLORS.ok,
       },
     ],
-  };
+  }, item.id);
 }
 
 async function unlist(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -1005,7 +1025,7 @@ async function sell(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
   const t = r.transaction;
   const e = t.effects;
   const refund = e.cash - e.realizedProceeds;
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -1020,7 +1040,7 @@ async function sell(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
         footer: `Transaction #${t.id} · /undo reverses it`,
       },
     ],
-  };
+  }, item.id);
 }
 
 async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {

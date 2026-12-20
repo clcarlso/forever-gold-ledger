@@ -170,6 +170,7 @@ Umbral Market needs no key. It gives Blizzard's hourly prices for every item in 
 2. Put the client ID and secret in `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`. Keep them out of git.
 3. The WoW Forever route is **not verified**. The PRD's observation is namespace `dynamic-forever-us`, ruleset 2, Horde house 114. The path is configurable with `BLIZZARD_AUCTIONS_PATH` (default `/data/wow/auctions/{houseId}`; the Classic-style form is `/data/wow/connected-realm/<realmId>/auctions/{houseId}`).
 4. Run `MARKET_PROVIDER=blizzard pnpm market:probe 2840 2589 <a gear item id>`. It fetches one snapshot, prints counts and the cost of 20 Copper Bar and Linen Cloth, and stores nothing. Compare with in-game prices, then set `MARKET_PROVIDER=blizzard`. With PGlite (the default) the bot ingests a snapshot at start and at :05 past every hour by itself, so `pnpm bot` is all you run; with Postgres run `pnpm worker` alongside it (`MARKET_INGEST_IN_BOT` overrides this).
+5. Item icons come with the same client: `/price`, `/buy`, `/list`, `/sell`, `/craft record` show the item's icon at the top right, and `/deals` and `/craft opportunities` show the top pick's. Icons come from `/data/wow/media/item/{id}`; Forever's static namespace isn't documented, so `BLIZZARD_MEDIA_NAMESPACES` lists the ones to try in order (default `static-forever-us,static-classic1x-us,static-classic-us`; `none` turns icons off). Each icon is fetched once and kept in memory; a reply waits at most 0.8 s for one, and goes without it if Blizzard is slow.
 
 ## Testing
 

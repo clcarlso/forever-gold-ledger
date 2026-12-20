@@ -15,6 +15,8 @@ export interface Embed {
   color?: number;
   /** Name of a file in Reply.files shown as the embed's large image. */
   image?: string;
+  /** Image URL shown at the top right (item icons). */
+  thumbnail?: string;
 }
 /** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
 export type Control =

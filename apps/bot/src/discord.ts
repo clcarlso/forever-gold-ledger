@@ -103,6 +103,7 @@ export function toDiscordReply(reply: Reply): InteractionEditReplyOptions {
     if (e.fields?.length) eb.addFields(e.fields.slice(0, 25).map((f) => ({ name: f.name.slice(0, 256), value: (f.value || "—").slice(0, 1024), inline: f.inline })));
     if (e.footer) eb.setFooter({ text: e.footer.slice(0, 2048) });
     if (e.image && reply.files?.some((f) => f.name === e.image)) eb.setImage(`attachment://${e.image}`);
+    if (e.thumbnail) eb.setThumbnail(e.thumbnail);
     return eb;
   });
   const components: ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>[] = (reply.controls ?? []).slice(0, 4).map(controlRow);
