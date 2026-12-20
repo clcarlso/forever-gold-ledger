@@ -179,6 +179,11 @@ export const COMMANDS: CommandSpec[] = [
       },
       { name: "cash", description: "Set tracked cash to match your in-game wallet", options: [money("amount", "Current gold, e.g. 14g 20s")] },
       {
+        name: "character",
+        description: "Load your character, professions and recipes from Blizzard",
+        options: [{ name: "name", description: "First name and surname, e.g. Sigrid Sarkova", type: "string", required: true }],
+      },
+      {
         name: "learn",
         description: "Mark a recipe as learned (or forget it)",
         options: [

@@ -4,7 +4,7 @@
  * channel permissions for P0.
  */
 import { Client, Events, GatewayIntentBits, type Interaction } from "discord.js";
-import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand } from "@fgl/commands";
+import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand, syncCharacters } from "@fgl/commands";
 import { EPHEMERAL, invocationFromInteraction, toDiscordReply } from "./discord";
 import { ingestInBot, startHourlyIngest } from "./ingest-schedule";
 import { log } from "./log";
@@ -24,6 +24,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 client.once(Events.ClientReady, (c) => {
   log("info", "ready", { user: c.user.tag, guilds: c.guilds.cache.size });
   startLiveBatches();
+  startCharacterSync();
   if (ingestInBot(env, commandEnv.market)) {
     log("info", "market ingest runs in the bot", { provider: commandEnv.market.adapter!.provider });
     stopIngest = startHourlyIngest(commandEnv.market, handle.db);
@@ -48,6 +49,21 @@ function startLiveBatches(): void {
   };
   void run().catch((err) => log("error", "live batch failed", { error: String(err) }));
   batchTimer = setInterval(() => void run().catch((err) => log("error", "live batch failed", { error: String(err) })), everyMs);
+}
+
+/**
+ * Characters linked with /settings character are reloaded from Blizzard every
+ * hour, so new recipes and skill points show up without typing them in.
+ * Blizzard updates a profile when the player logs out.
+ */
+let characterTimer: NodeJS.Timeout | null = null;
+function startCharacterSync(): void {
+  if (!commandEnv.characters) return;
+  const run = async () => {
+    for (const r of await syncCharacters(commandEnv)) log(r.ok ? "info" : "warn", "character sync", r);
+  };
+  void run().catch((err) => log("error", "character sync failed", { error: String(err) }));
+  characterTimer = setInterval(() => void run().catch((err) => log("error", "character sync failed", { error: String(err) })), 60 * 60_000);
 }
 
 client.on(Events.InteractionCreate, async (interaction: Interaction) => {
@@ -86,6 +102,7 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
     if (batchTimer) clearInterval(batchTimer);
+    if (characterTimer) clearInterval(characterTimer);
     stopIngest?.();
     await client.destroy();
     await handle.close();

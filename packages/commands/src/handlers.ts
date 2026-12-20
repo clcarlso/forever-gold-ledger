@@ -1,4 +1,4 @@
-import { MoneyError, formatAge, isValidTimeZone, parseMoney } from "@fgl/core";
+import { MoneyError, formatAge, formatLocal, isValidTimeZone, parseMoney } from "@fgl/core";
 import type { Db } from "@fgl/db";
 import {
   ahCut,
@@ -13,7 +13,7 @@ import {
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
+import { CharacterNotFoundError, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
 import { COLORS, clip, errorReply, g, marketFooter, pct, type Embed, type EmbedField, type Reply } from "./render";
@@ -33,6 +33,8 @@ export interface CommandEnv {
   /** Empty list = no guild restriction (only sensible for local testing). */
   allowedGuildIds: string[];
   allowedUserIds: string[];
+  /** Blizzard character profiles for /settings character (needs a Blizzard client). */
+  characters?: CharacterSource;
   /** Defaults for a newly created character (e.g. recipes known in the fixture). */
   defaultCharacter?: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds">>;
 }
@@ -644,8 +646,9 @@ async function undo(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
   };
 }
 
-function settingsEmbed(u: UserCtx, cash: number, recipes: RecipeInfo[]): Embed {
+function settingsEmbed(u: UserCtx, cash: number, recipes: RecipeInfo[], market?: { faction: string; ruleset: string; label: string }): Embed {
   const p = u.preferences;
+  const mismatch = market ? marketMismatch(u.character, market) : null;
   const known = recipes.filter((r) => u.character.knownRecipeIds.includes(r.id)).map((r) => r.name);
   return {
     title: "Settings",
@@ -654,15 +657,67 @@ function settingsEmbed(u: UserCtx, cash: number, recipes: RecipeInfo[]): Embed {
       { name: "Market", value: `${p.region.toUpperCase()} ${p.ruleset} ${p.faction}`, inline: true },
       { name: "Time zone", value: p.timezone, inline: true },
       { name: "Cash (tracked)", value: g(cash), inline: true },
-      { name: "Character", value: `${u.character.name}, level ${u.character.level} ${u.character.className}`, inline: true },
+      {
+        name: "Character",
+        value: `${u.character.name}, level ${u.character.level} ${[u.character.race, u.character.className].filter(Boolean).join(" ")}${
+          u.character.syncedAt ? `\nFrom Blizzard, updated ${formatLocal(u.character.syncedAt, p.timezone)}` : "\nEntered by hand. Load it from Blizzard with /settings character."
+        }`,
+        inline: true,
+      },
       { name: "Professions", value: Object.entries(u.character.professions).map(([k, v]) => `${k} ${v}`).join(", ") || "none", inline: true },
       {
         name: "Trading rules",
         value: `Reserve ${pct(p.reserveBps)} · position cap ${pct(p.positionCapBps)} · target ROI ${pct(p.targetRoiBps)} · AH cut ${pct(p.ahCutBps)} · expense allowance ${pct(p.expenseAllowanceBps)} · crafting budget ${p.craftBudgetCopper === null ? "share of plan" : g(p.craftBudgetCopper)}`,
       },
-      { name: "Known recipes", value: clip(known.join(", ") || "None confirmed. Use /settings learn.") },
+      { name: "Known recipes", value: clip(known.join(", ") || "None confirmed. Use /settings character or /settings learn.") },
+      ...(mismatch ? [{ name: "⚠ Different auction house", value: mismatch }] : []),
     ],
   };
+}
+
+/** Why a synced character does not trade on the market the bot prices, or null. */
+export function marketMismatch(character: { faction: string | null; ruleset: string | null; name: string }, market: { faction: string; ruleset: string; label: string }): string | null {
+  const parts: string[] = [];
+  if (character.faction && character.faction !== market.faction) parts.push(character.faction === "alliance" ? "Alliance" : "Horde");
+  if (character.ruleset && character.ruleset !== market.ruleset) parts.push(character.ruleset === "pvp" ? "PvP" : character.ruleset);
+  if (!parts.length) return null;
+  return `${character.name} is ${parts.join(" ")}, but prices, deals and plans are for ${market.label}. Their auction house is a different one.`;
+}
+
+/** Apply a Blizzard profile to the user's character row. */
+async function applyCharacter(env: CommandEnv, userId: number, c: CharacterSnapshot) {
+  return env.ledger.updateCharacter(userId, {
+    name: c.surname ? `${c.name} ${c.surname}` : c.name,
+    level: c.level,
+    className: c.className,
+    race: c.race,
+    faction: c.faction,
+    ruleset: c.ruleset,
+    professions: c.professions,
+    knownRecipeIds: c.knownRecipeIds,
+    blizzardSlug: c.slug,
+    syncedAt: env.now(),
+  });
+}
+
+/**
+ * Refresh every character linked to a Blizzard profile (hourly, from the bot).
+ * Profiles update when the player logs out, so new recipes appear after a logout.
+ */
+export async function syncCharacters(env: CommandEnv): Promise<{ slug: string; ok: boolean; error?: string }[]> {
+  if (!env.characters) return [];
+  const rows = await env.ledger.linkedCharacters();
+  const out = [];
+  for (const row of rows) {
+    try {
+      const c = await env.characters.fetchCharacter(row.blizzardSlug!);
+      await applyCharacter(env, row.userId, c);
+      out.push({ slug: c.slug, ok: true });
+    } catch (err) {
+      out.push({ slug: row.blizzardSlug!, ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return out;
 }
 
 async function settings(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -675,6 +730,17 @@ async function settings(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
       ephemeral: true,
       embeds: [{ title: "Cash updated", description: `Tracked cash is now ${g(amount)} (adjustment ${g(r.transaction.cashDeltaCopper)}, recorded as #${r.transaction.id}; /undo reverses it).${duplicateNote(r)}`, color: COLORS.ok }],
     };
+  }
+  if (sub === "character") {
+    if (!env.characters) throw new UserError("Loading a character needs the Blizzard client (BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET in .env).");
+    let c: CharacterSnapshot;
+    try {
+      c = await env.characters.fetchCharacter(reqStr(inv, "name"));
+    } catch (err) {
+      if (err instanceof CharacterNotFoundError) throw new UserError(err.message);
+      throw err;
+    }
+    u.character = await applyCharacter(env, u.userId, c);
   }
   if (sub === "learn") {
     const recipe = await recipeOrExplain(env, reqStr(inv, "recipe"));
@@ -720,7 +786,7 @@ async function settings(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
     }
   }
   const account = await env.ledger.account(u.userId);
-  return { ephemeral: true, embeds: [settingsEmbed(u, account.cashCopper, recipes)] };
+  return { ephemeral: true, embeds: [settingsEmbed(u, account.cashCopper, recipes, env.market.descriptor)] };
 }
 
 // ---------------------------------------------------------------------------

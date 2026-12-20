@@ -3,6 +3,7 @@ import { migrateDb, openDb, type DbHandle } from "@fgl/db";
 import { Ledger } from "@fgl/ledger";
 import {
   BlizzardAdapter,
+  BlizzardProfileClient,
   resolveAuctionsPath,
   FixtureAdapter,
   ForeverAhAdapter,
@@ -117,6 +118,18 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
     allowedGuildIds: env.DISCORD_ALLOWED_GUILD_IDS,
     allowedUserIds: env.DISCORD_ALLOWED_USER_IDS,
     defaultCharacter,
+    characters:
+      env.BLIZZARD_CLIENT_ID && env.BLIZZARD_CLIENT_SECRET
+        ? new BlizzardProfileClient({
+            clientId: env.BLIZZARD_CLIENT_ID,
+            clientSecret: env.BLIZZARD_CLIENT_SECRET,
+            apiHost: env.BLIZZARD_API_HOST,
+            oauthUrl: env.BLIZZARD_OAUTH_URL,
+            namespace: env.BLIZZARD_PROFILE_NAMESPACE,
+            locale: env.BLIZZARD_LOCALE,
+            now,
+          })
+        : undefined,
   };
   return { env, handle, commandEnv };
 }
