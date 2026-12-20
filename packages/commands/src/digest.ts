@@ -128,7 +128,7 @@ async function bestFlips(env: CommandEnv, u: UserCtx, ctx: MarketContext): Promi
   const caps = planCaps(cash, u.settings);
   const perDeal = Math.min(caps.budget, caps.positionCap || caps.budget);
   const found = findDeals({ inputs: dealInputs, settings: u.settings, budget: perDeal, freshness: ctx.freshness, limit: 10 });
-  return { deals: found.deals.filter((d) => d.expectedProfit > 0 && d.confidence !== "low").slice(0, DIGEST_FLIPS), perDeal };
+  return { deals: found.deals.filter((d) => d.expectedProfit > 0 && d.confidence !== "low").sort((x, y) => y.expectedProfit - x.expectedProfit).slice(0, DIGEST_FLIPS), perDeal };
 }
 
 function flipLine(d: Deal): string {
@@ -159,7 +159,7 @@ export async function buildDigest(env: CommandEnv, u: UserCtx, discordUserId: st
   if (ctx.freshness.actionable) {
     const { deals, perDeal } = await bestFlips(env, u, ctx);
     fields.push({
-      name: deals.length ? `💰 Best flips (up to ${g(perDeal)} each)` : "💰 Best flips",
+      name: deals.length ? `💰 Best flips (up to ${gs(perDeal)} each)` : "💰 Best flips",
       value: deals.length ? clip(deals.map(flipLine).join("\n")) : "Nothing worth it right now. I'll keep looking.",
     });
   } else {
