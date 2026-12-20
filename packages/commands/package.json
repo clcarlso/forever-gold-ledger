@@ -1,0 +1,17 @@
+{
+  "name": "@fgl/commands",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@fgl/core": "workspace:*",
+    "@fgl/db": "workspace:*",
+    "@fgl/engine": "workspace:*",
+    "@fgl/market": "workspace:*",
+    "@fgl/ledger": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

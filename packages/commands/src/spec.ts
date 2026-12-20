@@ -1,0 +1,197 @@
+/**
+ * Slash command definitions, independent of discord.js so the bot, the CLI
+ * harness and the tests share one source of truth.
+ */
+export type OptionType = "string" | "integer" | "number" | "boolean";
+
+export interface OptionSpec {
+  name: string;
+  description: string;
+  type: OptionType;
+  required?: boolean;
+  autocomplete?: "item" | "recipe";
+  min?: number;
+  max?: number;
+  choices?: { name: string; value: string }[];
+}
+
+export interface SubcommandSpec {
+  name: string;
+  description: string;
+  options: OptionSpec[];
+}
+
+export interface CommandSpec {
+  name: string;
+  description: string;
+  options?: OptionSpec[];
+  subcommands?: SubcommandSpec[];
+  /** Personal commands reply ephemerally. All P0 commands are private by default. */
+  ephemeral: boolean;
+  /** Slow commands are deferred so Discord's 3-second limit is never hit. */
+  defer: boolean;
+}
+
+const item: OptionSpec = { name: "item", description: "Item name or ID", type: "string", required: true, autocomplete: "item" };
+const quantity: OptionSpec = { name: "quantity", description: "Number of units", type: "integer", required: true, min: 1, max: 100_000 };
+const money = (name: string, description: string, required = true): OptionSpec => ({ name, description, type: "string", required });
+
+export const COMMANDS: CommandSpec[] = [
+  { name: "ping", description: "Bot health and market data readiness", ephemeral: true, defer: false },
+  {
+    name: "price",
+    description: "Quantity-aware quote that walks the auction book",
+    options: [item, { ...quantity, required: false, description: "Units to price (default 1)" }],
+    ephemeral: true,
+    defer: true,
+  },
+  { name: "market", description: "Market status, data age and top movers", ephemeral: true, defer: true },
+  {
+    name: "deals",
+    description: "Ranked flips you can execute now within a budget",
+    options: [money("budget", "Budget, e.g. 5g or 2g 50s (default: cash minus reserve)", false)],
+    ephemeral: true,
+    defer: true,
+  },
+  {
+    name: "craft",
+    description: "Crafting opportunities and recording crafts",
+    subcommands: [
+      {
+        name: "opportunities",
+        description: "Profitable crafts your skills allow",
+        options: [
+          {
+            name: "profession",
+            description: "Limit to one profession",
+            type: "string",
+            choices: [
+              { name: "Blacksmithing", value: "blacksmithing" },
+              { name: "Mining (smelting)", value: "mining" },
+            ],
+          },
+          { name: "crafts", description: "Batch size to price (default 1)", type: "integer", min: 1, max: 100 },
+        ],
+      },
+      {
+        name: "record",
+        description: "Record a completed craft: consume materials, add the output",
+        options: [
+          { name: "recipe", description: "Recipe name or ID", type: "string", required: true, autocomplete: "recipe" },
+          { name: "crafts", description: "Times crafted (default 1)", type: "integer", min: 1, max: 1000 },
+          { name: "output", description: "Actual units produced, if different from the recipe", type: "integer", min: 1 },
+        ],
+      },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
+  {
+    name: "invest",
+    description: "A constrained shopping plan with a cash reserve and position caps",
+    options: [
+      money("budget", "Budget (default: cash minus reserve)", false),
+      { name: "horizon", description: "Hours you can wait to sell (default 48)", type: "integer", min: 1, max: 336 },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
+  {
+    name: "buy",
+    description: "Record a completed purchase",
+    options: [item, quantity, money("price", "Actual price per unit, e.g. 1s 40c"), { name: "notes", description: "Optional note", type: "string" }],
+    ephemeral: true,
+    defer: false,
+  },
+  {
+    name: "list",
+    description: "Record an auction listing (does not count as a sale)",
+    options: [item, quantity, money("price", "Listing price per unit"), money("deposit", "Deposit paid (default 0)", false)],
+    ephemeral: true,
+    defer: false,
+  },
+  {
+    name: "unlist",
+    description: "Record a cancelled or expired listing (the deposit is lost)",
+    options: [
+      { name: "listing", description: "Listing number from /portfolio", type: "integer", required: true, min: 1 },
+      {
+        name: "reason",
+        description: "What happened",
+        type: "string",
+        required: true,
+        choices: [
+          { name: "Cancelled", value: "cancelled" },
+          { name: "Expired", value: "expired" },
+        ],
+      },
+    ],
+    ephemeral: true,
+    defer: false,
+  },
+  {
+    name: "sell",
+    description: "Record a completed sale and its after-fee proceeds",
+    options: [
+      item,
+      quantity,
+      money("price", "Gross sale price per unit"),
+      money("fee", "Actual AH fee for the whole sale (default 5%)", false),
+      { name: "listing", description: "Listing number, if it sold from a specific listing", type: "integer", min: 1 },
+    ],
+    ephemeral: true,
+    defer: false,
+  },
+  { name: "portfolio", description: "Cash, positions, listings, realized and projected P&L", ephemeral: true, defer: true },
+  {
+    name: "profit",
+    description: "Realized profit by day",
+    options: [{ name: "days", description: "Days to include (default 7)", type: "integer", min: 1, max: 365 }],
+    ephemeral: true,
+    defer: false,
+  },
+  {
+    name: "undo",
+    description: "Undo your latest transaction (or a specific one) with an audited correction",
+    options: [{ name: "transaction", description: "Transaction number (default: latest)", type: "integer", min: 1 }],
+    ephemeral: true,
+    defer: false,
+  },
+  {
+    name: "settings",
+    description: "View or change your profile and trading assumptions",
+    subcommands: [
+      { name: "view", description: "Show your current settings", options: [] },
+      {
+        name: "set",
+        description: "Change trading assumptions",
+        options: [
+          { name: "reserve", description: "Cash reserve percent (default 20)", type: "number", min: 0, max: 90 },
+          { name: "position_cap", description: "Max percent of investable gold per position (default 25)", type: "number", min: 1, max: 100 },
+          { name: "target_roi", description: "Target return percent (default 25)", type: "number", min: 0, max: 500 },
+          { name: "ah_cut", description: "Auction house cut percent (default 5)", type: "number", min: 0, max: 50 },
+          money("craft_budget", "Separate crafting budget, or 'none'", false),
+          { name: "timezone", description: "IANA time zone, e.g. America/Chicago", type: "string" },
+          { name: "mining", description: "Mining skill", type: "integer", min: 0, max: 300 },
+          { name: "blacksmithing", description: "Blacksmithing skill", type: "integer", min: 0, max: 300 },
+          { name: "level", description: "Character level", type: "integer", min: 1, max: 60 },
+        ],
+      },
+      { name: "cash", description: "Set tracked cash to match your in-game wallet", options: [money("amount", "Current gold, e.g. 14g 20s")] },
+      {
+        name: "learn",
+        description: "Mark a recipe as learned (or forget it)",
+        options: [
+          { name: "recipe", description: "Recipe name or ID", type: "string", required: true, autocomplete: "recipe" },
+          { name: "forget", description: "Remove instead of add", type: "boolean" },
+        ],
+      },
+    ],
+    ephemeral: true,
+    defer: false,
+  },
+];
+
+export function findCommand(name: string): CommandSpec | undefined {
+  return COMMANDS.find((c) => c.name === name);
+}

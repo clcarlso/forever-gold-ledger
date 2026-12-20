@@ -1,0 +1,29 @@
+/** One ask in the order book (a listing, or several listings at the same unit price). */
+export interface BookLevel {
+  unitPrice: number | null; // copper per unit; null when the listing is bid-only
+  quantity: number;
+  auctionId?: string;
+  /** Market the listing came from; quotes refuse to mix markets. */
+  marketKey?: string;
+  timeLeft?: string;
+}
+
+export interface PricePoint {
+  observedAt: Date;
+  /** Lowest buyout unit price at that observation. */
+  minUnitPrice: number;
+  /** Units listed with a buyout at that observation. */
+  totalQuantity: number;
+}
+
+export type ItemCategory = "trade-goods" | "consumable" | "gear" | "other";
+
+export interface ItemInfo {
+  id: number;
+  name: string;
+  category: ItemCategory;
+  vendorSellPrice: number; // copper per unit a vendor pays; 0 if none
+  vendorBuyPrice: number | null; // copper per unit a vendor sells for, if sold by vendors
+}
+
+export type Confidence = "high" | "medium" | "low";

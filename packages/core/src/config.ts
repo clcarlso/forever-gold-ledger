@@ -1,0 +1,59 @@
+import { z } from "zod";
+
+const csv = z
+  .string()
+  .optional()
+  .transform((v) =>
+    (v ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+export const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  /** postgres://... for Postgres, or pglite://<dir> / pglite://memory for embedded PGlite. */
+  DATABASE_URL: z.string().default("pglite://./.data/pglite"),
+  MARKET_PROVIDER: z.enum(["fixture", "blizzard", "forever-ah"]).default("fixture"),
+  MARKET_KEY: z.string().default("us-normal-horde"),
+  STALE_AFTER_MINUTES: z.coerce.number().int().positive().default(120),
+  FIXTURE_PATH: z.string().optional(),
+  FIXTURE_REBASE_TO_NOW: z
+    .string()
+    .optional()
+    .transform((v) => v !== "false"),
+
+  DISCORD_TOKEN: z.string().optional(),
+  DISCORD_APPLICATION_ID: z.string().optional(),
+  DISCORD_GUILD_ID: z.string().optional(),
+  DISCORD_ALLOWED_GUILD_IDS: csv,
+  DISCORD_ALLOWED_USER_IDS: csv,
+
+  BLIZZARD_CLIENT_ID: z.string().optional(),
+  BLIZZARD_CLIENT_SECRET: z.string().optional(),
+  BLIZZARD_API_HOST: z.string().default("https://us.api.blizzard.com"),
+  BLIZZARD_OAUTH_URL: z.string().default("https://oauth.battle.net/token"),
+  /** Path template for the auction endpoint; {houseId} is substituted. Unverified for Forever. */
+  BLIZZARD_AUCTIONS_PATH: z.string().default("/data/wow/auctions/{houseId}"),
+  BLIZZARD_NAMESPACE: z.string().default("dynamic-forever-us"),
+  BLIZZARD_LOCALE: z.string().default("en_US"),
+
+  FOREVER_AH_BASE_URL: z.string().optional(),
+  FOREVER_AH_API_KEY: z.string().optional(),
+
+  DASHBOARD_URL: z.string().optional(),
+  /** Discord OAuth2 client secret for dashboard sign-in (server only). */
+  DISCORD_CLIENT_SECRET: z.string().optional(),
+  /** At least 32 random characters; signs dashboard session cookies. */
+  SESSION_SECRET: z.string().optional(),
+  /** Local development only: sign in to the dashboard as this Discord user id without OAuth. Ignored in production. */
+  DASHBOARD_DEV_USER_ID: z.string().optional(),
+  /** Override migration and fixture locations (used by the bundled dashboard). */
+  MIGRATIONS_DIR: z.string().optional(),
+});
+
+export type AppEnv = z.infer<typeof envSchema>;
+
+export function loadEnv(source: Record<string, string | undefined> = process.env): AppEnv {
+  return envSchema.parse(source);
+}

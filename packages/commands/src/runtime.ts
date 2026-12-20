@@ -1,0 +1,77 @@
+import { loadDotEnv, loadEnv, NORMAL_HORDE_US, resolveDatabaseUrl, type AppEnv } from "@fgl/core";
+import { migrateDb, openDb, type DbHandle } from "@fgl/db";
+import { Ledger } from "@fgl/ledger";
+import {
+  BlizzardAdapter,
+  FixtureAdapter,
+  ForeverAhAdapter,
+  MarketService,
+  getRecipes,
+  seedFromFixture,
+  upsertCatalog,
+  type MarketAdapter,
+} from "@fgl/market";
+import type { CommandEnv } from "./handlers";
+
+export function createAdapter(env: AppEnv, now: () => Date = () => new Date()): MarketAdapter {
+  switch (env.MARKET_PROVIDER) {
+    case "blizzard":
+      if (!env.BLIZZARD_CLIENT_ID || !env.BLIZZARD_CLIENT_SECRET) {
+        throw new Error("MARKET_PROVIDER=blizzard needs BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET");
+      }
+      return new BlizzardAdapter({
+        clientId: env.BLIZZARD_CLIENT_ID,
+        clientSecret: env.BLIZZARD_CLIENT_SECRET,
+        apiHost: env.BLIZZARD_API_HOST,
+        oauthUrl: env.BLIZZARD_OAUTH_URL,
+        auctionsPath: env.BLIZZARD_AUCTIONS_PATH,
+        namespace: env.BLIZZARD_NAMESPACE,
+        locale: env.BLIZZARD_LOCALE,
+      });
+    case "forever-ah":
+      return new ForeverAhAdapter({ baseUrl: env.FOREVER_AH_BASE_URL, apiKey: env.FOREVER_AH_API_KEY });
+    default:
+      return new FixtureAdapter({ file: env.FIXTURE_PATH, rebaseToNow: env.FIXTURE_REBASE_TO_NOW ? { now, ageMinutes: 20 } : undefined });
+  }
+}
+
+export interface Runtime {
+  env: AppEnv;
+  handle: DbHandle;
+  commandEnv: CommandEnv;
+}
+
+/**
+ * Open the database, run migrations, build services, and (for the fixture
+ * provider) load the fixture catalog and snapshot if the database is empty.
+ */
+export async function createRuntime(overrides: Partial<Record<string, string>> = {}, now: () => Date = () => new Date()): Promise<Runtime> {
+  loadDotEnv();
+  const env = loadEnv({ ...process.env, ...overrides });
+  const handle = await openDb(resolveDatabaseUrl(env.DATABASE_URL));
+  await migrateDb(handle, env.MIGRATIONS_DIR);
+  const adapter = createAdapter(env, now);
+  const market = new MarketService(handle.db, { market: NORMAL_HORDE_US, adapter, staleAfterMs: env.STALE_AFTER_MINUTES * 60_000 });
+  // The item/recipe catalog comes from the fixture file for now (reference data,
+  // not prices). Market snapshots come from the fixture only when it is the provider.
+  const catalog = adapter instanceof FixtureAdapter ? adapter : new FixtureAdapter({ file: env.FIXTURE_PATH });
+  const defaultCharacter: CommandEnv["defaultCharacter"] = catalog.data.defaultCharacter;
+  const empty = (await getRecipes(handle.db)).length === 0;
+  if (adapter instanceof FixtureAdapter) {
+    if (empty) await seedFromFixture(handle.db, adapter, NORMAL_HORDE_US);
+    else if (env.FIXTURE_REBASE_TO_NOW) await market.refresh(now());
+  } else if (empty) {
+    await upsertCatalog(handle.db, catalog.data);
+  }
+  const commandEnv: CommandEnv = {
+    db: handle.db,
+    market,
+    ledger: new Ledger(handle.db),
+    now,
+    dashboardUrl: env.DASHBOARD_URL,
+    allowedGuildIds: env.DISCORD_ALLOWED_GUILD_IDS,
+    allowedUserIds: env.DISCORD_ALLOWED_USER_IDS,
+    defaultCharacter,
+  };
+  return { env, handle, commandEnv };
+}

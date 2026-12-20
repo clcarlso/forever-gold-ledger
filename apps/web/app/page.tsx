@@ -1,0 +1,77 @@
+import { randomUUID } from "node:crypto";
+import { getPortfolioView } from "@fgl/commands";
+import { requireSession, runtime } from "../lib/server";
+import { g } from "../lib/format";
+import { recordBuy, recordSell } from "./actions";
+
+export const dynamic = "force-dynamic";
+
+export default async function PortfolioPage({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
+  const session = await requireSession();
+  const { commandEnv } = await runtime();
+  const view = await getPortfolioView(commandEnv, session.discordUserId);
+  const p = view.portfolio;
+  const { msg } = await searchParams;
+  const active = view.listings.filter((l) => l.status === "active");
+  return (
+    <>
+      {msg && <p className="warn">{msg}</p>}
+      {!view.reconciliation.ok && <p className="warn">Ledger check failed: {view.reconciliation.issues.join("; ")}</p>}
+      <p className="muted">
+        {view.market.label} · {view.market.source} · snapshot {view.market.snapshotAt ?? "none"} ({view.market.freshness.status})
+      </p>
+      <div className="grid">
+        <div className="card"><h3>Cash</h3><div className="v">{g(p.cash)}</div></div>
+        <div className="card"><h3>Realized P&amp;L</h3><div className={`v ${p.realized.pnl >= 0 ? "pos" : "neg"}`}>{g(p.realized.pnl)}</div></div>
+        <div className="card"><h3>Inventory cost</h3><div className="v">{g(p.costBasis)}</div></div>
+        <div className="card"><h3>Deposits held</h3><div className="v">{g(p.depositsHeld)}</div></div>
+        <div className="card"><h3>Projected net liquidation</h3><div className="v">{g(p.projected.netLiquidationValue)}</div><span className="muted">projection, not profit</span></div>
+      </div>
+      <p className="muted">
+        Realized = proceeds {g(p.realized.proceeds)} − cost of goods sold {g(p.realized.costOfGoodsSold)} − expenses {g(p.realized.expenses)}. Unsold inventory is never counted as profit.
+      </p>
+
+      <h2>Positions</h2>
+      <table>
+        <thead><tr><th>Item</th><th>Qty</th><th>Listed</th><th>Avg cost</th><th>Cost basis</th><th>Projected value</th><th>Unrealized</th></tr></thead>
+        <tbody>
+          {p.positions.map((x) => (
+            <tr key={x.itemId}>
+              <td>{x.name}</td><td>{x.quantity}</td><td>{x.listedQuantity}</td><td>{g(x.averageCost)}</td><td>{g(x.totalCost)}</td>
+              <td>{x.projectedValue === null ? "–" : g(x.projectedValue)}</td>
+              <td className={(x.projectedPnl ?? 0) >= 0 ? "pos" : "neg"}>{x.projectedPnl === null ? "–" : g(x.projectedPnl)}</td>
+            </tr>
+          ))}
+          {!p.positions.length && <tr><td colSpan={7} className="muted">No positions.</td></tr>}
+        </tbody>
+      </table>
+
+      <h2>Active listings</h2>
+      <table>
+        <thead><tr><th>#</th><th>Item</th><th>Remaining</th><th>Price</th><th>Deposit</th></tr></thead>
+        <tbody>
+          {active.map((l) => (
+            <tr key={l.id}><td>{l.id}</td><td>{l.name}</td><td>{l.quantity}/{l.originalQuantity}</td><td>{g(l.unitPriceCopper)}</td><td>{g(l.depositCopper)}</td></tr>
+          ))}
+          {!active.length && <tr><td colSpan={5} className="muted">None.</td></tr>}
+        </tbody>
+      </table>
+
+      <h2>Record</h2>
+      <form className="inline" action={recordBuy}>
+        <input type="hidden" name="nonce" value={randomUUID()} />
+        <label>Item<input name="item" placeholder="Copper Bar" required /></label>
+        <label>Qty<input name="quantity" type="number" min={1} required /></label>
+        <label>Price per unit<input name="price" placeholder="1s 40c" required /></label>
+        <button type="submit">Record purchase</button>
+      </form>
+      <form className="inline" action={recordSell}>
+        <input type="hidden" name="nonce" value={randomUUID()} />
+        <label>Item<input name="item" placeholder="Bronze Bar" required /></label>
+        <label>Qty<input name="quantity" type="number" min={1} required /></label>
+        <label>Gross price per unit<input name="price" placeholder="2s 39c" required /></label>
+        <button type="submit">Record sale (5% cut)</button>
+      </form>
+    </>
+  );
+}
