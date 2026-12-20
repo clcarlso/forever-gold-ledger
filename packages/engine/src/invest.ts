@@ -3,6 +3,7 @@ import type { CraftOpportunity } from "./crafts";
 import { affordable, type Deal } from "./deals";
 import type { Freshness } from "./freshness";
 import { quoteBuy } from "./quote";
+import { speedTip, trustTip } from "./tips";
 import { ahCut } from "./pricing";
 import type { TradingSettings } from "./settings";
 import type { BookLevel } from "./types";
@@ -147,7 +148,7 @@ export function planInvestment(args: {
           quantity: qty,
           capital: q.totalCost,
           expectedProfit: profit,
-          reason: `${deal.confidence} confidence; ${deal.reasons[0] ?? ""}${qty < deal.buyQuantity ? ` Reduced from ${deal.buyQuantity} to fit the ${bucket} limit or 25% position cap.` : ""}`,
+          reason: `${deal.kind === "vendor" ? "Sure thing" : `${speedTip(deal.expectedDays).text}, ${trustTip(deal.confidence).text.toLowerCase()}`}. ${deal.reasons[0] ?? ""}${qty < deal.buyQuantity ? ` Reduced from ${deal.buyQuantity} to fit the ${bucket} limit or 25% position cap.` : ""}`,
         });
       },
     });
@@ -187,7 +188,7 @@ export function planInvestment(args: {
           quantity: craft.crafts,
           capital: outlay,
           expectedProfit: adjustedProfit,
-          reason: `${craft.status === "known" ? "Known recipe" : "Eligible (unverified)"}; ${craft.confidence} confidence on the output price; ${craft.competition.units} competing unit(s) listed.`,
+          reason: `${craft.status === "known" ? "Known recipe" : "Eligible (unverified)"}; ${trustTip(craft.confidence).text.toLowerCase()}; ${craft.competition.units} competing unit(s) listed.`,
         });
       },
     });

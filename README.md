@@ -64,7 +64,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/ping` | Database, provider and data freshness |
 | `/price item quantity` | Walks the book for the exact quantity; shows history, supply and data age |
 | `/market` | House, data age, top movers, data gaps |
-| `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit and confidence |
+| `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit, and plain tips like "Sells fast" or "Risky: little price history" |
 | `/craft opportunities [profession] [crafts]` | Crafts your skill allows; known vs. not-yet-confirmed recipes; owned stock used first |
 | `/craft record recipe [crafts] [output]` | Consumes materials and moves their cost to the output |
 | `/invest [budget] [horizon]` | Shopping plan: 20% reserve, 25% position cap, 4/3/3/2 bucket split, no-trade when nothing qualifies |

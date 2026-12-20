@@ -1,5 +1,5 @@
 import { formatAge, formatLocal, formatMoney } from "@fgl/core";
-import { formatBps } from "@fgl/engine";
+import { formatBps, markupTip, speedTip, trustTip, type Confidence, type Tip } from "@fgl/engine";
 import type { MarketContext } from "@fgl/market";
 
 export interface EmbedField {
@@ -71,9 +71,25 @@ export function roi(bps: number | null): string {
 
 export const CONFIDENCE_ICON: Record<string, string> = { high: "🟢", medium: "🟡", low: "🔴" };
 
-/** "🟢 high" */
+/** "🟢 high" (kept for older callers; deal and craft replies use dealTips instead). */
 export function confidence(c: string): string {
   return `${CONFIDENCE_ICON[c] ?? "⚪"} ${c}`;
+}
+
+/** "⚡ Sells fast": a plain-language tip with its icon. */
+export function tip(t: Tip | null): string {
+  return t ? `${t.icon} ${t.text}` : "";
+}
+
+/** Plain-language tips for a deal or craft, in place of percentages and confidence labels. */
+export function dealTips(d: { kind?: "flip" | "vendor"; expectedDays?: number; confidence: Confidence }): string {
+  if (d.kind === "vendor") return dots("⚡ Instant sale", "✅ Sure thing");
+  return dots(d.expectedDays !== undefined && tip(speedTip(d.expectedDays)), tip(trustTip(d.confidence)));
+}
+
+/** "📈 **+1g 20s** · good markup": profit with a plain word on its size. */
+export function profitLine(profit: number, roiBps: number | null): string {
+  return dots(`📈 **${signed(profit)}**`, markupTip(roiBps)?.text);
 }
 
 /** "under a day", "about a day", "~2.5 days" */

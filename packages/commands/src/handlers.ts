@@ -7,6 +7,7 @@ import {
   findDeals,
   planCaps,
   planInvestment,
+  trustTip,
   viewItemMarket,
   type DealInput,
   type RecipeInfo,
@@ -19,6 +20,7 @@ import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
 import { searchForm } from "./interactions";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
+import { dealTips, profitLine, tip } from "./render";
 
 export interface Caller {
   discordUserId: string;
@@ -393,7 +395,7 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     description: result.actionable
       ? [
           result.deals.length ? `Up to **${g(perDeal)}** each, from **${g(caps.budget)}** to spend (${g(caps.reserve)} kept in reserve).` : result.explanation,
-          result.deals.length ? "Profit is after the AH cut; sell times are estimates." : "",
+          result.deals.length ? "Profit is after the AH cut. Tips are best guesses from recent prices." : "",
         ].filter(Boolean).join("\n")
       : `⚠️ ${result.explanation}`,
     color: result.actionable ? (result.deals.length ? COLORS.ok : COLORS.info) : COLORS.warn,
@@ -401,11 +403,12 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       name: `${i + 1}. ${d.itemName}`,
       value: clip(
         [
-          `📈 **${signed(d.expectedProfit)}** (${roi(d.roiBps)}) · ${confidence(d.confidence)}`,
+          profitLine(d.expectedProfit, d.roiBps),
+          dealTips(d),
           `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
           d.kind === "vendor"
             ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each`
-            : `🏷️ List at **${g(d.targetUnitPrice)}** each · sells in ${sellTime(d.expectedDays)}`,
+            : `🏷️ List at **${g(d.targetUnitPrice)}** each`,
         ].join("\n"),
       ),
     })),
@@ -462,7 +465,7 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
           name: `${i + 1}. ${o.crafts > 1 ? `${o.crafts}× ` : ""}${o.recipeName}`,
           value: clip(
             [
-              `📈 **${signed(o.expectedProfit ?? 0)}** (${roi(o.roiBps)}) · ${confidence(o.confidence)}`,
+              dots(profitLine(o.expectedProfit ?? 0, o.roiBps), tip(trustTip(o.confidence))),
               `${o.status === "known" ? "✅" : "❔"} ${o.profession} ${o.skillRequired} · makes ${o.outputQuantity}${o.outputName !== o.recipeName ? ` ${o.outputName}` : ""}`,
               `🧱 ${o.materials.map((m) => `${m.needed} ${m.itemName}${m.fromStock ? ` (${m.fromStock} owned)` : ""}${m.source === "vendor" ? " (vendor)" : ""}`).join(", ")}`,
               `🛒 Spend ${gs(o.cashOutlay)}${o.stockOpportunityCost ? ` + ${gs(o.stockOpportunityCost)} of your stock` : ""}`,

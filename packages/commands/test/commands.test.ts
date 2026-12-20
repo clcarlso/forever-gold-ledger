@@ -84,6 +84,10 @@ describe("market commands", () => {
     const deals = text(await execute(env, inv("deals", { budget: "10g" })));
     expect(deals).toMatch(/Iron Bar/);
     expect(deals).toMatch(/Buy \*\*\d+\*\* at ≤/);
+    // Plain-language tips replace percentages and confidence labels.
+    expect(deals).toMatch(/Sells fast|Sells in a day or two|Takes a few days|Slow seller|Instant sale/);
+    expect(deals).toMatch(/Safe bet|Decent bet|Risky|Sure thing/);
+    expect(deals).not.toMatch(/\d%\)|🟢 high|🟡 medium|🔴 low/);
     const crafts = text(await execute(env, inv("craft", {}, { sub: "opportunities" })));
     expect(crafts).toMatch(/known|eligible/);
     const plan = text(await execute(env, inv("invest", {})));
