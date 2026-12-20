@@ -3,6 +3,7 @@ import { migrateDb, openDb, type DbHandle } from "@fgl/db";
 import { Ledger } from "@fgl/ledger";
 import {
   BlizzardAdapter,
+  resolveAuctionsPath,
   FixtureAdapter,
   ForeverAhAdapter,
   MarketService,
@@ -34,7 +35,7 @@ export function createAdapter(env: AppEnv, now: () => Date = () => new Date()): 
         clientSecret: env.BLIZZARD_CLIENT_SECRET,
         apiHost: env.BLIZZARD_API_HOST,
         oauthUrl: env.BLIZZARD_OAUTH_URL,
-        auctionsPath: env.BLIZZARD_AUCTIONS_PATH,
+        auctionsPath: resolveAuctionsPath(env.BLIZZARD_AUCTIONS_PATH),
         commoditiesPath: env.BLIZZARD_COMMODITIES_PATH === "none" ? "" : env.BLIZZARD_COMMODITIES_PATH,
         namespace: env.BLIZZARD_NAMESPACE,
         locale: env.BLIZZARD_LOCALE,

@@ -12,7 +12,7 @@ import {
   type RecipeInfo,
   type TradingSettings,
 } from "@fgl/engine";
-import { Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
+import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
 import { countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
@@ -442,19 +442,24 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
     requestedBudget: money(inv, "budget"),
     horizonHours: int(inv, "horizon") ?? 48,
   });
+  // Still the untouched starting bankroll: the plan is sized on a number the player never set.
+  const defaultCash = cash === DEFAULT_STARTING_BANKROLL && u.preferences.startingBankrollCopper === DEFAULT_STARTING_BANKROLL;
   return withDashboard(env, {
     ephemeral: true,
     embeds: [
       {
-        title: `🧭 Plan for ${g(plan.budget)}${plan.allocations.length ? ` · ${signed(plan.expectedProfit)} est. profit` : ""}`,
+        title: `🧭 Investment plan: ${g(plan.budget)} to invest${plan.allocations.length ? ` · ${signed(plan.expectedProfit)} est. profit` : ""}`,
         description: [
           plan.actionable ? plan.explanation : `⚠️ ${plan.explanation}`,
-          plan.allocations.length ? `Spend **${gs(plan.allocated)}**, keep ${gs(plan.unallocated)} unspent. Profit assumes everything sells.` : "",
+          plan.allocations.length ? `Spend **${gs(plan.allocated)}**, keep ${gs(plan.unallocated)} unspent. Profit assumes everything sells.` : null,
+          defaultCash ? `⚠️ Your tracked cash is still the default ${g(plan.cash)} starting amount. Set your real gold with /settings cash.` : null,
         ].filter(Boolean).join("\n"),
         color: plan.actionable ? (plan.noTrade ? COLORS.info : COLORS.ok) : COLORS.warn,
         fields: [
-          { name: "Cash", value: g(plan.cash), inline: true },
-          { name: "Reserve kept", value: g(plan.reserve), inline: true },
+          {
+            name: "Budget",
+            value: `${g(plan.budget)} of ${g(plan.cash)} tracked cash (${g(plan.reserve)} always kept in reserve${plan.budget < plan.cash - plan.reserve ? `; ${g(plan.cash - plan.reserve - plan.budget)} more available` : ""})`,
+          },
           { name: "Max per item", value: g(plan.positionCap), inline: true },
           {
             name: "Limits by type",

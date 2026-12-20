@@ -1,4 +1,4 @@
-import { mulDivCeil, mulDivFloor } from "@fgl/core";
+import { formatMoney, mulDivCeil, mulDivFloor } from "@fgl/core";
 import type { CraftOpportunity } from "./crafts";
 import { affordable, type Deal } from "./deals";
 import type { Freshness } from "./freshness";
@@ -142,7 +142,7 @@ export function planInvestment(args: {
         allocations.push({
           bucket,
           kind: "deal",
-          label: `${deal.kind === "vendor" ? "Vendor flip" : "Buy"} ${qty} ${deal.itemName} at ≤ ${deal.maxUnitPrice}c`,
+          label: `${deal.kind === "vendor" ? "Vendor flip" : "Buy"} ${qty} × ${deal.itemName}, at most ${formatMoney(deal.maxUnitPrice)} each`,
           itemOrRecipeId: deal.itemId,
           quantity: qty,
           capital: q.totalCost,
@@ -155,7 +155,8 @@ export function planInvestment(args: {
 
   for (const craft of args.crafts) {
     const craftProfit = craft.expectedProfit;
-    if (craftProfit === null || craftProfit <= 0 || !craft.executable) continue;
+    // score is 0 when the output fails the resale check (quest item, disagreeing sources, too slow).
+    if (craftProfit === null || craftProfit <= 0 || !craft.executable || craft.score <= 0) continue;
     candidates.push({
       score: craft.score,
       apply: () => {

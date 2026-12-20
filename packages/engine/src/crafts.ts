@@ -1,6 +1,7 @@
 import type { Freshness } from "./freshness";
 import { ahCut, expenseAllowance, roiBps } from "./pricing";
 import { quoteBuy } from "./quote";
+import { resaleCheck } from "./deals";
 import type { TradingSettings } from "./settings";
 import type { BookLevel, Confidence, ItemInfo, PricePoint } from "./types";
 import { CONFIDENCE_WEIGHT, viewItemMarket, type MarketReference } from "./valuation";
@@ -147,9 +148,14 @@ export function evaluateRecipe(args: {
   const known = character.knownRecipeIds.includes(recipe.id);
   if (!known) notes.push("Recipe not confirmed as learned; skill level looks eligible.");
   notes.push(...outView.notes.map((n) => `Output: ${n}`));
+  // The same resale evidence /deals needs: no quest items, agreeing sources, real sales. (The
+  // below-typical rule is about buying, so the current lowest listing is not passed.)
+  const outRef = market.reference?.(recipe.outputItemId);
+  const unsellable = target !== null && outputInfo ? resaleCheck(outputInfo, outView.typicalPrice ?? target, null, outView.soldPerDay, outRef) : null;
+  if (unsellable) notes.push(`Output not recommended: ${unsellable}.`);
   const days = Math.max(0.25, outputQuantity / Math.max(1, Math.floor((outView.typicalSupply ?? 0) / 4)));
   const score =
-    expectedProfit !== null && expectedProfit > 0 && executable
+    expectedProfit !== null && expectedProfit > 0 && executable && !unsellable
       ? ((expectedProfit / Math.max(1, cashOutlay + stockOpportunityCost)) / Math.min(14, days)) * CONFIDENCE_WEIGHT[outView.confidence] * (known ? 1 : 0.8)
       : 0;
   return {

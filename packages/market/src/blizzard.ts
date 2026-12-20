@@ -86,6 +86,22 @@ export function normalizeBlizzardAuctions(payload: unknown): NormalizeResult {
   return { listings, rejected };
 }
 
+/** The auction route WoW: Forever answers (ruleset 2 = Normal). */
+export const BLIZZARD_DEFAULT_AUCTIONS_PATH = "/data/wow/ruleset/{rulesetId}/auctions/{houseId}";
+/** Older default; returns 404 on WoW: Forever, so an old .env must not keep it. */
+export const BLIZZARD_LEGACY_AUCTIONS_PATH = "/data/wow/auctions/{houseId}";
+
+/** The auction route to use: the legacy value counts as unset (with a warning). */
+export function resolveAuctionsPath(path: string | undefined, warn: (message: string) => void = console.warn): string {
+  const p = path?.trim();
+  if (!p) return BLIZZARD_DEFAULT_AUCTIONS_PATH;
+  if (p.replace(/\/+$/, "") === BLIZZARD_LEGACY_AUCTIONS_PATH) {
+    warn(`BLIZZARD_AUCTIONS_PATH=${BLIZZARD_LEGACY_AUCTIONS_PATH} is the old route (404 on WoW: Forever); using ${BLIZZARD_DEFAULT_AUCTIONS_PATH}. Remove the line from .env.`);
+    return BLIZZARD_DEFAULT_AUCTIONS_PATH;
+  }
+  return p;
+}
+
 export class BlizzardAdapter implements MarketAdapter {
   readonly provider = "blizzard";
   readonly label = "Blizzard Battle.net API";

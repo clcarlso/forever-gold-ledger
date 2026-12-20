@@ -16,7 +16,8 @@ export interface PricePoint {
   totalQuantity: number;
 }
 
-export type ItemCategory = "trade-goods" | "consumable" | "gear" | "other";
+/** "quest": quest items and keys (Blizzard item classes 12 and 13), never suggested for resale. */
+export type ItemCategory = "trade-goods" | "consumable" | "gear" | "quest" | "other";
 
 export interface ItemInfo {
   id: number;
