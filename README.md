@@ -1,1 +1,153 @@
-# forever-gold-ledger
+# Forever Gold Ledger
+
+A private, Discord-first market companion and trading ledger for WoW Forever (Normal Horde US), with a web dashboard that reads the same backend. It is a read-only decision aid: it never posts, bids, buys or plays for you.
+
+This repository is the P0 MVP (PRD milestones M1 and M2): market adapters, depth-aware quotes, deal and craft ranking, a constrained `/invest` planner, an integer-copper ledger with audit trail and undo, all P0 slash commands, and a minimal dashboard.
+
+> **Data note.** The bundled market data in `packages/market/fixtures/normal-horde-us.json` is **illustrative**. Prices, supply, recipe definitions and the item IDs 900001+ (the Appendix A Skyforged items) are made up or approximate. Nothing here is a live quote.
+
+## Quick start (no accounts needed)
+
+Requires Node 22+ and pnpm 10 (`corepack enable`).
+
+```bash
+pnpm install
+pnpm test          # 113 tests (PGlite in-memory Postgres; no server needed)
+pnpm typecheck
+pnpm demo          # runs a full buy → craft → list → sell cycle through the real command handlers
+pnpm cli "/price item:Copper Bar quantity:55"
+pnpm cli           # interactive: type slash commands
+```
+
+`pnpm cli` uses an in-memory database unless `DATABASE_URL` is set. Set `DATABASE_URL=pglite://./.data/pglite` to keep data between runs.
+
+Dashboard locally (signs you in as a fixed Discord user id, development only):
+
+```bash
+cp .env.example .env              # then set DASHBOARD_DEV_USER_ID=cli-user
+pnpm demo                          # records a cycle into ./.data/pglite as cli-user
+pnpm web:dev                       # http://localhost:3000 shows the same balances
+```
+
+The root `.env` is read by the CLI, bot, worker and dashboard, and a relative `pglite://` path is resolved from the repository root, so they share one database. PGlite allows one process per data directory at a time: stop the CLI before starting the dashboard, or use Postgres (below) to run everything together.
+
+## Full stack with Docker
+
+```bash
+cp .env.example .env   # fill in the Discord values (see below)
+docker compose up --build
+```
+
+This starts Postgres, runs migrations and loads the catalog, then starts the bot, the hourly market worker and the dashboard on http://localhost:3000.
+
+## Layout
+
+| Path | What it does |
+| --- | --- |
+| `packages/core` | Integer-copper money (`parseMoney("1g 20s")`, `formatMoney`), America/Chicago time and DST helpers, env schema |
+| `packages/engine` | Pure trading logic: book-walking quotes, 5% AH cut, max buy price, freshness, deals, crafts, `/invest` planner |
+| `packages/db` | Drizzle schema, migrations (`packages/db/migrations`), Postgres or PGlite client |
+| `packages/market` | Provider adapters (fixture, Blizzard, Forever AH placeholder), validation, idempotent ingestion, TTL purge, item search |
+| `packages/ledger` | Ledger service: buy, craft, list, unlist, sell, cash adjust, undo, portfolio, profit, reconciliation, export/import |
+| `packages/commands` | Slash-command specs and handlers shared by the bot, the CLI and tests; one portfolio read model for Discord and web |
+| `apps/bot` | discord.js client, guild command registration, invite link, market worker, CLI harness, provider probe |
+| `apps/web` | Next.js dashboard: portfolio, positions, listings, audit trail, record buy/sell, undo, export/import, Discord OAuth sign-in |
+
+## Commands
+
+All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`, `1.5g` or plain copper (`140`).
+
+| Command | Does |
+| --- | --- |
+| `/ping` | Database, provider and data freshness |
+| `/price item quantity` | Walks the book for the exact quantity; shows history, supply and data age |
+| `/market` | House, data age, top movers, data gaps |
+| `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit and confidence |
+| `/craft opportunities [profession] [crafts]` | Crafts your skill allows; known vs. not-yet-confirmed recipes; owned stock used first |
+| `/craft record recipe [crafts] [output]` | Consumes materials and moves their cost to the output |
+| `/invest [budget] [horizon]` | Shopping plan: 20% reserve, 25% position cap, 4/3/3/2 bucket split, no-trade when nothing qualifies |
+| `/buy item quantity price` | Records a purchase |
+| `/list item quantity price [deposit]` | Records a listing; never a sale |
+| `/unlist listing reason` | Cancelled or expired listing; the deposit becomes an expense |
+| `/sell item quantity price [fee] [listing]` | Records a sale, 5% cut by default, returns listing deposits |
+| `/portfolio`, `/profit [days]` | Cash, positions, listings, realized P&L and clearly labelled projections |
+| `/undo [transaction]` | Audited correction; blocked when later transactions depend on the same stock |
+| `/settings view|set|cash|learn` | Reserve, caps, ROI, AH cut, time zone, skills, tracked cash, known recipes |
+
+## Accounting rules
+
+- Currency is integer copper everywhere (`bigint` columns). No floating point touches money.
+- Purchases debit cash and update weighted-average cost atomically.
+- Crafts move the exact cost of consumed units to the output: output cost + remaining stock cost = cost before the craft.
+- Listings never book revenue. Deposits are held; returned on sale; lost (an expense) on cancel or expiry.
+- Realized P&L = net sale proceeds − cost of units sold − realized expenses. Unsold stock is never profit.
+- Every write carries the Discord interaction id; a retried interaction is recognised and not applied twice.
+- Undo appends a reversal and keeps the original. `Ledger.reconcile()` recomputes everything from the log; tests run it after every scenario, including 120 random operations.
+
+## Market data rules
+
+- Every market response shows the market, snapshot time (Central) and source.
+- Snapshots are rejected if region, faction, ruleset, house or namespace differ from the configured market.
+- Duplicate snapshots (same provider, market and observation time) are ignored. Duplicate auction ids and impossible quantities are dropped. Bid-only listings never count toward buyout quotes.
+- Data older than `STALE_AFTER_MINUTES` (default 120) is stale: quotes still show with a warning, but `/deals`, `/craft opportunities` and `/invest` return an explanation and no recommendations.
+- Provider data expires after its TTL (30 days for Blizzard) and is purged by the worker. Your ledger is never purged.
+
+## Market data providers
+
+The app reads market data from several providers through two kinds of adapter, and never treats one provider as the only source of truth.
+
+- **Snapshot providers** (`MARKET_PROVIDER`): whole-market order books we may store and analyse, for at most 30 days. Blizzard, and the fixture for development. Order-book depth (needed to walk the book for a quote or a deal) only comes from here.
+- **Live providers** (`LIVE_PROVIDERS`): queried when a command needs them, cached in memory for no longer than the provider allows, and never written to the database. AHledger, AHPrice and AuctionHouse.fyi.
+
+For each item, `/price` gathers every source, scores each observation on freshness (decays to zero at the stale threshold), provider reliability (drops after failures), completeness (book, lowest price, typical price, history, volume) and agreement with independent sources, picks the best one, and shows a cross-check. Blizzard and AuctionHouse TK count as one source in cross-checks because TK republishes Blizzard's snapshots. `/deals`, `/craft opportunities`, `/invest` and portfolio valuations use AHledger's 7-day median and estimated sales per day when it is enabled; deals still need a stored order book.
+
+Each provider's limits are encoded in `packages/market/src/providers/policy.ts` and enforced in code: retention (live providers can't be stored; Blizzard data is purged after 30 days), our own rate limiter under the published limits, `Retry-After` back-off, and credits. Every reply that shows AHledger data includes a "Prices from AHledger" link, and the dashboard marks it `rel="nofollow"`, as AHledger's terms require.
+
+| Provider | Covers US Normal Horde | Key | Free limits | Keep data | Credit | Status here |
+| --- | --- | --- | --- | --- | --- | --- |
+| Blizzard Battle.net | Expected house 114, unverified | Required (client credentials) | 36,000/hour | 30 days | Not stated | Snapshot adapter, offline tests |
+| AHledger | Yes (`forever.normal.horde.us`) | Optional, free | 30/min (300 with key); price table 60/hour | Only for the response's cache time (1 min); archives and model training need a Data licence | Link required, nofollow | Live adapter, offline tests |
+| AHPrice | Yes (`us-normal-horde`) | Optional (Pro) | 10/hour, 100/day | Not stated (we keep ≤ 1 hour) | Not stated (we credit) | Live adapter, offline tests |
+| AuctionHouse.fyi | Yes (`forever.normal.horde.us`, US only) | Optional; contributor or premium for live, depth, volume | Hourly answers, 7 days history | Not stated (we keep ≤ 1 hour) | Not stated (we credit) | Live adapter, offline tests |
+| AuctionHouse TK | Yes (`us-2-114`) | None | Poll at most hourly | Not stated (Blizzard-derived, so we use 30 days) | Link appreciated | Not enabled: response fields need checking |
+
+Enable a live provider by adding it to `LIVE_PROVIDERS` in `.env` (and its key if you have one). Nothing is called until you do.
+
+## Discord setup (you do this)
+
+1. Go to https://discord.com/developers/applications and choose **New Application** (for example "Forever Gold Ledger").
+2. **General Information:** copy the Application ID into `DISCORD_APPLICATION_ID`.
+3. **Bot:** choose **Reset Token** and put the token in `DISCORD_TOKEN`. Turn **Public Bot** off. Leave all three Privileged Gateway Intents off; the bot only uses the Guilds intent and never reads messages.
+4. **Installation:** under Installation Contexts keep **Guild Install** only. You can set Install Link to None; `pnpm bot:invite-url` prints the link.
+5. **OAuth2:** copy the Client Secret into `DISCORD_CLIENT_SECRET` and add the redirect `<DASHBOARD_URL>/api/auth/callback` (locally `http://localhost:3000/api/auth/callback`). The dashboard only asks for the `identify` scope.
+6. In the Discord app, turn on **Settings → Advanced → Developer Mode**. Right-click your test server and copy its ID into `DISCORD_GUILD_ID` and `DISCORD_ALLOWED_GUILD_IDS`. Right-click yourself and copy your user ID into `DISCORD_ALLOWED_USER_IDS`.
+7. Generate `SESSION_SECRET` (for example `openssl rand -base64 48`).
+8. Run `pnpm bot:invite-url`, open the link, pick your test server and authorize. It asks for the `bot` and `applications.commands` scopes with **zero permissions**.
+9. Run `pnpm bot:register` (guild commands, appear instantly; `--dry-run` prints the payload), then `pnpm bot` and try `/ping`.
+
+## Blizzard Battle.net setup (you do this)
+
+1. Sign in at https://develop.battle.net, open **API Access** and create a client. No redirect URL is needed (the app uses the client-credentials flow). Review the Blizzard Developer API Terms of Use before using the data; the 30-day retention limit is already enforced.
+2. Put the client ID and secret in `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`. Keep them out of git.
+3. The WoW Forever route is **not verified**. The PRD's observation is namespace `dynamic-forever-us`, ruleset 2, Horde house 114. The path is configurable with `BLIZZARD_AUCTIONS_PATH` (default `/data/wow/auctions/{houseId}`; the Classic-style form is `/data/wow/connected-realm/<realmId>/auctions/{houseId}`).
+4. Run `MARKET_PROVIDER=blizzard pnpm market:probe 2840 2589 <a gear item id>`. It fetches one snapshot, prints counts and the cost of 20 Copper Bar and Linen Cloth, and stores nothing. Compare with in-game prices, then set `MARKET_PROVIDER=blizzard` and start the worker.
+
+## Testing
+
+`pnpm test` runs 113 tests, including provider parsing (from each provider's documented formats), caching and rate limits, source selection and cross-checks, and: integer currency, partial sales, crafting cost conservation, insufficient stock, duplicate and concurrent interaction ids, stale data blocking buy signals, book-walking quotes, the 74s 40c worked example, America/Chicago DST, market mismatch rejection, ingestion idempotency, TTL purge, Blizzard payload normalization (mocked fetch), the full buy → craft → list → sell cycle reconciling between `/portfolio` and the dashboard view, command registration payloads and session cookies.
+
+Ledger tests can also run against real Postgres:
+
+```bash
+TEST_DATABASE_URL=postgres://fgl:fgl@localhost:5432/fgl_test pnpm vitest run packages/ledger
+```
+
+## Known gaps
+
+- No live market data yet: every provider adapter is tested offline against its documented format only. Blizzard's route and house mapping need checking; AHledger's single-item JSON nesting and AuctionHouse.fyi's item key are inferred from the docs; AuctionHouse TK needs one look at a real response before its parser is written.
+- AuctionHouse.fyi says WoW Forever has no Blizzard auction API, while AuctionHouse TK says it reads Blizzard's hourly snapshots for house 114. `pnpm market:probe` with a Blizzard key settles it.
+- The item and recipe catalog is the small illustrative fixture. A real catalog (all items, verified recipes and yields) is still needed.
+- Demand and time-to-sell are heuristics from listed supply, labelled as such. There is no sold-volume model yet (P1).
+- Alerts, scheduled reports, watchlists and backtests (P1/P2) are not built; the tables and the Central-time scheduler helpers exist.
+- Dashboard: no pagination, no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.
+- The Docker image and compose file have not been built in this environment.
