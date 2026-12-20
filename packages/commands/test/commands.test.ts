@@ -87,7 +87,13 @@ describe("market commands", () => {
     const crafts = text(await execute(env, inv("craft", {}, { sub: "opportunities" })));
     expect(crafts).toMatch(/known|eligible/);
     const plan = text(await execute(env, inv("invest", {})));
-    expect(plan).toMatch(/Reserve kept\n3g/);
+    expect(plan).toMatch(/Budget\n12g of 15g tracked cash \(3g always kept in reserve\)/);
+    expect(plan).toMatch(/still the default 15g starting amount.*\/settings cash/);
+    // Prices in plan lines and reasons are in gold/silver/copper, never raw copper.
+    expect(plan).not.toMatch(/\d{3,}c\b/);
+    const smaller = text(await execute(env, inv("invest", { budget: "10g" })));
+    expect(smaller).toMatch(/Investment plan: 10g to invest/);
+    expect(smaller).toMatch(/10g of 15g tracked cash \(3g always kept in reserve; 2g more available\)/);
   });
 
   it("blocks buy recommendations once data is stale", async () => {

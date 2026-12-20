@@ -14,7 +14,7 @@ import { int } from "./providers/live";
 export interface CatalogItem {
   id: number;
   name: string;
-  category: "trade-goods" | "consumable" | "gear" | "other";
+  category: "trade-goods" | "consumable" | "gear" | "quest" | "other";
   stackSize: number;
 }
 
@@ -41,8 +41,9 @@ type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** Blizzard item class ids: 0 consumable, 2 weapon, 4 armor, 5 reagent, 7 trade goods. */
+/** Blizzard item class ids: 0 consumable, 2 weapon, 4 armor, 5 reagent, 7 trade goods, 12 quest, 13 key. */
 export function categoryOfClass(cls: number | null): CatalogItem["category"] {
+  if (cls === 12 || cls === 13) return "quest";
   if (cls === 0) return "consumable";
   if (cls === 2 || cls === 4) return "gear";
   if (cls === 5 || cls === 7) return "trade-goods";
@@ -152,7 +153,10 @@ export async function writeCatalog(db: Db, catalogItems: CatalogItem[], catalogR
 /** Has the real catalog been loaded (any recipe from Umbral Market)? */
 export async function catalogLoaded(db: Db): Promise<boolean> {
   const rows = await db.select({ id: recipes.id }).from(recipes).where(eq(recipes.source, "umbral-market")).limit(1);
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+  // Catalogs loaded before quest items had their own category are loaded again once.
+  const quest = await db.select({ id: items.id }).from(items).where(eq(items.category, "quest")).limit(1);
+  return quest.length > 0;
 }
 
 /** Download the catalog from Umbral Market (2 calls, plus /houses) and store it. */

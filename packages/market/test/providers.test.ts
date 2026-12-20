@@ -251,7 +251,8 @@ describe("market service with a live provider", () => {
     expect(sel.crossCheck.lineages).toBe(1); // fixture data is illustrative, so it never counts as a second source
     const lookup = await svc.lookup(ctx);
     expect(lookup.reference?.(2840)).toMatchObject({ typicalPrice: 185, soldPerDay: 123.5 });
-    expect(lookup.referenceSources.map((p) => p.id)).toEqual(["ahledger"]);
+    // The stored snapshot's provider is credited first, then the live references.
+    expect(lookup.referenceSources.map((p) => p.id)).toEqual(["fixture", "ahledger"]);
     const rows = await h.db.select().from(sourceSnapshots);
     expect(rows.some((r) => r.provider === "ahledger")).toBe(false);
   });

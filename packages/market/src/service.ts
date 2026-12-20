@@ -45,6 +45,15 @@ export const SOURCE_LABELS: Record<string, string> = {
   "forever-ah": "Forever AH",
 };
 
+/** What each live provider's "typical price" is, for explanations (they are not all medians). */
+export const TYPICAL_PRICE_KIND: Record<string, string> = {
+  ahledger: "7-day median",
+  ahprice: "true value estimate",
+  "umbral-market": "market price",
+  "auctionhouse-fyi": "market value",
+};
+export const typicalLabel = (provider: string): string => `${policyFor(provider as ProviderId).label} ${TYPICAL_PRICE_KIND[provider] ?? "typical price"}`;
+
 export interface MarketContext {
   market: MarketRow;
   snapshot: SnapshotRow | null;
@@ -205,9 +214,11 @@ export class MarketService {
   }
 
   /** Bulk per-item references from providers that offer a market summary (fresh ones only). */
-  async references(ctx: MarketContext): Promise<{ byItem: Map<number, ItemObservation>; providers: ProviderPolicy[]; errors: string[] }> {
+  async references(ctx: MarketContext): Promise<{ byItem: Map<number, ItemObservation>; allByItem: Map<number, ItemObservation[]>; providers: ProviderPolicy[]; errors: string[] }> {
     const errors: string[] = [];
     const byItem = new Map<number, ItemObservation>();
+    /** Every fresh observation per item, one per provider, for the price-agreement check. */
+    const allByItem = new Map<number, ItemObservation[]>();
     const providers: ProviderPolicy[] = [];
     const market = this.liveMarket(ctx);
     for (const p of this.liveProviders.filter((x) => x.marketSummary && x.supports(market))) {
@@ -218,9 +229,12 @@ export class MarketService {
         if (ctx.now.getTime() - o.observedAt.getTime() > this.staleAfterMs || o.typicalPrice === null) continue;
         const prev = byItem.get(o.itemId);
         if (!prev || o.observedAt > prev.observedAt) byItem.set(o.itemId, o);
+        const all = allByItem.get(o.itemId) ?? [];
+        all.push(o);
+        allByItem.set(o.itemId, all);
       }
     }
-    return { byItem, providers, errors };
+    return { byItem, allByItem, providers, errors };
   }
 
   /** Live providers that refresh on a schedule rather than per command (AHPrice batch mode). */
@@ -267,12 +281,20 @@ export class MarketService {
       ctx,
       rows.map((r) => r.id),
     );
-    const refs = this.liveProviders.length ? await this.references(ctx) : { byItem: new Map<number, ItemObservation>(), providers: [], errors: [] };
+    const refs = this.liveProviders.length
+      ? await this.references(ctx)
+      : { byItem: new Map<number, ItemObservation>(), allByItem: new Map<number, ItemObservation[]>(), providers: [], errors: [] };
     const reference = (id: number): MarketReference | null => {
       const o = refs.byItem.get(id);
       if (!o || o.typicalPrice === null) return null;
-      return { typicalPrice: o.typicalPrice, typicalSupply: o.quantity, soldPerDay: o.soldPerDay, source: `${policyFor(o.provider).label} 7-day median` };
+      const sources = (refs.allByItem.get(id) ?? [])
+        .filter((x) => x.typicalPrice !== null)
+        .map((x) => ({ source: policyFor(x.provider).label, typicalPrice: x.typicalPrice!, soldPerDay: x.soldPerDay }));
+      return { typicalPrice: o.typicalPrice, typicalSupply: o.quantity, soldPerDay: o.soldPerDay, source: typicalLabel(o.provider), sources };
     };
+    // Credit the stored snapshot's provider too (Blizzard) whenever its listings feed the result.
+    const snapshotPolicy = ctx.snapshot ? (PROVIDER_POLICIES as Record<string, ProviderPolicy | undefined>)[ctx.snapshot.provider] : undefined;
+    const referenceSources = snapshotPolicy && !refs.providers.includes(snapshotPolicy) ? [snapshotPolicy, ...refs.providers] : refs.providers;
     return {
       items: rows,
       infos,
@@ -280,7 +302,7 @@ export class MarketService {
       book: (id) => books.get(id) ?? [],
       history: (id) => history.get(id) ?? [],
       reference,
-      referenceSources: refs.providers,
+      referenceSources,
       referenceErrors: refs.errors,
     };
   }

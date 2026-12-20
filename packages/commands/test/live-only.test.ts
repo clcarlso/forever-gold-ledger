@@ -38,6 +38,7 @@ const ITEMS = {
     [15211, "bk1", "of the Bear", "Militant Shortsword of the Bear", 2, "inv_sword_04", 2, 7, 20, 15, 9000, 9500, 9800, 1, 1, 0.0, 13, 1, 0.1, 9000],
     [15211, "", "", "Militant Shortsword", 2, "inv_sword_04", 2, 7, 20, 15, 8000, 8500, 8800, 2, 2, 0.0, 13, 1, 0.1, 8000],
     [929, "", "", "Healing Potion", 1, "inv_potion_51", 0, 1, 22, 12, 300, 320, 330, 200, 20, 0.0, 0, 500, 0.5, 300],
+    [3711, "", "", "Belamoore's Research Journal", 1, "inv_misc_book_01", 12, 0, 1, 0, 1, 1, 1, 82, 82, 0.0, 0, 1.8, 0.04, 5],
   ],
 };
 const HOUSES = { region: "us", default_set: "B", sets: [{ set: "B", ruleset: "normal", label: "PvE", empty: false, houses: { alliance: 111, horde: 114, neutral: 117 } }] };
@@ -64,9 +65,9 @@ function umbralFetch(log: string[] = []) {
 
 describe("catalog from Umbral Market", () => {
   it("maps item classes to categories and keeps one plain row per item", () => {
-    expect([0, 2, 4, 5, 7, 12].map(categoryOfClass)).toEqual(["consumable", "gear", "gear", "trade-goods", "trade-goods", "other"]);
+    expect([0, 2, 4, 5, 7, 12].map(categoryOfClass)).toEqual(["consumable", "gear", "gear", "trade-goods", "trade-goods", "quest"]);
     const rows = parseUmbralCatalogItems(ITEMS);
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(rows.find((r) => r.id === 15211)).toMatchObject({ name: "Militant Shortsword", category: "gear", stackSize: 1 });
   });
 
@@ -90,7 +91,7 @@ describe("live sources only (MARKET_PROVIDER=none)", () => {
     env = { db: h.db, market, ledger: new Ledger(h.db), now: () => clock, allowedGuildIds: [], allowedUserIds: [] };
     expect(await catalogLoaded(h.db)).toBe(false);
     const r = await syncCatalogFromUmbral(h.db, umbral, market.liveMarket(await market.context(clock)));
-    expect(r).toMatchObject({ items: 5, recipes: 2, skippedRecipes: 1, placeholders: 1 });
+    expect(r).toMatchObject({ items: 6, recipes: 2, skippedRecipes: 1, placeholders: 1 });
   });
   afterAll(() => h.close());
 

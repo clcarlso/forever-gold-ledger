@@ -10,6 +10,8 @@ export interface MarketReference {
   soldPerDay?: number | null;
   /** Human label for responses, e.g. "AHledger 7-day median". */
   source: string;
+  /** Every fresh source's typical price for the item (including this one), to check they agree. */
+  sources?: { source: string; typicalPrice: number; soldPerDay?: number | null }[];
 }
 
 export interface ItemMarketView {

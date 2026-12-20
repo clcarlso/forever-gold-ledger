@@ -86,7 +86,7 @@ function vendorDeal(input: DealInput, budget: number): Deal | null {
     expectedDays: 0.25,
     confidence: "high",
     score: (profit / Math.max(1, fill.totalCost)) / 0.25,
-    reasons: [`Listed below the ${item.vendorSellPrice}c vendor price; selling to a vendor needs no auction or fee.`],
+    reasons: [`Listed below the ${formatMoney(item.vendorSellPrice)} vendor price; selling to a vendor needs no auction or fee.`],
     fills: fill.fills,
     evidence: { samples: 0, typicalPrice: null, low: null, high: null, currentSupply: q.availableQuantity, typicalSupply: null },
   };
@@ -106,12 +106,59 @@ export function affordable(book: readonly BookLevel[], maxQty: number, maxUnitPr
   return lo;
 }
 
+/** Sources whose typical prices differ by more than this factor are treated as disagreeing. */
+export const MAX_SOURCE_PRICE_RATIO = 3;
+/** A lowest listing under this share of the typical price is an outlier that needs sales evidence. */
+export const OUTLIER_SHARE = 0.25;
+/** Fewer estimated sales per day than this is too slow to resell. */
+export const MIN_SOLD_PER_DAY = 0.5;
+
+/**
+ * Why an item should not be suggested for resale, or null when it may be.
+ * 1. Quest items and keys are bought for a quest, not resold.
+ * 2. When two sources disagree on the typical price by more than 3×, the
+ *    "typical" price is not trustworthy (seen with listing-price medians of
+ *    items that hardly sell, e.g. 44s vs 17c).
+ * 3. A lowest listing under a quarter of the typical price is usually a dump of
+ *    something that does not resell there; it needs both sales evidence and a
+ *    second source that agrees on the price.
+ * 4. Items estimated to sell less than once every two days are too slow.
+ * 5. A price that only one source gives, with no source reporting sales, is
+ *    just an asking price (seen: 50g Brass Knuckles, 4 listed, no sales).
+ */
+export function resaleCheck(
+  item: Pick<ItemInfo, "category">,
+  typicalPrice: number,
+  currentLowest: number | null,
+  soldPerDay: number | null,
+  reference?: MarketReference | null,
+): string | null {
+  if (item.category === "quest") return "quest item or key: bought for a quest, not resold";
+  const reported = (reference?.sources ?? []).map((s) => s.soldPerDay).filter((v): v is number => v !== null && v !== undefined);
+  if (soldPerDay === null && reported.length) soldPerDay = Math.max(...reported);
+  const prices = (reference?.sources ?? []).map((s) => s.typicalPrice).filter((p) => p > 0);
+  const agreeing = prices.length >= 2 && Math.max(...prices) <= MAX_SOURCE_PRICE_RATIO * Math.min(...prices);
+  if (prices.length >= 2 && !agreeing) {
+    const list = (reference?.sources ?? []).map((s) => `${s.source} ${formatMoney(s.typicalPrice)}`).join(", ");
+    return `sources disagree on the typical price (${list})`;
+  }
+  if (soldPerDay !== null && soldPerDay < MIN_SOLD_PER_DAY) return `sells too slowly (about ${soldPerDay.toFixed(2)} a day)`;
+  if (reference && soldPerDay === null && prices.length < 2) return "only one source prices it and none reports sales";
+  if (currentLowest !== null && currentLowest < typicalPrice * OUTLIER_SHARE) {
+    const sales = soldPerDay !== null && soldPerDay >= 1;
+    if (!sales || !agreeing) return "lowest listing is far below the typical price, without sales evidence and a second source that it resells there";
+  }
+  return null;
+}
+
 function flipDeal(input: DealInput, settings: TradingSettings, budget: number): { deal: Deal | null; reason?: string } {
   const { item, book, history } = input;
   const view = viewItemMarket(book, history, input.reference);
   if (view.typicalPrice === null) return { deal: null, reason: "no price history" };
   if (book.length === 0) return { deal: null, reason: "no order book depth from any provider" };
   if (view.currentSupply === 0) return { deal: null, reason: "nothing listed" };
+  const liquidity = resaleCheck(item, view.typicalPrice, view.currentLowest, view.soldPerDay, input.reference);
+  if (liquidity) return { deal: null, reason: liquidity };
 
   // Choose how many units to buy. Candidates are whole price levels (a partial
   // level leaves a competitor at the same price). For each candidate the listing
@@ -167,8 +214,8 @@ function flipDeal(input: DealInput, settings: TradingSettings, budget: number): 
   const qty = best.k;
   const days = estimateDaysToSell(fill.filled, view.typicalSupply, view.soldPerDay);
   const reasons = [
-    `Typical price ${view.typicalPrice}c (${view.typicalSource}); listing target ${target}c.`,
-    `Cap ${cap}c keeps a ${settings.targetRoiBps / 100}% target return after the ${settings.ahCutBps / 100}% AH cut and a ${settings.expenseAllowanceBps / 100}% expense allowance.`,
+    `Typical price ${formatMoney(view.typicalPrice)} (${view.typicalSource}); list at ${formatMoney(target)} each.`,
+    `Paying at most ${formatMoney(cap)} each keeps a ${settings.targetRoiBps / 100}% target return after the ${settings.ahCutBps / 100}% AH cut and a ${settings.expenseAllowanceBps / 100}% expense allowance.`,
     ...view.notes,
   ];
   if (qty < view.currentSupply && qty === maxQty) reasons.push(`Quantity limited to ${qty} by estimated demand, holdings or data confidence.`);
