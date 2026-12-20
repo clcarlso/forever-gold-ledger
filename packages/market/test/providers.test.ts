@@ -197,6 +197,17 @@ describe("choosing between providers", () => {
     expect(sel.crossCheck.agrees).toBe(false);
   });
 
+  it("never prefers or cross-checks against fixture data when a real source has the item", () => {
+    const fixture = obs({ provider: "fixture", lineage: "fixture", observedAt: new Date(now.getTime() - 60_000), book: [{ unitPrice: 90, quantity: 1 }], typicalPrice: 186 });
+    const umbral = obs({ provider: "umbral-market", lineage: "blizzard-api", observedAt: new Date(now.getTime() - 70 * 60_000), typicalPrice: 171 });
+    const sel = selectObservation({ observations: [fixture, umbral], policies, reliability: rel, now });
+    expect(sel.chosen?.observation.provider).toBe("umbral-market");
+    expect(sel.crossCheck.lineages).toBe(1);
+    // Alone, or when a book is required and only the fixture has one, the fixture is still used.
+    expect(selectObservation({ observations: [fixture], policies, reliability: rel, now }).chosen?.observation.provider).toBe("fixture");
+    expect(selectObservation({ observations: [fixture, umbral], policies, reliability: rel, now, requireBook: true }).chosen?.observation.provider).toBe("fixture");
+  });
+
   it("counts Blizzard and its mirrors as one independent source", () => {
     const cc = crossCheck([obs({ provider: "blizzard", lineage: "blizzard-api" }), obs({ provider: "auctionhouse-tk", lineage: "blizzard-api", minUnitPrice: 400 })]);
     expect(cc.lineages).toBe(1);
@@ -236,7 +247,7 @@ describe("market service with a live provider", () => {
     const sel = await svc.observeItem(ctx, 2840);
     expect(sel.observations.map((o) => o.provider).sort()).toEqual(["ahledger", "fixture"]);
     expect(sel.chosen?.observation.provider).toBe("ahledger");
-    expect(sel.crossCheck.lineages).toBe(2);
+    expect(sel.crossCheck.lineages).toBe(1); // fixture data is illustrative, so it never counts as a second source
     const lookup = await svc.lookup(ctx);
     expect(lookup.reference?.(2840)).toMatchObject({ typicalPrice: 185, soldPerDay: 123.5 });
     expect(lookup.referenceSources.map((p) => p.id)).toEqual(["ahledger"]);

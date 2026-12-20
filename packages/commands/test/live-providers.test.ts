@@ -46,7 +46,7 @@ describe("commands with AHledger as a live provider", () => {
     expect(out).toContain("77s 66c total"); // still walks the stored book
     expect(out).toMatch(/-- Sources\n.*AHledger: lowest 1s 50c \(420 listed\), typical 1s 85c/s);
     expect(out).toMatch(/Fixture data.*: lowest 90c/);
-    expect(out).toMatch(/-- Cross-check\n2 independent sources; typical price consensus/);
+    expect(out).toMatch(/-- Cross-check\nFreshest reliable source: AHledger. Only one independent source/); // the fixture is not a real source
     expect(out).toContain("[Prices from AHledger](https://ahledger.com/item/2840)");
   });
 

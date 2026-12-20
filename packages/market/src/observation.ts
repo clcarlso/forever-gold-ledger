@@ -97,8 +97,17 @@ export class ReliabilityTracker {
 
 const AGREE_WITHIN = 0.15;
 
+const isFixture = (o: ItemObservation): boolean => o.lineage === "fixture";
+
+/** Drop fixture observations when at least one real provider has the item. */
+function withoutFixtureIfReal(observations: ItemObservation[]): ItemObservation[] {
+  return observations.some((o) => !isFixture(o)) ? observations.filter((o) => !isFixture(o)) : observations;
+}
+
 /** Compare independent lineages (Blizzard and its mirrors count once). */
-export function crossCheck(observations: ItemObservation[]): CrossCheck {
+export function crossCheck(all: ItemObservation[]): CrossCheck {
+  // Illustrative fixture data is not a real source: leave it out whenever a real one is present.
+  const observations = withoutFixtureIfReal(all);
   const byLineage = new Map<string, number>();
   for (const o of observations) {
     const p = referencePrice(o);
@@ -153,10 +162,12 @@ export function selectObservation(args: {
     const score = 0.45 * freshness + 0.25 * reliability + 0.15 * completeness + 0.15 * (accuracy ?? 0.5);
     return { observation: o, ageMs, stale, freshness, completeness, reliability, accuracy, score };
   });
-  const eligible = assessed
+  const usable = assessed
     .filter((a) => !a.stale && a.reliability >= 0.3 && referencePrice(a.observation) !== null)
-    .filter((a) => !args.requireBook || (a.observation.book?.length ?? 0) > 0)
-    .sort((a, b) => b.score - a.score || b.observation.observedAt.getTime() - a.observation.observedAt.getTime());
+    .filter((a) => !args.requireBook || (a.observation.book?.length ?? 0) > 0);
+  // Never prefer illustrative fixture data over a real provider that has the item.
+  const real = usable.filter((a) => !isFixture(a.observation));
+  const eligible = (real.length ? real : usable).sort((a, b) => b.score - a.score || b.observation.observedAt.getTime() - a.observation.observedAt.getTime());
   if (!eligible.length) {
     return { chosen: null, assessed, crossCheck: check, reason: assessed.length ? "No fresh, reliable observation." : "No provider has this item." };
   }
