@@ -45,6 +45,15 @@ export const SOURCE_LABELS: Record<string, string> = {
   "forever-ah": "Forever AH",
 };
 
+/** What each live provider's "typical price" is, for explanations (they are not all medians). */
+export const TYPICAL_PRICE_KIND: Record<string, string> = {
+  ahledger: "7-day median",
+  ahprice: "true value estimate",
+  "umbral-market": "market price",
+  "auctionhouse-fyi": "market value",
+};
+export const typicalLabel = (provider: string): string => `${policyFor(provider as ProviderId).label} ${TYPICAL_PRICE_KIND[provider] ?? "typical price"}`;
+
 export interface MarketContext {
   market: MarketRow;
   snapshot: SnapshotRow | null;
@@ -281,7 +290,7 @@ export class MarketService {
       const sources = (refs.allByItem.get(id) ?? [])
         .filter((x) => x.typicalPrice !== null)
         .map((x) => ({ source: policyFor(x.provider).label, typicalPrice: x.typicalPrice!, soldPerDay: x.soldPerDay }));
-      return { typicalPrice: o.typicalPrice, typicalSupply: o.quantity, soldPerDay: o.soldPerDay, source: `${policyFor(o.provider).label} 7-day median`, sources };
+      return { typicalPrice: o.typicalPrice, typicalSupply: o.quantity, soldPerDay: o.soldPerDay, source: typicalLabel(o.provider), sources };
     };
     // Credit the stored snapshot's provider too (Blizzard) whenever its listings feed the result.
     const snapshotPolicy = ctx.snapshot ? (PROVIDER_POLICIES as Record<string, ProviderPolicy | undefined>)[ctx.snapshot.provider] : undefined;

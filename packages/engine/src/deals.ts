@@ -86,7 +86,7 @@ function vendorDeal(input: DealInput, budget: number): Deal | null {
     expectedDays: 0.25,
     confidence: "high",
     score: (profit / Math.max(1, fill.totalCost)) / 0.25,
-    reasons: [`Listed below the ${item.vendorSellPrice}c vendor price; selling to a vendor needs no auction or fee.`],
+    reasons: [`Listed below the ${formatMoney(item.vendorSellPrice)} vendor price; selling to a vendor needs no auction or fee.`],
     fills: fill.fills,
     evidence: { samples: 0, typicalPrice: null, low: null, high: null, currentSupply: q.availableQuantity, typicalSupply: null },
   };
@@ -214,8 +214,8 @@ function flipDeal(input: DealInput, settings: TradingSettings, budget: number): 
   const qty = best.k;
   const days = estimateDaysToSell(fill.filled, view.typicalSupply, view.soldPerDay);
   const reasons = [
-    `Typical price ${view.typicalPrice}c (${view.typicalSource}); listing target ${target}c.`,
-    `Cap ${cap}c keeps a ${settings.targetRoiBps / 100}% target return after the ${settings.ahCutBps / 100}% AH cut and a ${settings.expenseAllowanceBps / 100}% expense allowance.`,
+    `Typical price ${formatMoney(view.typicalPrice)} (${view.typicalSource}); list at ${formatMoney(target)} each.`,
+    `Paying at most ${formatMoney(cap)} each keeps a ${settings.targetRoiBps / 100}% target return after the ${settings.ahCutBps / 100}% AH cut and a ${settings.expenseAllowanceBps / 100}% expense allowance.`,
     ...view.notes,
   ];
   if (qty < view.currentSupply && qty === maxQty) reasons.push(`Quantity limited to ${qty} by estimated demand, holdings or data confidence.`);

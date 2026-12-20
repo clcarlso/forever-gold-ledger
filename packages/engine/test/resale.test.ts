@@ -40,6 +40,10 @@ describe("resale check (deals and invest)", () => {
     expect(resaleCheck({ category: "gear" }, 500_000, null, null, r)).toBeNull();
   });
 
+  it("rejects a lone high estimate with no sales (real case: Rough Leather Boots at a 10g 62s AHPrice true value)", () => {
+    expect(resaleCheck({ category: "gear" }, 106_200, 2_000, null, ref(106_200, null, [["AHPrice", 106_200]]))).toMatch(/only one source/);
+  });
+
   it("leaves ordinary discounts alone", () => {
     expect(resaleCheck({ category: "trade-goods" }, 200, 160, null, null)).toBeNull();
     expect(resaleCheck({ category: "trade-goods" }, 200, 160, 3000, ref(200, 3000, [["AHledger", 186], ["Umbral Market", 211]]))).toBeNull();
