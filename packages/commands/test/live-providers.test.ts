@@ -43,8 +43,8 @@ const run = (name: string, options = {}, sub?: string) =>
 describe("commands with AHledger as a live provider", () => {
   it("/price lists every source, cross-checks them and credits AHledger with a link", async () => {
     const out = await run("price", { item: "Copper Bar", quantity: 55 });
-    expect(out).toContain("77s 66c total"); // still walks the stored book
-    expect(out).toMatch(/-- Sources\n.*AHledger: lowest 1s 50c \(420 listed\), typical 1s 85c/s);
+    expect(out).toContain("**77s 66c** total"); // still walks the stored book
+    expect(out).toMatch(/-- Sources\n.*AHledger\*\*: lowest 1s 50c \(420 listed\) · typical 1s 85c/s);
     expect(out).toMatch(/Fixture data.*: lowest 90c/);
     expect(out).toMatch(/-- Cross-check\nFreshest reliable source: AHledger. Only one independent source/); // the fixture is not a real source
     expect(out).toContain("[Prices from AHledger](https://ahledger.com/item/2840)");
@@ -58,8 +58,8 @@ describe("commands with AHledger as a live provider", () => {
 
   it("/ping and /market show each provider and whether it is stored", async () => {
     const out = await run("ping");
-    expect(out).toMatch(/AHledger \(live \(not stored\)\)/);
-    expect(out).toMatch(/Fixture data.*\(snapshot \(stored\)\)/);
+    expect(out).toMatch(/AHledger\*\* · live \(not stored\)/);
+    expect(out).toMatch(/Fixture data.*\*\* · snapshot \(stored\)/);
   });
 
   it("the dashboard view carries the AHledger credit for valuations", async () => {
