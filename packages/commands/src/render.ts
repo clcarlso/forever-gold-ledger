@@ -1,5 +1,5 @@
 import { formatAge, formatLocal, formatMoney } from "@fgl/core";
-import { formatBps } from "@fgl/engine";
+import { formatBps, markupTip, speedTip, trustTip, type Confidence, type Tip } from "@fgl/engine";
 import type { MarketContext } from "@fgl/market";
 
 export interface EmbedField {
@@ -13,6 +13,10 @@ export interface Embed {
   fields?: EmbedField[];
   footer?: string;
   color?: number;
+  /** Name of a file in Reply.files shown as the embed's large image. */
+  image?: string;
+  /** Image URL shown at the top right (item icons). */
+  thumbnail?: string;
 }
 /** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
 export type Control =
@@ -38,6 +42,8 @@ export interface Reply {
   controls?: Control[][];
   /** A pop-up form to show instead of a message (e.g. /search). */
   modal?: ModalSpec;
+  /** Files sent with the reply (e.g. a price chart PNG an embed shows by name). */
+  files?: { name: string; data: Buffer }[];
 }
 
 export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };
@@ -71,9 +77,25 @@ export function roi(bps: number | null): string {
 
 export const CONFIDENCE_ICON: Record<string, string> = { high: "🟢", medium: "🟡", low: "🔴" };
 
-/** "🟢 high" */
+/** "🟢 high" (kept for older callers; deal and craft replies use dealTips instead). */
 export function confidence(c: string): string {
   return `${CONFIDENCE_ICON[c] ?? "⚪"} ${c}`;
+}
+
+/** "⚡ Sells fast": a plain-language tip with its icon. */
+export function tip(t: Tip | null): string {
+  return t ? `${t.icon} ${t.text}` : "";
+}
+
+/** Plain-language tips for a deal or craft, in place of percentages and confidence labels. */
+export function dealTips(d: { kind?: "flip" | "vendor"; expectedDays?: number; confidence: Confidence }): string {
+  if (d.kind === "vendor") return dots("⚡ Instant sale", "✅ Sure thing");
+  return dots(d.expectedDays !== undefined && tip(speedTip(d.expectedDays)), tip(trustTip(d.confidence)));
+}
+
+/** "📈 **+1g 20s** · good markup": profit with a plain word on its size. */
+export function profitLine(profit: number, roiBps: number | null): string {
+  return dots(`📈 **${signed(profit)}**`, markupTip(roiBps)?.text);
 }
 
 /** "under a day", "about a day", "~2.5 days" */
@@ -113,6 +135,7 @@ export function renderText(reply: Reply): string {
     out.push(`== ${e.title} ==`);
     if (e.description) out.push(e.description);
     for (const f of e.fields ?? []) out.push(`-- ${f.name}\n${f.value}`);
+    if (e.image) out.push(`[image: ${e.image}]`);
     if (e.footer) out.push(`[${e.footer}]`);
   }
   for (const row of reply.controls ?? []) {

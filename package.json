@@ -16,6 +16,7 @@
     "db:generate": "drizzle-kit generate --config packages/db/drizzle.config.ts",
     "db:migrate": "tsx packages/db/src/migrate-cli.ts",
     "db:seed": "tsx apps/bot/src/seed-cli.ts",
+    "db:copy": "tsx packages/db/src/copy-cli.ts",
     "db:purge-fixture": "tsx apps/bot/src/purge-fixture.ts",
     "catalog:sync": "tsx apps/bot/src/catalog-sync.ts",
     "cli": "tsx apps/bot/src/cli.ts",

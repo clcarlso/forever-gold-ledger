@@ -8,6 +8,7 @@ import { autocomplete, authorize, createRuntime, errorReply, execute, findComman
 import { selectedMarkets } from "@fgl/market";
 import { handleQuickAction, isQuickAction } from "./components";
 import { EPHEMERAL, invocationFromInteraction, modalFields, toDiscordModal, toDiscordReply } from "./discord";
+import { alertCheck, startAlertDelivery } from "./alerts";
 import { ingestInBot, ingestOne, startHourlyIngest } from "./ingest-schedule";
 import { log } from "./log";
 
@@ -27,9 +28,11 @@ client.once(Events.ClientReady, (c) => {
   log("info", "ready", { user: c.user.tag, guilds: c.guilds.cache.size });
   startLiveBatches();
   startCharacterSync();
+  // Alert DMs are queued by the hourly check (here or in the worker) and sent from here.
+  stopAlerts = startAlertDelivery(c, commandEnv);
   if (ingestInBot(env, commandEnv.market)) {
     log("info", "market ingest runs in the bot", { provider: commandEnv.market.adapter!.provider });
-    stopIngest = startHourlyIngest(commandEnv.market, handle.db);
+    stopIngest = startHourlyIngest(commandEnv.market, handle.db, alertCheck(commandEnv));
     // A user switched to a house nobody had picked: download it now instead of at the next :05.
     commandEnv.onMarketSelected = (m) => void ingestOne(m).catch((err) => log("error", "ingest failed", { error: String(err) }));
   }
@@ -37,6 +40,7 @@ client.once(Events.ClientReady, (c) => {
 
 /** Hourly snapshot ingest, when this process owns it (PGlite; see ingest-schedule.ts). */
 let stopIngest: (() => void) | null = null;
+let stopAlerts: (() => void) | null = null;
 
 /**
  * Batch providers (AHPrice) are refreshed here, inside the bot, because their
@@ -97,8 +101,8 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
       }
       const payload = toDiscordReply(result.update);
       // Replace the ephemeral panel the click came from; a modal opened elsewhere gets its own reply.
-      if (interaction.isModalSubmit() && !interaction.isFromMessage()) await interaction.reply({ embeds: payload.embeds, components: payload.components, flags: EPHEMERAL });
-      else await interaction.update({ embeds: payload.embeds, components: payload.components, content: payload.content ?? null });
+      if (interaction.isModalSubmit() && !interaction.isFromMessage()) await interaction.reply({ embeds: payload.embeds, components: payload.components, files: payload.files, flags: EPHEMERAL });
+      else await interaction.update({ embeds: payload.embeds, components: payload.components, files: payload.files, attachments: [], content: payload.content ?? null });
       log("info", "component", { id: interaction.customId, user: interaction.user.id });
       return;
     }
@@ -122,7 +126,7 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
     if (reply.modal && !interaction.deferred) return await interaction.showModal(toDiscordModal(reply.modal));
     const payload = toDiscordReply(reply);
     if (interaction.deferred) await interaction.editReply(payload);
-    else await interaction.reply({ ...payload, content: payload.content ?? undefined, flags: reply.ephemeral ? EPHEMERAL : undefined });
+    else await interaction.reply({ embeds: payload.embeds, components: payload.components, files: payload.files, content: payload.content ?? undefined, flags: reply.ephemeral ? EPHEMERAL : undefined });
     log("info", "command", { command: interaction.commandName, user: interaction.user.id, ms: Date.now() - started });
   } catch (err) {
     log("error", "interaction failed", { error: err instanceof Error ? err.message : String(err) });
@@ -139,6 +143,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     if (batchTimer) clearInterval(batchTimer);
     if (characterTimer) clearInterval(characterTimer);
     stopIngest?.();
+    stopAlerts?.();
     await client.destroy();
     await handle.close();
     process.exit(0);

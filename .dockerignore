@@ -1,6 +1,9 @@
 **/node_modules
 **/.next
 .data
+.data-*
+backups
 .env
 *.zip
 .git
+pglite-import

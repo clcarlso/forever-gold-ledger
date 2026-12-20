@@ -4,6 +4,8 @@ import { Ledger } from "@fgl/ledger";
 import {
   BlizzardAdapter,
   BlizzardProfileClient,
+  BlizzardItemMediaClient,
+  ItemIconCache,
   resolveAuctionsPath,
   FixtureAdapter,
   ForeverAhAdapter,
@@ -61,6 +63,33 @@ export function createLiveProviders(env: AppEnv, now: () => Date = () => new Dat
         return new UmbralMarketProvider({ now });
     }
   });
+}
+
+/** Item icons for replies, when there is a Blizzard client and BLIZZARD_MEDIA_NAMESPACES isn't "none". */
+export function createIcons(env: AppEnv, now: () => Date = () => new Date()): ItemIconCache | undefined {
+  const namespaces = env.BLIZZARD_MEDIA_NAMESPACES.split(",").map((n) => n.trim()).filter((n) => n && n !== "none");
+  if (!env.BLIZZARD_CLIENT_ID || !env.BLIZZARD_CLIENT_SECRET || !namespaces.length) return undefined;
+  let warned = false;
+  return new ItemIconCache(
+    new BlizzardItemMediaClient({
+      clientId: env.BLIZZARD_CLIENT_ID,
+      clientSecret: env.BLIZZARD_CLIENT_SECRET,
+      apiHost: env.BLIZZARD_API_HOST,
+      oauthUrl: env.BLIZZARD_OAUTH_URL,
+      namespaces,
+      locale: env.BLIZZARD_LOCALE,
+      now,
+    }),
+    {
+      now,
+      // One line, not one per item: a bad client or a Blizzard outage would otherwise flood the log.
+      onError: (itemId, err) => {
+        if (warned) return;
+        warned = true;
+        console.error(`Item icons unavailable (item ${itemId}: ${err instanceof Error ? err.message : String(err)}). Replies go on without them.`);
+      },
+    },
+  );
 }
 
 export interface Runtime {
@@ -131,6 +160,7 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
             now,
           })
         : undefined,
+    icons: createIcons(env, now),
   };
   return { env, handle, commandEnv };
 }

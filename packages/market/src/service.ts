@@ -5,21 +5,27 @@ import {
   assessFreshness,
   DEFAULT_STALE_AFTER_MS,
   quoteBuy,
+  summarizeSales,
   viewItemMarket,
   type BookLevel,
   type Freshness,
+  type BacktestSeries,
   type MarketReference,
   type ItemInfo,
   type MarketLookup,
   type PricePoint,
   type Quote,
+  type SalesSummary,
 } from "@fgl/engine";
 import { FixtureAdapter } from "./fixture";
+import { getSalesPoints } from "./sales";
 import { ingestAggregates, ingestSnapshot, upsertCatalog, type IngestResult } from "./ingest";
 import {
   ensureMarket,
   getBook,
+  previousSnapshot,
   getBooks,
+  getBacktestHistory,
   getHistory,
   getItems,
   latestSnapshot,
@@ -74,6 +80,12 @@ export interface MarketServiceOptions {
   /** Stored data from these providers is ignored (e.g. ["fixture"] once real sources are in use). */
   ignoreProviders?: string[];
 }
+
+/** Days of hourly history shown on /price charts (Blizzard's storage limit is 30). */
+export const TREND_DAYS = 30;
+
+/** Days of estimated sales behind the sales-per-day figure on /price. */
+export const SALES_DAYS = 7;
 
 /** Read side of the market: freshness, quotes, history, and lookups for the engine. */
 export class MarketService {
@@ -151,16 +163,59 @@ export class MarketService {
     return getBook(this.db, ctx.snapshot.id, itemId, ctx.market.key);
   }
 
+  /**
+   * The item's book from the previous full scan (within 3 hours of the latest),
+   * or null when there is none. Used to count undercuts between scans.
+   */
+  async previousBook(ctx: MarketContext, itemId: number): Promise<BookLevel[] | null> {
+    if (!ctx.snapshot) return null;
+    const prev = await previousSnapshot(this.db, ctx.market.id, ctx.snapshot.observedAt, this.ignoredProviders);
+    if (!prev || prev.provider !== ctx.snapshot.provider || ctx.snapshot.observedAt.getTime() - prev.observedAt.getTime() > 3 * 3600_000) return null;
+    return getBook(this.db, prev.id, itemId, ctx.market.key);
+  }
+
   async history(ctx: MarketContext, itemIds: number[]): Promise<Map<number, PricePoint[]>> {
     const until = ctx.snapshot ? new Date(ctx.snapshot.observedAt.getTime()) : ctx.now;
     const since = new Date(until.getTime() - this.historyDays * 86_400_000);
     return getHistory(this.db, ctx.market.id, itemIds, since, until, this.ignoredProviders);
   }
 
-  async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {
+  /**
+   * Hourly price points for one item over the last `days` (Blizzard data may be kept
+   * 30 days), up to and including the newest snapshot, for charts and "cheap vs normal".
+   */
+  async trendHistory(ctx: MarketContext, itemId: number, days = TREND_DAYS): Promise<PricePoint[]> {
+    const until = new Date((ctx.snapshot?.observedAt ?? ctx.now).getTime() + 1);
+    const since = new Date(until.getTime() - days * 86_400_000);
+    return (await getHistory(this.db, ctx.market.id, [itemId], since, until, this.ignoredProviders)).get(itemId) ?? [];
+  }
+
+  /**
+   * Stored hourly prices of every item that could have been a deal in the last
+   * `days` (up to the newest snapshot), for replaying /deals in a backtest.
+   */
+  async backtestSeries(ctx: MarketContext, days = TREND_DAYS): Promise<BacktestSeries[]> {
+    const until = new Date((ctx.snapshot?.observedAt ?? ctx.now).getTime() + 1);
+    const since = new Date(until.getTime() - days * 86_400_000);
+    const history = await getBacktestHistory(this.db, ctx.market.id, since, until, this.ignoredProviders);
+    const rows = await getItems(this.db, [...history.keys()]);
+    return rows.map((r) => ({ item: toItemInfo(r), points: history.get(r.id)! }));
+  }
+
+  /**
+   * Estimated units sold per day (and its trend) from listings that vanished
+   * between stored snapshots. An estimate: cancellations look like sales.
+   */
+  async sales(ctx: MarketContext, itemId: number, days = SALES_DAYS): Promise<SalesSummary> {
+    const until = ctx.snapshot?.observedAt ?? ctx.now;
+    const since = new Date(until.getTime() - days * 86_400_000);
+    return summarizeSales(await getSalesPoints(this.db, ctx.market.id, itemId, since, until, this.ignoredProviders), until, days);
+  }
+
+  async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; book: BookLevel[]; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {
     const book = await this.book(ctx, itemId);
     const history = (await this.history(ctx, [itemId])).get(itemId) ?? [];
-    return { quote: quoteBuy(book, quantity, { marketKey: ctx.market.key }), history, view: viewItemMarket(book, history) };
+    return { quote: quoteBuy(book, quantity, { marketKey: ctx.market.key }), book, history, view: viewItemMarket(book, history) };
   }
 
   readonly reliability = new ReliabilityTracker();

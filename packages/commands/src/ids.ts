@@ -18,6 +18,8 @@ export type Action =
   | "pk"
   /** Refresh a price card: pr:<itemId>:<qty> */
   | "pr"
+  /** Best times to buy and list an item: tm:<itemId>:<qty> */
+  | "tm"
   /** Open the quantity form for a price card: pq:<itemId>:<qty> */
   | "pq"
   /** Quantity form submitted: pqF:<itemId> */
@@ -43,13 +45,23 @@ export type Action =
   /** List form submitted: lF:<itemId> */
   | "lF"
   /** Refresh portfolio: po */
-  | "po";
+  | "po"
+  /** Help: button = overview, select (value = command key) = that command's card: h */
+  | "h"
+  /**
+   * Post a copy of a reply in the channel for everyone:
+   * sh:p:<itemId>:<qty> (price), sh:d[:<budgetCopper>] (deals),
+   * sh:o:h (portfolio, gold hidden), sh:o:f (portfolio, everything).
+   */
+  | "sh"
+  /** Ask what to share from the portfolio: shO */
+  | "shO";
 
 export function cid(action: Action, ...args: (string | number | undefined)[]): string {
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -61,10 +73,13 @@ export function parseCid(id: string): { action: Action; args: string[] } | null 
 /**
  * How the bot must answer each action. "form" opens a pop-up form and must be
  * the first response; "update" replaces the message the click came from;
- * "new" sends a new private message.
+ * "new" sends a new private message; "share" leaves the private message as it
+ * is and posts the answer in the channel (errors stay private).
  */
-export function responseMode(action: Action): "form" | "update" | "new" {
+export function responseMode(action: Action): "form" | "update" | "new" | "share" {
   switch (action) {
+    case "sh":
+      return "share";
     case "s":
     case "pq":
     case "b":
@@ -75,10 +90,12 @@ export function responseMode(action: Action): "form" | "update" | "new" {
       return "form";
     case "pk":
     case "pr":
+    case "tm":
     case "pqF":
     case "dr":
     case "dBF":
     case "po":
+    case "h":
       return "update";
     default:
       return "new";

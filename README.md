@@ -34,11 +34,11 @@ The root `.env` is read by the CLI, bot, worker and dashboard, and a relative `p
 ## Full stack with Docker
 
 ```bash
-cp .env.example .env   # fill in the Discord values (see below)
-docker compose up --build
+cp .env.example .env   # fill in the Discord values and POSTGRES_PASSWORD (see below)
+docker compose up -d --build
 ```
 
-This starts Postgres, runs migrations and loads the catalog, then starts the bot, the hourly market worker and the dashboard on http://localhost:3000.
+This starts Postgres, runs migrations and loads the catalog, then starts the bot, the hourly market worker and a nightly backup into `./backups`. Everything restarts by itself after a crash or reboot. Add `--profile dashboard` for the dashboard on http://localhost:3000. **[HOSTING.md](HOSTING.md)** covers running it 24/7 on a Windows PC or a small server, and `pnpm db:copy` moves an existing PGlite database into Postgres.
 
 ## Layout
 
@@ -51,20 +51,24 @@ This starts Postgres, runs migrations and loads the catalog, then starts the bot
 | `packages/ledger` | Ledger service: buy, craft, list, unlist, sell, cash adjust, undo, portfolio, profit, reconciliation, export/import |
 | `packages/commands` | Slash-command specs and handlers shared by the bot, the CLI and tests; one portfolio read model for Discord and web |
 | `apps/bot` | discord.js client, guild command registration, invite link, market worker, CLI harness, provider probe |
-| `apps/web` | Next.js dashboard: portfolio, positions, listings, audit trail, record buy/sell, undo, export/import, Discord OAuth sign-in |
+| `apps/web` | Next.js dashboard: portfolio with profit and cash charts, full ledger (filters, paging, CSV), item price pages (30-day chart, listings, your trades), record buy/sell, undo, export/import, Discord OAuth sign-in |
 
 ## Commands
 
-All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`, `1.5g` or plain copper (`140`).
+All replies are ephemeral (only you see them); price, deals and portfolio replies have a 📣 Share button to post a copy for the channel. Money accepts `1g 20s`, `74s40c`, `1.5g` or plain copper (`140`).
 
 | Command | Does |
 | --- | --- |
+| `/setup` | Guided first-run setup: auction house, character, gold, two watchlist items (one card per step, each skippable) |
 | `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
+| `/help [command]` | One example per command, a pick list for each command's card, and a Try it button that runs it (or opens the form for it) |
 | `/search` | Pop-up form: type an item name (and quantity), pick from the matches, see its price |
 | `/ping` | Database, provider and data freshness |
-| `/price item quantity` | Walks the book for the exact quantity; shows history, supply and data age |
+| `/price item quantity` | Walks the book for the exact quantity; says whether the price is cheap, normal or pricey against the last 30 days, with a trend chart; shows supply and data age, plus the order book (units per price, 🧱 walls), the spread between the cheapest listing and the typical price, and competition (listings near the cheapest, undercuts since the last scan) |
+| `/timing item` | Best hours and weekdays to buy and to list the item, in your time zone, with a chart (also the ⏰ Best times button on `/price`) |
 | `/market` | House, data age, top movers, data gaps |
-| `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit and confidence |
+| `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit, and plain tips like "Sells fast" or "Risky: little price history" |
+| `/backtest [budget] [days]` | Track record: replays /deals once a day over the stored hourly prices (only what was known that day) and reports how many suggestions sold within 3 days at the listing price, profit against what the bot expected, typical time to sell, and results by confidence |
 | `/craft opportunities [profession] [crafts]` | Crafts your skill allows; known vs. not-yet-confirmed recipes; owned stock used first |
 | `/craft record recipe [crafts] [output]` | Consumes materials and moves their cost to the output |
 | `/invest [budget] [horizon]` | Shopping plan: 20% reserve, 25% position cap, 4/3/3/2 bucket split, no-trade when nothing qualifies |
@@ -75,15 +79,31 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/portfolio`, `/profit [days]` | Cash, positions, listings, realized P&L and clearly labelled projections |
 | `/undo [transaction]` | Audited correction; blocked when later transactions depend on the same stock |
 | `/settings view|set|cash|learn` | Reserve, caps, ROI, AH cut, time zone, skills, tracked cash, known recipes |
+| `/watch add item price`, `/watch remove item`, `/watch list` | Watchlist: a DM when the cheapest listing is at or below your price |
+| `/alerts view`, `/alerts flips [on] [min_profit]`, `/alerts stoploss [on] [drop]`, `/alerts digest [on] [hour]`, `/alerts quiet start end` | Alert panel; DM when `/deals` finds a flip worth at least `min_profit` (default 50s); DM when something you hold sells `drop`% (default 15) below what you paid; a morning digest DM (default 8 AM); hours with no DMs |
+
+### Alerts (DMs)
+
+After each hourly market download (in the bot with PGlite, or in `pnpm worker` with Postgres) the bot checks every user's alerts against the newest snapshot of their auction house and queues DMs in `alert_events`. The bot sends them within 30 seconds, so alerts work whichever process does the download.
+
+- **Watchlist**: one DM per dip. It fires when the cheapest listing is at or below the target, then waits until the price goes back above the target before it can fire again (and at most once every 3 hours).
+- **Flips**: the same search as `/deals` (your cash, reserve and position cap), medium or high confidence only, up to 3 per DM. The same item isn't sent again for 6 hours.
+- **Stop-loss**: for each item in your portfolio, a DM when the cheapest listing is at least `drop`% below your average cost. It shows what selling everything now would bring after the AH cut, whether your own listing is undercut, and whether the price looks like a dip compared with the week. The same holding is flagged again only after 24 hours, or sooner if it falls another full step. Nothing is sold for you.
+- **Never from stale data**, never during your quiet hours, and an alert not sent within 2 hours is dropped.
+- **Morning digest** (opt-in, `/alerts digest`): one DM a day at your hour (default 8 AM, your `/settings` time zone) with your portfolio value and its change since the last digest, how each watched item moved in the last 24 hours (items at target first), and the top 3 flips. It is sent with the first hourly check at or after your hour (up to 3 hours late, never twice a day) and ignores quiet hours. With stale data it still sends portfolio and watchlist but skips flips.
+- DMs have 💤 Snooze 24h and 🔕 Stop buttons. The `/alerts` panel has 📨 Test DM; if it never arrives, turn on Direct Messages from server members in the server's Privacy Settings.
 
 ### Buttons, menus and forms
 
-Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns `/menu` and `/search`.
+Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns new commands (`/menu`, `/search`, `/help`, `/watch`, `/alerts`, `/timing`, `/backtest`).
 
+- **First-run setup**: someone's very first command also shows a 👋 welcome card with 🚀 Start setup (also on `/menu` and as `/setup`). Four short steps: pick the house from a menu, link the character (form), type your gold (form, recorded like `/settings cash`, so `/undo` reverses it), and name up to two items to watch with the most you'd pay (blank = 10% under today's cheapest). Watched items are the same price alerts `/watch` uses. Run `pnpm bot:register` once so Discord learns `/setup`.
+- **Every reply** ends with a row of "what next" buttons (for example, after /sell: Profit, Portfolio, Deals, Menu). They are set in one place, `packages/commands/src/next-steps.ts`.
 - **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
 - **Several items match**: a pick list instead of an error.
-- **/deals**: "Bought one? Record it…" menu opens a purchase form prefilled from the deal; 🔄 Refresh; 💰 Change budget (form).
+- **/deals**: "Bought one? Record it…" menu opens a purchase form prefilled from the deal; 🔄 Refresh; 💰 Change budget (form); 🧪 Track record (/backtest).
 - **/portfolio**: "Sold something?" and "Put something up?" menus open sale and listing forms; 🔄 Refresh; 📈 Profit.
+- **📣 Share** (price, deals, portfolio): posts a copy in the channel, without buttons, marked "Shared by" you. Your private reply stays as it is. Shared deals show prices and return % only (no budget, quantities, totals or gold profit). Portfolio asks first: 🙈 Hide gold (what you hold and returns in percent) or 💰 Show everything. If sharing fails, only you see why.
 
 Every form submission is recorded once (the interaction id is the idempotency key), and buttons only open read-only views; anything that records a trade goes through a form you submit. Button ids carry everything they need (`packages/commands/src/ids.ts`), so old buttons keep working after a restart.
 
@@ -111,6 +131,10 @@ The app reads market data from several providers through two kinds of adapter, a
 
 - **Snapshot providers** (`MARKET_PROVIDER`): whole-market order books we may store and analyse, for at most 30 days. Blizzard, the fixture for tests and demos, or `none` (the default: live prices only). Order-book depth (needed to walk the book for a quote or a deal) only comes from here.
 - **Live providers** (`LIVE_PROVIDERS`): queried when a command needs them, cached in memory for no longer than the provider allows, and never written to the database. AHledger, AHPrice, AuctionHouse.fyi and Umbral Market.
+
+**Price history.** Each hourly Blizzard snapshot stores every item's lowest buyout and listed supply. `/price` charts the last 30 days of those hourly prices (Blizzard allows 30 days of storage; older rows are purged) and compares the current lowest buyout with them: *cheap* means at least 10% under the 30-day median and in the cheapest quarter of hours, *very cheap* at least 30% under and in the cheapest tenth (and the mirror image for *pricey*). A verdict needs a day of history. The chart is a PNG drawn by the bot (resvg with bundled DejaVu Sans), credited to Blizzard; the reply also carries a one-line text trend for when images are off. To keep the database small, full listings are kept for 24 hours only; older snapshots keep just their per-item price points. AHledger and AHPrice data are never stored, so they are not part of the history.
+
+**Best times (`/timing`).** From the same 30 days of hourly prices, `/timing` finds when an item is usually cheapest (buy) and priciest (list). Each hourly price is compared with the median of the 24 hours around it, and each day's median with the week around it, so a price that rises or falls all month is not mistaken for a daily pattern. Hours and weekdays are in the user's `/settings` time zone (daylight saving included). It names the cheapest and priciest 3-hour window and weekday, and the hours with the fewest units listed (less undercutting). A pattern is shown only when the gap is at least 3% (weak) or 6% (clear) and well above the item's normal hour-to-hour noise; otherwise it says there is no real best time. Hours need 5 days of history and weekdays 14. `/price` adds a one-line hint when there is a pattern.
 
 For each item, `/price` gathers every source, scores each observation on freshness (decays to zero at the stale threshold), provider reliability (drops after failures), completeness (book, lowest price, typical price, history, volume) and agreement with independent sources, picks the best one, and shows a cross-check. Blizzard, AuctionHouse TK and Umbral Market count as one source in cross-checks because TK and Umbral Market republish Blizzard's snapshots. `/deals`, `/craft opportunities`, `/invest` and portfolio valuations use AHledger's 7-day median and estimated sales per day when it is enabled; deals still need a stored order book.
 
@@ -149,6 +173,7 @@ Umbral Market needs no key. It gives Blizzard's hourly prices for every item in 
 2. Put the client ID and secret in `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`. Keep them out of git.
 3. The WoW Forever route is **not verified**. The PRD's observation is namespace `dynamic-forever-us`, ruleset 2, Horde house 114. The path is configurable with `BLIZZARD_AUCTIONS_PATH` (default `/data/wow/auctions/{houseId}`; the Classic-style form is `/data/wow/connected-realm/<realmId>/auctions/{houseId}`).
 4. Run `MARKET_PROVIDER=blizzard pnpm market:probe 2840 2589 <a gear item id>`. It fetches one snapshot, prints counts and the cost of 20 Copper Bar and Linen Cloth, and stores nothing. Compare with in-game prices, then set `MARKET_PROVIDER=blizzard`. With PGlite (the default) the bot ingests a snapshot at start and at :05 past every hour by itself, so `pnpm bot` is all you run; with Postgres run `pnpm worker` alongside it (`MARKET_INGEST_IN_BOT` overrides this).
+5. Item icons come with the same client: `/price`, `/buy`, `/list`, `/sell`, `/craft record` show the item's icon at the top right, and `/deals` and `/craft opportunities` show the top pick's. Icons come from `/data/wow/media/item/{id}`; Forever's static namespace isn't documented, so `BLIZZARD_MEDIA_NAMESPACES` lists the ones to try in order (default `static-forever-us,static-classic1x-us,static-classic-us`; `none` turns icons off). Each icon is fetched once and kept in memory; a reply waits at most 0.8 s for one, and goes without it if Blizzard is slow.
 
 ## Testing
 
@@ -165,7 +190,7 @@ TEST_DATABASE_URL=postgres://fgl:fgl@localhost:5432/fgl_test pnpm vitest run pac
 - No live market data yet: every provider adapter is tested offline against its documented format only. Blizzard's route and house mapping need checking; AHledger's single-item JSON nesting and AuctionHouse.fyi's item key are inferred from the docs; AuctionHouse TK needs one look at a real response before its parser is written.
 - AuctionHouse.fyi says WoW Forever has no Blizzard auction API, while AuctionHouse TK says it reads Blizzard's hourly snapshots for house 114. `pnpm market:probe` with a Blizzard key settles it.
 - The catalog comes from Umbral Market: every item seen on the Normal Horde US auction house plus profession recipes. Reagents never listed there get a placeholder name (`Item <id>`), and vendor prices are not known, so vendor flips are off until a vendor price source is added.
-- Demand and time-to-sell are heuristics from listed supply, labelled as such. There is no sold-volume model yet (P1).
-- Alerts, scheduled reports, watchlists and backtests (P1/P2) are not built; the tables and the Central-time scheduler helpers exist.
-- Dashboard: no pagination, no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.
-- The Docker image and compose file have not been built in this environment.
+- Demand and time-to-sell are heuristics from listed supply, labelled as such. Sales per day on /price are estimated from listings that vanish between hourly scans.
+- Alerts cover watchlist prices, flips, stop-loss and a morning digest, not the PRD's supply, trend or risk signals yet. /backtest replays /deals over stored hourly prices.
+- Dashboard: no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.
+- The Docker stack (Postgres, migrations, worker, backups, `pnpm db:copy`) has been built and run, but the bot has not yet connected to Discord from inside Docker.

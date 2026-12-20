@@ -61,6 +61,14 @@ describe("menu and search", () => {
     const picked = await interact(env, ev(cid("pk", 20), { values: ["2840"] }));
     expect(renderText(picked)).toMatch(/20 × Copper Bar/);
     expect(ids(picked)).toContain(cid("pr", 2840, 20));
+    expect(ids(picked)).toContain(cid("tm", 2840, 20));
+  });
+
+  it("the Best times button opens the timing card, which links back to the price", async () => {
+    expect(responseMode("tm")).toBe("update");
+    const r = await interact(env, ev(cid("tm", 2840, 20)));
+    expect(renderText(r)).toMatch(/Best times: Copper Bar/);
+    expect(ids(r)).toContain(cid("pr", 2840, 20));
   });
 
   it("a search with no match says so and offers to search again", async () => {
@@ -122,5 +130,109 @@ describe("deals and portfolio", () => {
   it("refuses clicks from outside the allowed server", async () => {
     const r = await interact(env, { ...ev(cid("po")), caller: { ...caller, guildId: "elsewhere" } });
     expect(r.embeds[0]?.title).toBe("Couldn't do that");
+  });
+});
+
+describe("help card", () => {
+  it("has an entry, example and card for every command", async () => {
+    const { COMMANDS, HELP, helpEntry } = await import("@fgl/commands");
+    for (const c of COMMANDS) {
+      const keys = c.name === "craft" ? (c.subcommands ?? []).map((s) => `craft ${s.name}`) : [c.name];
+      for (const k of keys) {
+        const e = helpEntry(k);
+        expect(e?.key, k).toBe(k);
+        expect(e!.example.startsWith(`/${k}`), k).toBe(true);
+      }
+    }
+    expect(HELP.length).toBe(COMMANDS.length + 1);
+  });
+
+  it("/help lists one example per command, and a picked command shows its card with Try it", async () => {
+    const overview = await execute(env, { name: "help", options: {}, interactionId: "h1", caller });
+    const text = renderText(overview);
+    expect(text).toContain("/deals budget:5g");
+    expect(text).toContain("/buy item:Copper Bar quantity:20 price:1s 40c");
+    const picker = overview.controls?.[0]?.[0];
+    expect(picker).toMatchObject({ kind: "select", id: cid("h") });
+
+    const card = await interact(env, ev(cid("h"), { values: ["deals"] }));
+    expect(renderText(card)).toMatch(/\/deals/);
+    expect(ids(card)).toContain(cid("m", "deals"));
+    expect(renderText(await interact(env, ev(cid("m", "deals"))))).toMatch(/deals/);
+
+    expect(ids(await execute(env, { name: "help", options: { command: "search" }, interactionId: "h2", caller }))).toContain(cid("s"));
+    expect(renderText(await interact(env, ev(cid("h"))))).toMatch(/How to use/);
+    expect(responseMode("h")).toBe("update");
+  });
+
+  it("Try it never records a trade directly", async () => {
+    const { HELP } = await import("@fgl/commands");
+    for (const e of HELP) {
+      if (!e.tryIt) continue;
+      const p = parseCid(e.tryIt.id)!;
+      expect(["m", "s"]).toContain(p.action);
+    }
+    expect(renderText(await interact(env, ev(cid("m", "ping"))))).toMatch(/Pong/);
+  });
+});
+
+describe("share to channel", () => {
+  const text = (r: Reply) => renderText(r);
+
+  it("price, deals and portfolio replies each have a Share button", async () => {
+    expect(ids(await interact(env, ev(cid("pr", 2840, 5))))).toContain(cid("sh", "p", 2840, 5));
+    expect(ids(await interact(env, ev(cid("dBF"), { fields: { budget: "1g" } })))).toContain(cid("sh", "d", 10_000));
+    expect(ids(await interact(env, ev(cid("po"))))).toContain(cid("shO"));
+    expect(responseMode("sh")).toBe("share");
+  });
+
+  it("a shared price is public, has no buttons and says who shared it", async () => {
+    const r = await interact(env, ev(cid("sh", "p", 2840, 5)));
+    expect(r.ephemeral).toBe(false);
+    expect(r.controls).toBeUndefined();
+    expect(r.links).toBeUndefined();
+    expect(r.embeds[0]?.title).toMatch(/5 × Copper Bar/);
+    expect(r.embeds[0]?.footer).toMatch(/^📣 Shared by Clicker · Item 2840/);
+  });
+
+  it("shared deals leave out the player's budget and reserve", async () => {
+    const mine = await interact(env, ev(cid("dBF"), { fields: { budget: "1g" } }));
+    expect(text(mine)).toMatch(/kept in reserve/);
+    const shared = await interact(env, ev(cid("sh", "d", 10_000)));
+    expect(shared.ephemeral).toBe(false);
+    expect(text(shared)).not.toMatch(/to spend|kept in reserve|fits within/);
+    expect(shared.embeds[0]?.fields?.length).toBe(mine.embeds[0]?.fields?.length);
+    // Prices only: no quantities, totals or gold profit.
+    expect(shared.embeds[0]?.title).toMatch(/^💰 \d+ deals?$/);
+    expect(text(shared)).not.toMatch(/Buy \*\*\d|total\)|est\. profit|📈 \*\*[+-]/);
+    expect(text(shared)).toMatch(/🛒 Buy at ≤ \*\*/);
+  });
+
+  it("portfolio asks first, and hides gold unless the player picks Show everything", async () => {
+    const owner = { ...caller, discordUserId: "sharer", displayName: "Sharer" };
+    const as = (id: string, extra: Partial<ComponentEvent> = {}) => interact(env, { ...ev(id, extra), caller: owner });
+    await as(formFor(cid("b", 2840, 10, 140))!.id, { fields: { quantity: "10", price: "1s 40c", notes: "" } });
+
+    const choice = await as(cid("shO"));
+    expect(choice.ephemeral).toBe(true);
+    expect(ids(choice)).toEqual([cid("sh", "o", "h"), cid("sh", "o", "f")]);
+
+    const hidden = await as(cid("sh", "o", "h"));
+    expect(hidden.ephemeral).toBe(false);
+    expect(text(hidden)).toContain("Copper Bar");
+    expect(text(hidden)).not.toMatch(/\d+[gsc]\b/); // no gold, silver or copper amounts anywhere
+    expect(text(hidden)).not.toMatch(/Cash/);
+
+    const full = await as(cid("sh", "o", "f"));
+    expect(full.ephemeral).toBe(false);
+    expect(text(full)).toMatch(/💵 Cash/);
+    expect(full.controls).toBeUndefined();
+  });
+
+  it("a share that fails stays private", async () => {
+    const r = await interact(env, ev(cid("sh", "p", 999_999_999, 1)));
+    expect(r.ephemeral).toBe(true);
+    const outsider = await interact(env, { ...ev(cid("sh", "p", 2840, 1)), caller: { ...caller, guildId: "elsewhere" } });
+    expect(outsider.ephemeral).toBe(true);
   });
 });

@@ -36,3 +36,9 @@ export async function requireSession(): Promise<Session> {
   if (!s) redirect("/login");
   return s;
 }
+
+/** The session if there might be one; skips the database for visitors with no cookie (and during the build). */
+export async function optionalSession(): Promise<Session | null> {
+  const maybe = Boolean(process.env.DASHBOARD_DEV_USER_ID) || (await cookies()).has(SESSION_COOKIE);
+  return maybe ? currentSession().catch(() => null) : null;
+}

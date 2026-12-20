@@ -2,23 +2,48 @@ import { FOREVER_US_MARKETS, MoneyError, formatAge, formatLocal, isValidTimeZone
 import type { Db } from "@fgl/db";
 import {
   ahCut,
+  backtestDeals,
+  analyzeDepth,
   DEFAULT_TRADING_SETTINGS,
   findCraftOpportunities,
   findDeals,
   planCaps,
+  liquidity,
   planInvestment,
+  priceSignals,
+  hourRange,
+  priceTiming,
+  priceTrend,
+  sparkline,
+  weekdayName,
+  salesBars,
+  trustTip,
   viewItemMarket,
+  type BacktestResult,
+  type BacktestTrade,
   type DealInput,
+  type PriceSignals,
+  type PriceTiming,
+  type PriceTrend,
   type RecipeInfo,
+  type SalesSummary,
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
+import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
+import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
+import { withNextSteps } from "./next-steps";
 import { searchForm } from "./interactions";
+import { trendPng } from "./chart";
+import { timingPng } from "./timing-chart";
+import { depthFields } from "./depth-render";
+import { helpCard, helpOverview } from "./help";
+import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
+import { dealTips, profitLine, tip } from "./render";
 
 export interface Caller {
   discordUserId: string;
@@ -41,6 +66,8 @@ export interface CommandEnv {
   characters?: CharacterSource;
   /** Defaults for a newly created character (e.g. recipes known in the fixture). */
   defaultCharacter?: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds">>;
+  /** Item icons from Blizzard's item media API (needs a Blizzard client). */
+  icons?: ItemIconCache;
 }
 
 export type OptionValue = string | number | boolean | undefined;
@@ -52,9 +79,14 @@ export interface Invocation {
   /** Discord interaction id: the idempotency key for ledger writes. */
   interactionId: string;
   caller: Caller;
+  /**
+   * Render a copy to post in the channel: "safe" leaves out the player's gold
+   * and ledger, "full" shows everything. Unset for the player's own view.
+   */
+  share?: "safe" | "full";
 }
 
-class UserError extends Error {}
+export class UserError extends Error {}
 
 export function authorize(env: Pick<CommandEnv, "allowedGuildIds" | "allowedUserIds">, caller: Caller): { ok: true } | { ok: false; reason: string } {
   if (env.allowedUserIds.length && !env.allowedUserIds.includes(caller.discordUserId)) {
@@ -126,7 +158,7 @@ export function settingsFromPreferences(p: PreferencesRow): TradingSettings {
   };
 }
 
-async function itemOrExplain(env: CommandEnv, query: string): Promise<ItemRow> {
+export async function itemOrExplain(env: CommandEnv, query: string): Promise<ItemRow> {
   const r = await resolveItem(env.db, query);
   if (r.kind === "found") return r.item;
   if (r.kind === "not-found") throw new UserError(`No item matches "${query}".`);
@@ -146,7 +178,7 @@ async function recipeOrExplain(env: CommandEnv, query: string): Promise<RecipeIn
   throw new UserError(`"${query}" matches several recipes:\n${partial.map((r) => `• ${r.name} (ID ${r.id})`).join("\n")}`);
 }
 
-interface UserCtx {
+export interface UserCtx {
   userId: number;
   /** The auction house this user picked in /settings (default: the bot's market). */
   market: MarketService;
@@ -155,7 +187,7 @@ interface UserCtx {
   settings: TradingSettings;
 }
 
-async function userCtx(env: CommandEnv, caller: Caller): Promise<UserCtx> {
+export async function userCtx(env: CommandEnv, caller: Caller): Promise<UserCtx> {
   const user = await env.ledger.ensureUser(caller.discordUserId, { displayName: caller.displayName, character: env.defaultCharacter });
   const { preferences, character } = await env.ledger.profile(user.id);
   return { userId: user.id, preferences, character, settings: settingsFromPreferences(preferences), market: userMarket(env, preferences) };
@@ -187,6 +219,23 @@ export function creditsField(credits: Credit[]): EmbedField | null {
 
 function referenceCredits(sources: ProviderPolicy[]): Credit[] {
   return sources.map((p) => (p.attribution.text ? { text: p.attribution.text, url: p.attribution.url } : null));
+}
+
+/** How long a reply waits for an icon it hasn't cached yet; the fetch keeps going for next time. */
+export const ICON_WAIT_MS = 800;
+
+/** Put the item's icon on the reply's first embed (top right). No icon source or no icon = unchanged. */
+async function withIcon(env: CommandEnv, reply: Reply, itemId: number | undefined): Promise<Reply> {
+  const embed = reply.embeds[0];
+  if (!env.icons || itemId === undefined || !embed) return reply;
+  const url = await env.icons.within(itemId, ICON_WAIT_MS);
+  if (url) embed.thumbnail = url;
+  return reply;
+}
+
+/** Start fetching icons for items a reply's buttons may open next (no waiting). */
+function warmIcons(env: CommandEnv, itemIds: number[]): void {
+  if (env.icons) for (const id of itemIds) void env.icons.iconUrl(id);
 }
 
 function withDashboard(env: CommandEnv, reply: Reply): Reply {
@@ -233,6 +282,122 @@ async function itemPicker(env: CommandEnv, query: string, qty: number): Promise<
   };
 }
 
+const TREND_DAYS = 30;
+const PRICE_CHART = "price-trend.png";
+
+const VERDICT_LABEL: Record<PriceTrend["verdict"], string> = {
+  "very-cheap": "🟢 **Very cheap right now**",
+  cheap: "🟢 **Cheap right now**",
+  normal: "⚪ **Normal price**",
+  pricey: "🔴 **Pricey right now**",
+  "very-pricey": "🔴 **Very pricey right now**",
+  unknown: "⏳ **No verdict yet**",
+};
+
+/** "30 days", "3 days", "14 hours": how much history the trend covers. */
+function trendSpan(t: PriceTrend): string {
+  return t.spanHours >= 48 ? `${Math.round(t.spanHours / 24)} days` : `${Math.max(1, Math.round(t.spanHours))} hours`;
+}
+
+/** Daily text chart, normal price and range, and the week's change. */
+function trendText(t: PriceTrend): string {
+  const days = t.daily.slice(-Math.max(1, Math.ceil(t.spanHours / 24)));
+  const out: string[] = [];
+  if (days.length >= 3) out.push(`\`${sparkline(days)}\` daily`);
+  out.push(dots(`Normal **${g(t.median!)}**`, `usual ${g(t.p25!)} to ${g(t.p75!)}`));
+  out.push(
+    dots(
+      t.change7dBps !== null && `7 days ${t.change7dBps >= 0 ? "▲" : "▼"} ${Math.abs(t.change7dBps / 100).toFixed(0)}%`,
+      `${t.samples} hourly prices`,
+    ),
+  );
+  return out.join("\n");
+}
+
+const SIGNAL_LABEL: Record<PriceSignals["signal"], string> = {
+  "buy-dip": "🟢 **Buy signal**",
+  falling: "🟠 **Dip, but falling**",
+  "sell-high": "💰 **Sell signal**",
+  "in-range": "⚪ **No signal**",
+  unknown: "⏳ **No signal yet**",
+};
+
+const VOLATILITY_TEXT: Record<PriceSignals["volatility"]["level"], (pct: string) => string> = {
+  steady: (p) => `🧊 Steady: moves about ${p} a day`,
+  moderate: (p) => `〰️ Some swing: about ${p} a day`,
+  swingy: (p) => `🎢 Swingy: about ${p} a day, more risk and more reward`,
+  wild: (p) => `🌋 Wild: about ${p} a day, risky to hold`,
+  unknown: () => "",
+};
+
+const DIRECTION_TEXT: Record<PriceSignals["averages"]["direction"], string> = { up: "▲ heading up", down: "▼ heading down", flat: "▶ holding level", unknown: "" };
+
+/** Buy/sell signal, volatility, floor and ceiling, and moving averages. */
+function signalsText(s: PriceSignals): string {
+  const out = [`${SIGNAL_LABEL[s.signal]}: ${s.reason}`];
+  const { dailySwingBps, level } = s.volatility;
+  if (dailySwingBps !== null) out.push(VOLATILITY_TEXT[level](`${Math.max(1, Math.round(dailySwingBps / 100))}%`));
+  if (s.levels.support !== null && s.levels.resistance !== null) out.push(dots(`Floor **${g(s.levels.support)}**`, `Ceiling **${g(s.levels.resistance)}**`));
+  const { ma24h, ma7d, direction } = s.averages;
+  if (ma24h !== null && ma7d !== null) out.push(dots(`24h avg ${g(ma24h)}`, `7d avg ${g(ma7d)}`, DIRECTION_TEXT[direction]));
+  return out.join("\n");
+}
+
+/** "~0.4", "~12", "~1,240": units per day. */
+function perDay(n: number): string {
+  return `~${n < 10 ? (Math.round(n * 10) / 10).toString() : Math.round(n).toLocaleString("en-US")}`;
+}
+
+/** "▲ 25% busier" / "▼ 30% slower" for the last 24 hours against the days before. */
+function salesChange(bps: number | null): string | null {
+  if (bps === null) return null;
+  const p = Math.round(Math.abs(bps) / 100);
+  if (p < 5) return "steady";
+  return bps > 0 ? `▲ ${p}% busier today` : `▼ ${p}% slower today`;
+}
+
+/** "~3 hours", "~2 days", "~3 weeks", "over 2 months": a time to sell. */
+function sellIn(days: number): string {
+  const hours = days * 24;
+  if (hours < 1) return "under an hour";
+  if (hours < 36) return `~${Math.round(hours)} hour${Math.round(hours) === 1 ? "" : "s"}`;
+  if (days < 14) return `~${Math.round(days)} days`;
+  if (days < 60) return `~${Math.round(days / 7)} weeks`;
+  return "over 2 months";
+}
+
+const LIQUIDITY_DOT = { "Sells fast": "🟢", Steady: "🟡", Slow: "🟠", "Very slow": "🔴" } as const;
+
+/** Headline line for the description: sales are the first thing after the cost. */
+function salesHeadline(s: SalesSummary): string {
+  if (s.perDay === null) return "🛒 Sales per day: counting (needs a few hourly scans)";
+  return `🛒 ${dots(`**${perDay(s.perDay)} sold/day**`, salesChange(s.changeBps))}`;
+}
+
+/** The sales field: rate, trend, daily bars, sale price, days of supply. Always labelled an estimate. */
+function salesField(s: SalesSummary, listed: number, qty: number): EmbedField {
+  const lines: string[] = [];
+  if (s.perDay === null) {
+    lines.push(
+      s.coveredHours > 0
+        ? `⏳ ${Math.floor(s.coveredHours)} of 6 hours counted so far.`
+        : "⏳ Counting starts once two hourly scans in a row are stored.",
+    );
+  } else {
+    lines.push(dots(`**${perDay(s.perDay)}/day** over ${s.coveredHours >= 48 ? `${Math.round(s.coveredHours / 24)} days` : `${Math.round(s.coveredHours)} hours`}`, s.coveredHours > 30 && s.perDay24h !== null && `last 24h ${perDay(s.perDay24h)}`));
+    const withData = s.daily.filter((d) => d !== null).length;
+    lines.push(dots(withData >= 3 && `\`${salesBars(s.daily)}\` daily`, s.avgSalePrice !== null && `sold around ${g(s.avgSalePrice)}`));
+    // Liquidity: how fast this market turns over, and how long your units would take.
+    const liq = liquidity(s.perDay, listed, qty);
+    if (liq && liq.frontDays !== null) {
+      lines.push(dots(`${LIQUIDITY_DOT[liq.label]} **${liq.label}** (liquidity ${liq.score}/100)`, listed > 0 && `${listed.toLocaleString("en-US")} listed = ${sellIn(liq.supplyDays!)} of sales`));
+      lines.push(`Your ${qty.toLocaleString("en-US")} sell in **${sellIn(liq.frontDays)}** if cheapest${listed > 0 ? `, ${sellIn(liq.behindDays!)} behind everyone listed now` : ""}`);
+    } else if (liq) lines.push("🔴 **No sales seen yet**: may be slow to sell.");
+  }
+  lines.push("_Estimate: listings gone between hourly scans before they could expire. Cancels count too._");
+  return { name: "🛒 Sales (estimate)", value: lines.filter(Boolean).join("\n") };
+}
+
 async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
   const query = reqStr(inv, "item");
   const qty = int(inv, "quantity") ?? 1;
@@ -244,7 +409,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   if (found.kind === "ambiguous") return itemPicker(env, query, qty);
   const item = found.item;
   const ctx = await u.market.context(env.now());
-  const { quote, view } = await u.market.quote(ctx, item.id, qty);
+  const { quote, view, book } = await u.market.quote(ctx, item.id, qty);
   // Without stored listings there is no book to walk: say so instead of showing an empty book.
   const listings = ctx.snapshot !== null;
   const lines: string[] = [];
@@ -259,19 +424,42 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       { name: "Typical", value: view.history.median !== null ? g(view.history.median) : "unknown", inline: true },
       { name: "Listed", value: `${quote.availableQuantity.toLocaleString("en-US")} in ${quote.listingCount} listing${quote.listingCount === 1 ? "" : "s"}`, inline: true },
     );
-  if (listings || view.history.samples)
-    fields.push({
-      name: `Last ${u.market.historyDays} days`,
-      value: view.history.samples
-        ? dots(`${g(view.history.low!)} to ${g(view.history.high!)}`, `${view.history.samples} observations`, confidence(view.confidence))
-        : "No history yet.",
-    });
+  // Estimated sales from listings that vanished between stored snapshots.
+  const sales = listings ? await u.market.sales(ctx, item.id) : null;
+  const salesInfo = sales ? salesField(sales, quote.availableQuantity, qty) : null;
+  if (sales && salesInfo) {
+    lines.push(salesHeadline(sales));
+    fields.push(salesInfo);
+  }
+  // 30 days of hourly lowest prices (Blizzard lets us keep 30 days): verdict, text trend and chart.
+  const history = listings ? await u.market.trendHistory(ctx, item.id, TREND_DAYS) : [];
+  const trend = listings ? priceTrend(history, quote.lowestUnitPrice, { days: TREND_DAYS }) : null;
+  const signals = listings ? priceSignals(history, quote.lowestUnitPrice, { days: TREND_DAYS }) : null;
+  if (trend && trend.samples >= 2) {
+    if (trend.current !== null) {
+      // A cheap lowest price may be one stray listing: say how many units it covers.
+      const first = quote.fills[0];
+      const few = trend.verdict.endsWith("cheap") && first && first.quantity < qty ? ` Only ${first.quantity} at ${g(first.unitPrice)}.` : "";
+      lines.unshift(`${VERDICT_LABEL[trend.verdict]}: ${trend.reason}${few}`);
+    }
+    const typical = fields.find((f) => f.name === "Typical");
+    if (typical && trend.median !== null) typical.value = g(trend.median);
+    const hint = timingHint(priceTiming(trend.points, u.preferences.timezone));
+    fields.push({ name: `📈 Last ${trendSpan(trend)}`, value: [trendText(trend), hint].filter(Boolean).join("\n") });
+    if (signals && signals.current !== null) fields.push({ name: "📊 Signals", value: signalsText(signals) });
+  } else if (listings || view.history.samples) {
+    fields.push({ name: `📈 Last ${TREND_DAYS} days`, value: "No history yet. A price is stored every hour; the chart appears after two." });
+  }
+  // Order book, spread and competition go right after the price summary.
+  const depthAt = fields.length;
   if (quote.fills.length > 1) fields.push({ name: "What you'd buy", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join(" · ")) });
   // With live sources and no stored listings, the first line already says what is missing.
   const warnings: string[] = [];
   if (!(ctx.freshness.actionable || (!listings && u.market.liveProviders.length))) warnings.push(`⚠️ ${ctx.freshness.explanation}`);
+  let consensus: number | null = null;
   if (u.market.liveProviders.length) {
     const sel = await u.market.observeItem(ctx, item.id);
+    consensus = sel.crossCheck.consensus ?? sel.chosen?.observation.typicalPrice ?? null;
     const srcLines = sel.assessed.map((a) => {
       const o = a.observation;
       const label = policyFor(o.provider as ProviderId).label;
@@ -300,8 +488,20 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     }
     const credit = creditsField(sel.observations.map((o) => o.attribution));
     if (credit) fields.push(credit);
+    // A live source's own sales figure (shown, never stored) as a cross-check on ours.
+    const other = sel.observations.find((o) => o.soldPerDay !== null && o.soldPerDay !== undefined && !o.book);
+    if (salesInfo && other) {
+      const note = salesInfo.value.lastIndexOf("\n_Estimate");
+      const check = `${policyFor(other.provider as ProviderId).label} says ${perDay(other.soldPerDay!)}/day`;
+      salesInfo.value = note >= 0 ? `${salesInfo.value.slice(0, note)}\n${check}${salesInfo.value.slice(note)}` : `${salesInfo.value}\n${check}`;
+    }
   }
-  return {
+  const chart = trend ? await trendPng(trend, { signals, timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
+  if (listings && quote.availableQuantity > 0) {
+    const analysis = analyzeDepth(book, view.typicalPrice ?? consensus, await u.market.previousBook(ctx, item.id));
+    fields.splice(depthAt, 0, ...depthFields(analysis));
+  }
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -310,17 +510,103 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         color: ctx.freshness.actionable ? COLORS.info : COLORS.warn,
         fields,
         footer: `Item ${item.id} · ${marketFooter(ctx, u.preferences.timezone)}`,
+        ...(chart ? { image: PRICE_CHART } : {}),
       },
     ],
+    ...(chart ? { files: [{ name: PRICE_CHART, data: chart }] } : {}),
     controls: [
       [
         { kind: "button", id: cid("pr", item.id, qty), label: "Refresh", emoji: "🔄", style: "secondary" },
         { kind: "button", id: cid("pq", item.id, qty), label: "Quantity", emoji: "🔢", style: "secondary" },
         { kind: "button", id: cid("b", item.id, qty, quote.averageUnitPrice ?? quote.lowestUnitPrice ?? undefined), label: "I bought it", emoji: "🛒", style: "success" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
+        { kind: "button", id: cid("sh", "p", item.id, qty), label: "Share", emoji: "📣", style: "secondary" },
+      ],
+      // Own row: Discord allows 5 buttons per row and the first row is full once Share is added.
+      [{ kind: "button", id: cid("tm", item.id, qty), label: "Best times to buy and list", emoji: "⏰", style: "secondary" }],
+    ],
+  }, item.id);
+}
+
+const TIMING_CHART = "best-times.png";
+
+const pctOf = (bps: number) => `${Math.max(1, Math.abs(Math.round(bps / 100)))}%`;
+
+/** One line for /price: "⏰ Usually cheapest 4–7 AM, priciest 7–10 PM". Empty without a pattern. */
+function timingHint(t: PriceTiming): string {
+  const parts: string[] = [];
+  if (t.hourly?.buy && t.hourly.sell) parts.push(`cheapest ${hourRange(t.hourly.buy.start, t.hourly.buy.length)}, priciest ${hourRange(t.hourly.sell.start, t.hourly.sell.length)}`);
+  if (t.weekly?.buy && t.weekly.sell) parts.push(`cheapest on ${weekdayName(t.weekly.buy.start, true)}, priciest on ${weekdayName(t.weekly.sell.start, true)}`);
+  return parts.length ? `⏰ Usually ${parts.join(" · ")}` : "";
+}
+
+const STRENGTH: Record<"weak" | "clear", string> = {
+  clear: "✅ Steady pattern",
+  weak: "〰️ Weak pattern: a hint, not a rule",
+};
+
+/** /timing: when an item is usually cheapest (buy) and priciest (list), in the user's time zone. */
+async function timing(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
+  const query = reqStr(inv, "item");
+  const qty = int(inv, "quantity") ?? 1;
+  const item = await itemOrExplain(env, query);
+  const ctx = await u.market.context(env.now());
+  const tz = u.preferences.timezone;
+  const t = priceTiming(await u.market.trendHistory(ctx, item.id, TREND_DAYS), tz);
+  const lines: string[] = [];
+  const fields: EmbedField[] = [];
+
+  if (t.hourly?.buy && t.hourly.sell) {
+    lines.push(
+      `🛒 **Buy around ${hourRange(t.hourly.buy.start, t.hourly.buy.length)}**: usually ${pctOf(t.hourly.buy.vsNormalBps)} under normal`,
+      `💰 **List around ${hourRange(t.hourly.sell.start, t.hourly.sell.length)}**: usually ${pctOf(t.hourly.sell.vsNormalBps)} over normal`,
+      `${STRENGTH[t.hourly.strength as "weak" | "clear"]} by hour, from ${t.days} days of prices.`,
+    );
+  } else if (t.hourly) {
+    lines.push(`➖ **No real best hour.** The price is about the same all day (it moves about ${pctOf(t.hourly.swingBps)} at most). Buy when /price says cheap.`);
+  }
+  if (t.weekly?.buy && t.weekly.sell) {
+    lines.push(
+      `📅 **Cheapest on ${weekdayName(t.weekly.buy.start)}s** (${pctOf(t.weekly.buy.vsNormalBps)} under) · **priciest on ${weekdayName(t.weekly.sell.start)}s** (${pctOf(t.weekly.sell.vsNormalBps)} over)${t.weekly.strength === "weak" ? " · weak pattern" : ""}`,
+    );
+  } else if (t.weekly) {
+    lines.push("📅 No real best day: weekdays look about the same.");
+  }
+  if (t.quietHours) lines.push(`🤫 Fewest listings around ${hourRange(t.quietHours.start, t.quietHours.length)}: less undercutting if you list then.`);
+  if (t.needs) lines.push(`⏳ Still learning: ${t.needs}.${t.hours ? "" : " A price is stored every hour while the bot runs."}`);
+
+  if (t.hours) {
+    const hourVals = t.hours.map((h) => h.vsNormalBps);
+    fields.push({ name: "By hour, from 12 AM", value: `\`${sparkline(hourVals.map((v) => (v === null ? null : v)))}\`` });
+  }
+  if (t.weekdays) {
+    fields.push({
+      name: "By day",
+      value: t.weekdays.map((d) => `${weekdayName(d.key, true)} ${d.vsNormalBps === null ? "?" : `${d.vsNormalBps > 0 ? "+" : d.vsNormalBps < 0 ? "−" : ""}${Math.abs(Math.round(d.vsNormalBps / 100))}%`}`).join(" · "),
+    });
+  }
+
+  const chart = await timingPng(t, { credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` });
+  return withIcon(env, {
+    ephemeral: true,
+    embeds: [
+      {
+        title: `⏰ Best times: ${item.name}`,
+        description: lines.join("\n") || "No price history yet.",
+        color: t.hourly?.strength === "clear" || t.weekly?.strength === "clear" ? COLORS.ok : COLORS.info,
+        fields,
+        footer: `Times in ${tz} · item ${item.id} · ${marketFooter(ctx, tz)}`,
+        ...(chart ? { image: TIMING_CHART } : {}),
+      },
+    ],
+    ...(chart ? { files: [{ name: TIMING_CHART, data: chart }] } : {}),
+    controls: [
+      [
+        { kind: "button", id: cid("pr", item.id, qty), label: "Price now", emoji: "💰", style: "primary" },
+        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
       ],
     ],
-  };
+  }, item.id);
 }
 
 async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
@@ -364,7 +650,7 @@ async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
   };
 }
 
-async function engineInputs(env: CommandEnv, u: UserCtx, ctx: MarketContext) {
+export async function engineInputs(env: CommandEnv, u: UserCtx, ctx: MarketContext) {
   const lookup = await u.market.lookup(ctx);
   const positions = await env.ledger.positions(u.userId);
   const held = new Map(positions.map((p) => [p.itemId, p.quantity]));
@@ -389,11 +675,13 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const perDeal = Math.min(caps.budget, caps.positionCap || caps.budget);
   const total = result.deals.reduce((n, d) => n + d.expectedProfit, 0);
   const embed: Embed = {
-    title: result.deals.length ? `💰 ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"} · ${signed(total)} est. profit` : "💰 Deals",
+    // A shared copy shows prices only: quantities, totals and gold profit are sized to the player's budget.
+    title: result.deals.length ? `💰 ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"}${inv.share ? "" : ` · ${signed(total)} est. profit`}` : "💰 Deals",
     description: result.actionable
       ? [
-          result.deals.length ? `Up to **${g(perDeal)}** each, from **${g(caps.budget)}** to spend (${g(caps.reserve)} kept in reserve).` : result.explanation,
-          result.deals.length ? "Profit is after the AH cut; sell times are estimates." : "",
+          // A shared copy leaves out how much gold the player has to spend.
+          result.deals.length ? (inv.share ? "" : `Up to **${g(perDeal)}** each, from **${g(caps.budget)}** to spend (${g(caps.reserve)} kept in reserve).`) : result.explanation,
+          result.deals.length ? "Profit is after the AH cut. Tips are best guesses from recent prices." : "",
         ].filter(Boolean).join("\n")
       : `⚠️ ${result.explanation}`,
     color: result.actionable ? (result.deals.length ? COLORS.ok : COLORS.info) : COLORS.warn,
@@ -401,11 +689,12 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       name: `${i + 1}. ${d.itemName}`,
       value: clip(
         [
-          `📈 **${signed(d.expectedProfit)}** (${roi(d.roiBps)}) · ${confidence(d.confidence)}`,
-          `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
+          inv.share ? `📈 **${roi(d.roiBps)}** return` : profitLine(d.expectedProfit, d.roiBps),
+          dealTips(d),
+          inv.share ? `🛒 Buy at ≤ **${g(d.maxUnitPrice)}** each` : `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
           d.kind === "vendor"
             ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each`
-            : `🏷️ List at **${g(d.targetUnitPrice)}** each · sells in ${sellTime(d.expectedDays)}`,
+            : `🏷️ List at **${g(d.targetUnitPrice)}** each`,
         ].join("\n"),
       ),
     })),
@@ -431,9 +720,122 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   controls.push([
     { kind: "button", id: cid("dr", budgetArg), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("dB"), label: "Change budget", emoji: "💰", style: "secondary" },
-    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+    { kind: "button", id: cid("m", "backtest"), label: "Track record", emoji: "🧪", style: "secondary" },
+    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
   ]);
-  return withDashboard(env, { ephemeral: true, embeds: [embed], controls });
+  if (result.deals.length) controls[controls.length - 1]!.push({ kind: "button", id: cid("sh", "d", budgetArg), label: "Share", emoji: "📣", style: "secondary" });
+  warmIcons(env, result.deals.slice(1).map((d) => d.itemId));
+  return withIcon(env, withDashboard(env, { ephemeral: true, embeds: [embed], controls }), result.deals[0]?.itemId);
+}
+
+const BACKTEST_HOLD_DAYS = 3;
+/** Fewer finished trades than this is too few to judge the bot by. */
+const BACKTEST_MIN_TRADES = 5;
+/** Per-deal budget when the player tracks no cash yet. */
+const BACKTEST_DEFAULT_BUDGET = 100_00_00;
+const backtestCache = new Map<string, { at: number; result: BacktestResult }>();
+
+/** "5h", "1.5 days" */
+function hoursText(h: number): string {
+  return h < 36 ? `${Math.max(1, Math.round(h))}h` : `${(h / 24).toFixed(h < 240 ? 1 : 0)} days`;
+}
+
+function shortDay(d: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(d);
+}
+
+/** One-line verdict on whether to trust /deals, from the replay. */
+function backtestVerdict(r: BacktestResult): string {
+  const s = r.summary;
+  const done = s.sold + s.unsold;
+  if (done < BACKTEST_MIN_TRADES)
+    return `⏳ **Too early to judge**: only ${done} finished deal${done === 1 ? "" : "s"} to check so far. More history makes this sharper.`;
+  const rate = Math.round((s.hitRate ?? 0) * 100);
+  const sold = `${rate}% of deals sold within ${r.holdDays} days and they made **${signed(s.profit)}**`;
+  if ((s.hitRate ?? 0) >= 0.7 && s.profit > 0) return `🟢 **Worth following**: ${sold}.`;
+  if ((s.hitRate ?? 0) >= 0.5 && s.profit > 0) return `🟡 **Mixed**: ${sold}. Stick to the safer picks.`;
+  return `🔴 **Be careful**: ${sold}.`;
+}
+
+async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
+  const ctx = await u.market.context(env.now());
+  const days = Math.min(30, Math.max(2, int(inv, "days") ?? 30));
+  const account = await env.ledger.account(u.userId);
+  const caps = planCaps(account.cashCopper, u.settings, money(inv, "budget"));
+  const asked = money(inv, "budget");
+  const fromDeals = Math.min(caps.budget, caps.positionCap || caps.budget);
+  const budget = asked ?? (fromDeals > 0 ? fromDeals : BACKTEST_DEFAULT_BUDGET);
+  const key = [ctx.market.key, ctx.snapshot?.id ?? 0, days, budget, JSON.stringify(u.settings), u.market.historyDays].join("|");
+  let result = backtestCache.get(key)?.result;
+  if (!result) {
+    const series = await u.market.backtestSeries(ctx, days);
+    result = backtestDeals(series, { settings: u.settings, budget, historyDays: u.market.historyDays, holdDays: BACKTEST_HOLD_DAYS, everyHours: 24, limit: 5 });
+    backtestCache.set(key, { at: Date.now(), result });
+    // Keep only the newest few results (one per hourly snapshot and budget).
+    while (backtestCache.size > 20) backtestCache.delete(backtestCache.keys().next().value!);
+  }
+  const r = result;
+  const s = r.summary;
+  const tz = u.preferences.timezone;
+  const fields: EmbedField[] = [];
+  const done = s.sold + s.unsold;
+  if (r.note) {
+    // Nothing to replay yet.
+  } else if (!s.trades) {
+    fields.push({ name: "📊 Results", value: `/deals would have suggested nothing on any of the ${r.runs} days. It only suggests buys that clear your ${u.settings.targetRoiBps / 100}% target return.` });
+  } else {
+    fields.push({
+      name: "📊 Results",
+      value: [
+        dots(`✅ **${s.sold}** sold`, `❌ **${s.unsold}** didn't`, s.open > 0 && `⏳ ${s.open} still open`),
+        done ? `💰 **${signed(s.profit)}** on ${gs(s.invested)} spent (${roi(s.invested > 0 ? Math.floor((s.profit * 10_000) / s.invested) : null)})` : null,
+        done ? `🎯 The bot expected ${signed(s.expectedProfit)}` : null,
+        s.medianHoursToSell !== null ? `⏱️ Typical sale after ${hoursText(s.medianHoursToSell)}${s.medianExpectedHours !== null ? ` (bot guessed ${hoursText(s.medianExpectedHours)})` : ""}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    });
+    const groups = (["high", "medium", "low"] as const).filter((c) => r.byConfidence[c].sold + r.byConfidence[c].unsold > 0);
+    if (groups.length > 1)
+      fields.push({
+        name: "🎚️ By confidence",
+        value: groups
+          .map((c) => {
+            const gr = r.byConfidence[c];
+            return dots(confidence(c), `${Math.round((gr.hitRate ?? 0) * 100)}% sold`, signed(gr.profit));
+          })
+          .join("\n"),
+      });
+    const finished = r.trades.filter((t) => t.outcome !== "open").sort((a, b) => b.profit! - a.profit!);
+    const line = (t: BacktestTrade) =>
+      dots(`${t.outcome === "sold" ? "✅" : "❌"} ${t.itemName}`, shortDay(t.at, tz), `**${signed(t.profit!)}**`, t.outcome === "sold" ? `sold in ${hoursText(t.hoursToSell!)}` : "never hit the price");
+    if (finished.length) fields.push({ name: "🏆 Best", value: clip(finished.slice(0, 3).map(line).join("\n")) });
+    const worst = finished.slice(3).filter((t) => t.profit! < 0).slice(-3).reverse();
+    if (worst.length) fields.push({ name: "💸 Worst", value: clip(worst.map(line).join("\n")) });
+  }
+  fields.push({
+    name: "ℹ️ How this works",
+    value: `Replays /deals once a day (top 5, up to ${g(budget)} each) using only the prices known that day. A deal counts as sold if the lowest price later reached its listing price within ${BACKTEST_HOLD_DAYS} days; if not, it is sold off at the last price. Live sources can't be replayed, so this checks the stored Blizzard hourly prices.`,
+  });
+  const period = r.from && r.to ? `${shortDay(r.from, tz)} to ${shortDay(r.to, tz)} · ${r.runs} day${r.runs === 1 ? "" : "s"} replayed` : null;
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        title: `🧪 /deals track record · last ${days} days`,
+        description: [r.note ? `⏳ ${r.note}` : backtestVerdict(r), period].filter(Boolean).join("\n"),
+        color: r.note || done < BACKTEST_MIN_TRADES ? COLORS.info : (s.hitRate ?? 0) >= 0.7 && s.profit > 0 ? COLORS.ok : (s.hitRate ?? 0) >= 0.5 && s.profit > 0 ? COLORS.warn : COLORS.error,
+        fields,
+        footer: dots("Past results don't guarantee future ones", marketFooter(ctx, tz)),
+      },
+    ],
+    controls: [
+      [
+        { kind: "button", id: cid("m", "deals"), label: "Deals now", emoji: "💰", style: "success" },
+        { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+      ],
+    ],
+  };
 }
 
 async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -462,7 +864,7 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
           name: `${i + 1}. ${o.crafts > 1 ? `${o.crafts}× ` : ""}${o.recipeName}`,
           value: clip(
             [
-              `📈 **${signed(o.expectedProfit ?? 0)}** (${roi(o.roiBps)}) · ${confidence(o.confidence)}`,
+              dots(profitLine(o.expectedProfit ?? 0, o.roiBps), tip(trustTip(o.confidence))),
               `${o.status === "known" ? "✅" : "❔"} ${o.profession} ${o.skillRequired} · makes ${o.outputQuantity}${o.outputName !== o.recipeName ? ` ${o.outputName}` : ""}`,
               `🧱 ${o.materials.map((m) => `${m.needed} ${m.itemName}${m.fromStock ? ` (${m.fromStock} owned)` : ""}${m.source === "vendor" ? " (vendor)" : ""}`).join(", ")}`,
               `🛒 Spend ${gs(o.cashOutlay)}${o.stockOpportunityCost ? ` + ${gs(o.stockOpportunityCost)} of your stock` : ""}`,
@@ -476,7 +878,7 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
   };
   const credit = creditsField(referenceCredits(lookup.referenceSources));
   if (credit) reply.embeds[0]!.fields = [...(reply.embeds[0]!.fields ?? []), credit];
-  return reply;
+  return withIcon(env, reply, result.opportunities[0]?.outputItemId);
 }
 
 async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -551,7 +953,7 @@ async function buy(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply>
   const quantity = reqInt(inv, "quantity");
   const unitPrice = reqMoney(inv, "price");
   const r = await env.ledger.buy(u.userId, { itemId: item.id, quantity, unitPrice }, writeMeta(inv, str(inv, "notes")));
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -561,7 +963,7 @@ async function buy(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply>
         color: COLORS.ok,
       },
     ],
-  };
+  }, item.id);
 }
 
 async function craftRecord(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -571,7 +973,7 @@ async function craftRecord(env: CommandEnv, inv: Invocation, u: UserCtx): Promis
   const items = new Map((await getItems(env.db, r.transaction.effects.items.map((i) => i.itemId))).map((i) => [i.id, i.name]));
   const consumed = r.transaction.effects.items.filter((i) => i.quantity < 0).map((i) => `${-i.quantity} ${items.get(i.itemId) ?? i.itemId}`);
   const made = r.transaction.effects.items.find((i) => i.quantity > 0)!;
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -584,7 +986,7 @@ async function craftRecord(env: CommandEnv, inv: Invocation, u: UserCtx): Promis
         color: COLORS.ok,
       },
     ],
-  };
+  }, recipe.outputItemId);
 }
 
 async function list(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -595,7 +997,7 @@ async function list(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
   const r = await env.ledger.list(u.userId, { itemId: item.id, quantity, unitPrice, deposit }, writeMeta(inv));
   const listingId = r.transaction.effects.listings[0]?.listingId;
   const gross = quantity * unitPrice;
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -609,7 +1011,7 @@ async function list(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
         color: COLORS.ok,
       },
     ],
-  };
+  }, item.id);
 }
 
 async function unlist(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -636,7 +1038,7 @@ async function sell(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
   const t = r.transaction;
   const e = t.effects;
   const refund = e.cash - e.realizedProceeds;
-  return {
+  return withIcon(env, {
     ephemeral: true,
     embeds: [
       {
@@ -651,13 +1053,14 @@ async function sell(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
         footer: `Transaction #${t.id} · /undo reverses it`,
       },
     ],
-  };
+  }, item.id);
 }
 
 async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {
   const view = await getPortfolioView(env, inv.caller.discordUserId);
   const p = view.portfolio;
   const active = view.listings.filter((l) => l.status === "active");
+  if (inv.share === "safe") return portfolioWithoutGold(view);
   return withDashboard(env, {
     ephemeral: true,
     embeds: [
@@ -737,9 +1140,59 @@ function portfolioComponents(
   rows.push([
     { kind: "button", id: cid("po"), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
-    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
+    { kind: "button", id: cid("shO"), label: "Share", emoji: "📣", style: "secondary" },
   ]);
   return rows;
+}
+
+/** A portfolio for the channel: what the player holds and how it is going, in percent, with no gold amounts. */
+function portfolioWithoutGold(view: Awaited<ReturnType<typeof getPortfolioView>>): Reply {
+  const p = view.portfolio;
+  const pctOf = (part: number, whole: number) => (whole > 0 ? roi(Math.round((part / whole) * 10_000)) : null);
+  const realized = pctOf(p.realized.pnl, p.realized.costOfGoodsSold);
+  const unrealized = pctOf(p.projected.unrealizedPnl, p.costBasis);
+  const plus = (s: string | null, n: number) => (s === null ? "nothing yet" : `**${n > 0 ? "+" : ""}${s}**`);
+  return {
+    ephemeral: false,
+    embeds: [
+      {
+        title: "📒 Portfolio",
+        description: "Gold amounts are hidden.",
+        color: COLORS.info,
+        fields: [
+          { name: "✅ Return on sales", value: plus(realized, p.realized.pnl), inline: true },
+          { name: "⏳ Holdings if sold now", value: plus(unrealized, p.projected.unrealizedPnl), inline: true },
+          {
+            name: "Holding",
+            value: p.positions.length ? clip(p.positions.map((x) => `${x.name}${x.listedQuantity ? " (on the AH)" : ""}`).join("\n")) : "Nothing yet.",
+          },
+          ...[creditsField(view.credits)].filter((f): f is EmbedField => f !== null),
+        ],
+        footer: view.market.label,
+      },
+    ],
+  };
+}
+
+/** Ask what to share from the portfolio before posting anything. */
+export function portfolioShareChoice(): Reply {
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        title: "📣 Share your portfolio",
+        description: "Everyone in the channel will see it.\n🙈 **Hide gold** shows what you hold and your returns in percent.\n💰 **Show everything** includes your cash, costs and profit.",
+        color: COLORS.info,
+      },
+    ],
+    controls: [
+      [
+        { kind: "button", id: cid("sh", "o", "h"), label: "Hide gold", emoji: "🙈", style: "primary" },
+        { kind: "button", id: cid("sh", "o", "f"), label: "Show everything", emoji: "💰", style: "secondary" },
+      ],
+    ],
+  };
 }
 
 function menu(): Reply {
@@ -758,12 +1211,14 @@ function menu(): Reply {
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
         { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
         { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
+        { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },
       ],
       [
         { kind: "button", id: cid("m", "portfolio"), label: "Portfolio", emoji: "📒", style: "secondary" },
         { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
         { kind: "button", id: cid("m", "market"), label: "Market", emoji: "📊", style: "secondary" },
         { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
+        { kind: "button", id: cid("h"), label: "Help", emoji: "❓", style: "secondary" },
       ],
     ],
   };
@@ -908,7 +1363,7 @@ async function settingsPanel(env: CommandEnv, u: UserCtx, notice?: string): Prom
 }
 
 /** Switch the user's house; start downloading its listings if there are none yet. */
-async function chooseHouse(env: CommandEnv, u: UserCtx, key: string): Promise<string> {
+export async function chooseHouse(env: CommandEnv, u: UserCtx, key: string): Promise<string> {
   const m = marketByKey(key);
   if (!m) throw new UserError(`Unknown auction house "${key}".`);
   if (m.key === u.market.descriptor.key) return `Already looking at ${m.label}.`;
@@ -941,7 +1396,7 @@ async function applyCharacter(env: CommandEnv, userId: number, c: CharacterSnaps
   });
 }
 
-async function loadCharacter(env: CommandEnv, u: UserCtx, name: string): Promise<void> {
+export async function loadCharacter(env: CommandEnv, u: UserCtx, name: string): Promise<void> {
   if (!env.characters) throw new UserError("Loading a character needs the Blizzard client (BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET in .env).");
   let c: CharacterSnapshot;
   try {
@@ -1079,8 +1534,11 @@ export interface ComponentInvocation {
 export type ComponentResult = { modal: ModalSpec } | { update: Reply };
 
 export async function handleComponent(env: CommandEnv, c: ComponentInvocation): Promise<ComponentResult> {
+  // Alert buttons also work under a DM, so they check access themselves.
+  if (isAlertComponent(c.customId)) return handleAlertComponent(env, c);
   const auth = authorize(env, c.caller);
   if (!auth.ok) return { update: errorReply(auth.reason) };
+  if (isSetupComponent(c.customId)) return handleSetupComponent(env, c);
   try {
     const u = await userCtx(env, c.caller);
     const meta = { interactionId: c.interactionId, source: "discord" as const, occurredAt: undefined, notes: "settings form" };
@@ -1142,6 +1600,12 @@ export async function handleComponent(env: CommandEnv, c: ComponentInvocation): 
 // ---------------------------------------------------------------------------
 
 export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> {
+  // Someone's very first command also offers the guided setup.
+  const firstRun = authorize(env, inv.caller).ok && !(await env.ledger.getUserByDiscordId(inv.caller.discordUserId));
+  return withNextSteps(inv.name, inv.subcommand ?? (inv.name === "settings" ? "view" : undefined), withWelcome(await executeCommand(env, inv), firstRun));
+}
+
+async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> {
   const spec = findCommand(inv.name);
   if (!spec) return errorReply(`Unknown command /${inv.name}`);
   const auth = authorize(env, inv.caller);
@@ -1149,15 +1613,21 @@ export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> 
   try {
     if (inv.name === "ping") return await ping(env);
     if (inv.name === "menu") return menu();
+    if (inv.name === "help") return typeof inv.options.command === "string" && inv.options.command ? helpCard(inv.options.command) : helpOverview();
     if (inv.name === "search") return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
+    if (inv.name === "setup") return await setupStart(env, u);
     switch (inv.name) {
       case "price":
         return await price(env, inv, u);
       case "market":
         return await market(env, u);
+      case "timing":
+        return await timing(env, inv, u);
       case "deals":
         return await deals(env, inv, u);
+      case "backtest":
+        return await backtest(env, inv, u);
       case "craft":
         return inv.subcommand === "record" ? await craftRecord(env, inv, u) : await craftOpportunities(env, inv, u);
       case "invest":
@@ -1178,6 +1648,10 @@ export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> 
         return await undo(env, inv, u);
       case "settings":
         return await settings(env, inv, u);
+      case "watch":
+        return await watchCommand(env, inv, u);
+      case "alerts":
+        return await alertsCommand(env, inv, u);
     }
     return errorReply(`/${inv.name} is not implemented`);
   } catch (err) {

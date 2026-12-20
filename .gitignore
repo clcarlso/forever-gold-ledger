@@ -4,3 +4,6 @@ node_modules
 .env
 *.zip
 *.tsbuildinfo
+backups
+.data-*
+pglite-import

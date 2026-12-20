@@ -70,6 +70,17 @@ export async function latestSnapshot(db: DbOrTx, marketId: number, exclude?: str
   return row;
 }
 
+/** The full snapshot just before `before` (to compare listings between scans). */
+export async function previousSnapshot(db: DbOrTx, marketId: number, before: Date, exclude?: string[]): Promise<SnapshotRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(sourceSnapshots)
+    .where(and(eq(sourceSnapshots.marketId, marketId), eq(sourceSnapshots.kind, "full"), lt(sourceSnapshots.observedAt, before), notFrom(exclude)))
+    .orderBy(desc(sourceSnapshots.observedAt))
+    .limit(1);
+  return row;
+}
+
 export async function getBook(db: DbOrTx, snapshotId: number, itemId: number, marketKey?: string): Promise<BookLevel[]> {
   const rows = await db
     .select()
@@ -151,4 +162,88 @@ export function marketIdentity(row: MarketRow): import("./types").MarketIdentity
     namespace: row.namespace,
     rulesetId: row.rulesetId,
   };
+}
+
+/** Full order books are kept this long; older snapshots keep only their per-item price points (history). */
+export const LISTINGS_KEEP_HOURS = 24;
+
+/**
+ * Drop the individual listings of full snapshots older than `keepHours` (never a
+ * market's newest one) and mark them "aggregate". Their per-item lowest price and
+ * supply stay for the 30-day history, so charts keep working while the database
+ * holds about a day of listings instead of 30 days (~245k rows per hour).
+ * Returns the number of snapshots stripped.
+ */
+export async function pruneOldListings(db: DbOrTx, now: Date, keepHours = LISTINGS_KEEP_HOURS): Promise<number> {
+  const cutoff = new Date(now.getTime() - keepHours * 3_600_000);
+  const old = await db
+    .select({ id: sourceSnapshots.id, marketId: sourceSnapshots.marketId })
+    .from(sourceSnapshots)
+    .where(and(eq(sourceSnapshots.kind, "full"), lt(sourceSnapshots.observedAt, cutoff)));
+  if (!old.length) return 0;
+  const keep = new Set<number>();
+  for (const marketId of new Set(old.map((o) => o.marketId))) {
+    const newest = await latestSnapshot(db, marketId);
+    if (newest) keep.add(newest.id);
+  }
+  const ids = old.map((o) => o.id).filter((id) => !keep.has(id));
+  for (const id of ids) {
+    await db.delete(marketListings).where(eq(marketListings.snapshotId, id));
+    await db.update(sourceSnapshots).set({ kind: "aggregate" }).where(eq(sourceSnapshots.id, id));
+  }
+  return ids.length;
+}
+
+/**
+ * Stored hourly prices for a backtest: only items that ever dipped well under
+ * their usual price in the window (or under the vendor price), since nothing
+ * else can become a /deals suggestion. Keeps memory small on a full market
+ * (~5k items × 720 hours). Each point carries its listing count.
+ */
+export async function getBacktestHistory(
+  db: DbOrTx,
+  marketId: number,
+  since: Date,
+  until: Date,
+  exclude?: string[],
+  opts: { minPoints?: number; dipShare?: number } = {},
+): Promise<Map<number, (PricePoint & { listingCount: number })[]>> {
+  const window = and(eq(sourceSnapshots.marketId, marketId), gte(sourceSnapshots.observedAt, since), lt(sourceSnapshots.observedAt, until), notFrom(exclude));
+  const minPrice = sql`min(${marketPrices.minUnitPriceCopper})`;
+  const candidates = await db
+    .select({ itemId: marketPrices.itemId })
+    .from(marketPrices)
+    .innerJoin(sourceSnapshots, eq(marketPrices.snapshotId, sourceSnapshots.id))
+    .leftJoin(items, eq(items.id, marketPrices.itemId))
+    .where(window)
+    .groupBy(marketPrices.itemId, items.vendorSellCopper, items.category)
+    .having(
+      and(
+        sql`coalesce(${items.category}, '') <> 'quest'`,
+        sql`count(*) >= ${opts.minPoints ?? 24}`,
+        sql`(${minPrice} < ${opts.dipShare ?? 0.85} * percentile_cont(0.9) within group (order by ${marketPrices.minUnitPriceCopper}) or ${minPrice} < coalesce(${items.vendorSellCopper}, 0))`,
+      ),
+    );
+  const ids = candidates.map((c) => c.itemId);
+  const out = new Map<number, (PricePoint & { listingCount: number })[]>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const rows = await db
+      .select({
+        itemId: marketPrices.itemId,
+        observedAt: sourceSnapshots.observedAt,
+        min: marketPrices.minUnitPriceCopper,
+        qty: marketPrices.totalQuantity,
+        listings: marketPrices.listingCount,
+      })
+      .from(marketPrices)
+      .innerJoin(sourceSnapshots, eq(marketPrices.snapshotId, sourceSnapshots.id))
+      .where(and(window, inArray(marketPrices.itemId, ids.slice(i, i + 500))))
+      .orderBy(asc(sourceSnapshots.observedAt));
+    for (const r of rows) {
+      const list = out.get(r.itemId) ?? [];
+      list.push({ observedAt: r.observedAt, minUnitPrice: r.min, totalQuantity: r.qty, listingCount: r.listings });
+      out.set(r.itemId, list);
+    }
+  }
+  return out;
 }

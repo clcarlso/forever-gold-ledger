@@ -39,6 +39,7 @@ const money = (name: string, description: string, required = true): OptionSpec =
 
 export const COMMANDS: CommandSpec[] = [
   { name: "ping", description: "Bot health and market data readiness", ephemeral: true, defer: false },
+  { name: "setup", description: "Guided setup: auction house, character, gold and watchlist", ephemeral: true, defer: false },
   { name: "menu", description: "Buttons for everything: search, deals, crafts, plan, portfolio", ephemeral: true, defer: false },
   { name: "search", description: "Find an item in a pop-up form and see its price", ephemeral: true, defer: false },
   {
@@ -48,11 +49,28 @@ export const COMMANDS: CommandSpec[] = [
     ephemeral: true,
     defer: true,
   },
+  {
+    name: "timing",
+    description: "Best hours and days to buy and to list an item (your time zone)",
+    options: [item],
+    ephemeral: true,
+    defer: true,
+  },
   { name: "market", description: "Market status, data age and top movers", ephemeral: true, defer: true },
   {
     name: "deals",
     description: "Ranked flips you can execute now within a budget",
     options: [money("budget", "Budget, e.g. 5g or 2g 50s (default: cash minus reserve)", false)],
+    ephemeral: true,
+    defer: true,
+  },
+  {
+    name: "backtest",
+    description: "How following /deals would have done over the stored price history",
+    options: [
+      money("budget", "Most to spend per deal, e.g. 100g (default: same as /deals)", false),
+      { name: "days", description: "Days of history to replay (default 30)", type: "integer", required: false, min: 2, max: 30 },
+    ],
     ephemeral: true,
     defer: true,
   },
@@ -211,7 +229,80 @@ export const COMMANDS: CommandSpec[] = [
     ephemeral: true,
     defer: false,
   },
+  {
+    name: "watch",
+    description: "Watchlist: get a DM when an item drops to your price",
+    subcommands: [
+      {
+        name: "add",
+        description: "DM me when this item is at or below a price (or change the price)",
+        options: [item, money("price", "Alert at or below this price per unit, e.g. 1s 40c")],
+      },
+      { name: "remove", description: "Stop watching an item", options: [item] },
+      { name: "list", description: "Your watchlist and alert settings", options: [] },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
+  {
+    name: "alerts",
+    description: "DM alerts: watchlist prices, flips, stop-loss and a morning digest",
+    subcommands: [
+      { name: "view", description: "Your alerts, with buttons (flip alerts on/off, test DM)", options: [] },
+      {
+        name: "flips",
+        description: "DM me when a good flip shows up",
+        options: [
+          { name: "on", description: "Turn flip alerts on or off (default on)", type: "boolean" },
+          money("min_profit", "Only flips worth at least this, e.g. 1g (default 50s)", false),
+        ],
+      },
+      {
+        name: "digest",
+        description: "A morning DM: portfolio value, watchlist moves and best flips",
+        options: [
+          { name: "on", description: "Turn the daily digest on or off (default on)", type: "boolean" },
+          { name: "hour", description: "Hour to send it, 0-23 in your time zone (default 8 = 8 AM)", type: "integer", min: 0, max: 23 },
+        ],
+      },
+      {
+        name: "stoploss",
+        description: "DM me when something I hold sells well below what I paid",
+        options: [
+          { name: "on", description: "Turn stop-loss alerts on or off (default on)", type: "boolean" },
+          { name: "drop", description: "Percent below your average cost (default 15)", type: "number", min: 1, max: 90 },
+        ],
+      },
+      {
+        name: "quiet",
+        description: "Hours with no alert DMs, in your time zone",
+        options: [
+          { name: "start", description: "Hour quiet time starts, 0-23 (e.g. 23 = 11 PM)", type: "integer", min: 0, max: 23 },
+          { name: "end", description: "Hour quiet time ends, 0-23 (e.g. 7 = 7 AM)", type: "integer", min: 0, max: 23 },
+          { name: "off", description: "Remove quiet hours", type: "boolean" },
+        ],
+      },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
 ];
+
+// /help lists every command; craft's two subcommands get their own cards.
+COMMANDS.splice(2, 0, {
+  name: "help",
+  description: "Examples for every command, with a Try it button",
+  options: [
+    {
+      name: "command",
+      description: "Jump to one command's card",
+      type: "string",
+      choices: COMMANDS.flatMap((c) => (c.name === "craft" ? (c.subcommands ?? []).map((s) => `craft ${s.name}`) : [c.name])).map((k) => ({ name: `/${k}`, value: k })),
+    },
+  ],
+  ephemeral: true,
+  defer: false,
+});
 
 export function findCommand(name: string): CommandSpec | undefined {
   return COMMANDS.find((c) => c.name === name);

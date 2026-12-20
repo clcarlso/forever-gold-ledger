@@ -52,5 +52,5 @@ export async function undoLatest(form: FormData) {
     message = err instanceof Error ? err.message : "Failed.";
   }
   revalidatePath("/");
-  redirect(`/activity?msg=${encodeURIComponent(message)}`);
+  redirect(`/ledger?msg=${encodeURIComponent(message)}`);
 }

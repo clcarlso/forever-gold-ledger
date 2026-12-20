@@ -1,57 +1,98 @@
-# Local stack: Postgres + migrations + Discord bot + market worker + dashboard.
-#   cp .env.example .env   (fill in Discord values; keep MARKET_PROVIDER=fixture until a provider is approved)
-#   docker compose up --build
+# Always-on stack: Postgres + migrations + Discord bot + hourly market worker + nightly backups.
+#   cp .env.example .env     (fill in the Discord values and POSTGRES_PASSWORD)
+#   docker compose up -d --build
+# Every service restarts by itself after a crash or a reboot (as long as Docker starts).
+# The web dashboard is optional: docker compose --profile dashboard up -d
+# See HOSTING.md for the full setup on an always-on PC or a small server.
+
+x-app: &app
+  build: .
+  image: forever-gold-ledger:latest
+  env_file: .env
+  init: true
+  restart: unless-stopped
+  logging: &logs
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-db-url: &dburl
+  DATABASE_URL: postgres://fgl:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/fgl
+
 services:
   db:
     image: postgres:16
     environment:
       POSTGRES_USER: fgl
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fgl-local-only}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: fgl
     volumes: [pgdata:/var/lib/postgresql/data]
+    # Only this computer can reach it (for `pnpm db:copy` and admin tools); never the internet.
     ports: ["127.0.0.1:5432:5432"]
+    restart: unless-stopped
+    logging: *logs
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U fgl"]
       interval: 5s
       retries: 10
 
+  # Applies migrations and loads the item catalog on first start, then exits.
   migrate:
-    build: .
+    <<: *app
     command: ["pnpm", "db:seed"]
-    env_file: .env
-    environment: &dburl
-      DATABASE_URL: postgres://fgl:${POSTGRES_PASSWORD:-fgl-local-only}@db:5432/fgl
+    environment: *dburl
+    restart: "no"
     depends_on:
       db: { condition: service_healthy }
 
   bot:
-    build: .
+    <<: *app
     command: ["pnpm", "bot"]
-    env_file: .env
-    environment: *dburl
-    restart: unless-stopped
+    environment:
+      <<: *dburl
+      # The worker service owns the hourly download with Postgres.
+      MARKET_INGEST_IN_BOT: "off"
     depends_on:
       migrate: { condition: service_completed_successfully }
 
   worker:
-    build: .
+    <<: *app
     command: ["pnpm", "worker"]
-    env_file: .env
     environment: *dburl
-    restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  # Nightly pg_dump into ./backups, keeping the newest 14.
+  backup:
+    image: postgres:16
+    environment:
+      PGHOST: db
+      PGUSER: fgl
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      PGDATABASE: fgl
+    volumes: ["./backups:/backups"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/fgl-$$(date +%Y%m%d-%H%M).dump
+          pg_dump -Fc -f "$$f.tmp" && mv "$$f.tmp" "$$f" && echo "backup $$f"
+          ls -1t /backups/fgl-*.dump 2>/dev/null | tail -n +15 | xargs -r rm --
+          sleep 86400
+        done
+    restart: unless-stopped
+    logging: *logs
+    depends_on:
+      db: { condition: service_healthy }
+
   web:
-    build: .
+    <<: *app
+    profiles: [dashboard]
     command: ["node", "apps/web/.next/standalone/apps/web/server.js"]
-    env_file: .env
     environment:
       <<: *dburl
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
     ports: ["127.0.0.1:3000:3000"]
-    restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
 

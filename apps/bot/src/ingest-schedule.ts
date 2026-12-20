@@ -1,21 +1,26 @@
 /**
- * Hourly snapshot ingest + TTL purge, shared by `pnpm worker` and the bot.
+ * Hourly snapshot ingest + TTL purge (and listings older than a day pruned to price points), shared by `pnpm worker` and the bot.
  * Runs once at start, then at :05 past every hour.
  */
 import { DEFAULT_TIMEZONE, formatLocal, nextLocalTime, type AppEnv } from "@fgl/core";
 import type { Db } from "@fgl/db";
-import { purgeExpiredSnapshots, selectedMarkets, type MarketService } from "@fgl/market";
+import { pruneOldListings, purgeExpiredSnapshots, selectedMarkets, type MarketService } from "@fgl/market";
 import { log } from "./log";
 
+/** Runs after each hourly download, e.g. the alert check. Its errors are logged, never thrown. */
+export type AfterIngest = () => Promise<void>;
+
 /** Download every auction house someone has picked in /settings (plus the default), then purge expired rows. */
-export async function ingestTick(market: MarketService, db: Db): Promise<void> {
+export async function ingestTick(market: MarketService, db: Db, afterIngest?: AfterIngest): Promise<void> {
   const now = new Date();
   for (const m of await selectedMarkets(db, market.descriptor)) {
     const result = await market.forMarket(m).refresh(now);
     log(result.error ? "warn" : "info", "ingest", { market: m.key, ...result });
   }
   const purged = await purgeExpiredSnapshots(db, now);
-  log("info", "purge", { purged });
+  const pruned = await pruneOldListings(db, now);
+  log("info", "purge", { purged, listingsPruned: pruned });
+  if (afterIngest) await afterIngest().catch((err) => log("error", "after ingest failed", { error: String(err) }));
 }
 
 /** Download one house now (a user just switched to a house with no listings yet). */
@@ -25,10 +30,10 @@ export async function ingestOne(market: MarketService): Promise<void> {
 }
 
 /** Start the hourly schedule (after one run now). Returns a stop function. */
-export function startHourlyIngest(market: MarketService, db: Db): () => void {
+export function startHourlyIngest(market: MarketService, db: Db, afterIngest?: AfterIngest): () => void {
   let timer: NodeJS.Timeout | null = null;
   let stopped = false;
-  const run = () => ingestTick(market, db).catch((err) => log("error", "ingest failed", { error: String(err) }));
+  const run = () => ingestTick(market, db, afterIngest).catch((err) => log("error", "ingest failed", { error: String(err) }));
   const schedule = () => {
     if (stopped) return;
     const now = new Date();

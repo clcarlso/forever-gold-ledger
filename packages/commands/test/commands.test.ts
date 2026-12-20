@@ -43,7 +43,7 @@ const failed = (r: Reply) => r.embeds[0]?.title === "Couldn't do that";
 describe("command coverage", () => {
   it("defines every P0 command", () => {
     const names = COMMANDS.map((c) => c.name).sort();
-    expect(names).toEqual(["buy", "craft", "deals", "invest", "list", "market", "menu", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "undo", "unlist"]);
+    expect(names).toEqual(["alerts", "backtest", "buy", "craft", "deals", "help", "invest", "list", "market", "menu", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "setup", "timing", "undo", "unlist", "watch"]);
     for (const c of COMMANDS) expect(c.ephemeral).toBe(true);
   });
 });
@@ -76,6 +76,33 @@ describe("market commands", () => {
     expect(r.ephemeral).toBe(true);
   });
 
+  it("/price says whether the price is cheap against stored history and attaches a chart", async () => {
+    const r = await execute(env, inv("price", { item: "Copper Bar", quantity: 55 }));
+    const t = text(r);
+    expect(t).toMatch(/Very cheap right now\*\*: \d+% under the 2-day median/);
+    expect(t).toContain("Only 1 at 90c.");
+    expect(t).toMatch(/📈 Last 2 days\nNormal \*\*1s 86c\*\* · usual/);
+    expect(t).toMatch(/📊 Signals\n⏳ \*\*No signal yet\*\*: Needs 4 days of hourly prices/);
+    expect(r.embeds[0]!.image).toBe("price-trend.png");
+    const png = r.files?.find((f) => f.name === "price-trend.png")?.data;
+    expect(png?.subarray(1, 4).toString()).toBe("PNG");
+  });
+
+  it("/timing says what it still needs while history is short", async () => {
+    const t = text(await execute(env, inv("timing", { item: "Copper Bar" })));
+    expect(t).toMatch(/⏰ Best times: Copper Bar/);
+    expect(t).toMatch(/Still learning: hours need 5 days of prices/);
+    expect(t).toMatch(/Times in America\/Chicago/);
+  });
+
+  it("/price shows order-book depth, spread and competition", async () => {
+    const t = text(await execute(env, inv("price", { item: "Copper Bar", quantity: 1 })));
+    expect(t).toMatch(/-- 📚 Order book\n` *90c` ▰/);
+    expect(t).toContain("🧱 Wall of 200 at 1s 89c");
+    expect(t).toMatch(/-- ↔️ Spread\n🟢 \*\*Wide\*\*: cheapest 90c is 52% under typical 1s 86c/);
+    expect(t).toMatch(/-- ⚔️ Competition\n🟢 \*\*Quiet\*\*/);
+  });
+
   it("/price asks for a choice on ambiguous names", async () => {
     expect(text(await execute(env, inv("price", { item: "bar" })))).toMatch(/items match "bar"[\s\S]*\[menu: Choose an item\] Bronze Bar/);
   });
@@ -84,6 +111,10 @@ describe("market commands", () => {
     const deals = text(await execute(env, inv("deals", { budget: "10g" })));
     expect(deals).toMatch(/Iron Bar/);
     expect(deals).toMatch(/Buy \*\*\d+\*\* at ≤/);
+    // Plain-language tips replace percentages and confidence labels.
+    expect(deals).toMatch(/Sells fast|Sells in a day or two|Takes a few days|Slow seller|Instant sale/);
+    expect(deals).toMatch(/Safe bet|Decent bet|Risky|Sure thing/);
+    expect(deals).not.toMatch(/\d%\)|🟢 high|🟡 medium|🔴 low/);
     const crafts = text(await execute(env, inv("craft", {}, { sub: "opportunities" })));
     expect(crafts).toMatch(/known|eligible/);
     const plan = text(await execute(env, inv("invest", {})));

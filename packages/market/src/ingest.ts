@@ -5,6 +5,7 @@ import type { AggregatePoint, NormalizedSnapshot } from "./types";
 import { MarketValidationError } from "./types";
 import { PROVIDER_POLICIES, storeLimitSeconds, type ProviderId } from "./providers/policy";
 import type { FixtureData } from "./fixture";
+import { recordSalesEstimate, type SalesEstimateResult } from "./sales";
 
 export interface IngestResult {
   status: "ingested" | "duplicate";
@@ -12,6 +13,8 @@ export interface IngestResult {
   listings: number;
   items: number;
   skipped: number;
+  /** Estimated sales since the previous snapshot (see sales.ts). */
+  sales?: SalesEstimateResult;
 }
 
 /** Reject a snapshot that is not for exactly this market (never mix rulesets, factions or houses). */
@@ -48,7 +51,15 @@ export function retentionDays(provider: string, requestedDays: number): number {
 export async function ingestSnapshot(db: Db, market: MarketRow, snapshot: NormalizedSnapshot, ttlDays: number): Promise<IngestResult> {
   validateSnapshotMarket(snapshot, market);
   ttlDays = retentionDays(snapshot.provider, ttlDays);
-  return db.transaction(async (tx) => {
+  // Deduplicate listings by auction id; reject impossible quantities.
+  const seen = new Set<string>();
+  const valid = snapshot.listings.filter((l) => {
+    if (seen.has(l.auctionId) || !(l.quantity > 0) || !Number.isSafeInteger(l.quantity)) return false;
+    if (l.unitPrice !== null && !(Number.isSafeInteger(l.unitPrice) && l.unitPrice > 0)) return false;
+    seen.add(l.auctionId);
+    return true;
+  });
+  const result: IngestResult = await db.transaction(async (tx) => {
     const inserted = await tx
       .insert(sourceSnapshots)
       .values({
@@ -66,14 +77,6 @@ export async function ingestSnapshot(db: Db, market: MarketRow, snapshot: Normal
     const snapshotId = inserted[0]?.id;
     if (snapshotId === undefined) return { status: "duplicate", snapshotId: null, listings: 0, items: 0, skipped: 0 };
 
-    // Deduplicate listings by auction id; reject impossible quantities.
-    const seen = new Set<string>();
-    const valid = snapshot.listings.filter((l) => {
-      if (seen.has(l.auctionId) || !(l.quantity > 0) || !Number.isSafeInteger(l.quantity)) return false;
-      if (l.unitPrice !== null && !(Number.isSafeInteger(l.unitPrice) && l.unitPrice > 0)) return false;
-      seen.add(l.auctionId);
-      return true;
-    });
     for (let i = 0; i < valid.length; i += CHUNK) {
       await tx.insert(marketListings).values(
         valid.slice(i, i + CHUNK).map((l) => ({
@@ -101,6 +104,15 @@ export async function ingestSnapshot(db: Db, market: MarketRow, snapshot: Normal
     for (let i = 0; i < priceRows.length; i += CHUNK) await tx.insert(marketPrices).values(priceRows.slice(i, i + CHUNK));
     return { status: "ingested", snapshotId, listings: valid.length, items: agg.size, skipped: snapshot.listings.length - valid.length };
   });
+  // Estimated sales against the previous snapshot. Separate from the price data so a failure never loses it.
+  if (result.status === "ingested" && result.snapshotId !== null) {
+    try {
+      result.sales = await recordSalesEstimate(db, result.snapshotId, valid);
+    } catch (err) {
+      result.sales = { items: 0, sold: 0, skipped: `error: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+  return result;
 }
 
 /** Store aggregate-only history points (one snapshot per observation time), idempotently. */
