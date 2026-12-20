@@ -41,6 +41,7 @@ import { trendPng } from "./chart";
 import { timingPng } from "./timing-chart";
 import { depthFields } from "./depth-render";
 import { helpCard, helpOverview } from "./help";
+import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 import { dealTips, profitLine, tip } from "./render";
 
@@ -1210,6 +1211,7 @@ function menu(): Reply {
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
         { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
         { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
+        { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },
       ],
       [
         { kind: "button", id: cid("m", "portfolio"), label: "Portfolio", emoji: "📒", style: "secondary" },
@@ -1361,7 +1363,7 @@ async function settingsPanel(env: CommandEnv, u: UserCtx, notice?: string): Prom
 }
 
 /** Switch the user's house; start downloading its listings if there are none yet. */
-async function chooseHouse(env: CommandEnv, u: UserCtx, key: string): Promise<string> {
+export async function chooseHouse(env: CommandEnv, u: UserCtx, key: string): Promise<string> {
   const m = marketByKey(key);
   if (!m) throw new UserError(`Unknown auction house "${key}".`);
   if (m.key === u.market.descriptor.key) return `Already looking at ${m.label}.`;
@@ -1394,7 +1396,7 @@ async function applyCharacter(env: CommandEnv, userId: number, c: CharacterSnaps
   });
 }
 
-async function loadCharacter(env: CommandEnv, u: UserCtx, name: string): Promise<void> {
+export async function loadCharacter(env: CommandEnv, u: UserCtx, name: string): Promise<void> {
   if (!env.characters) throw new UserError("Loading a character needs the Blizzard client (BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET in .env).");
   let c: CharacterSnapshot;
   try {
@@ -1536,6 +1538,7 @@ export async function handleComponent(env: CommandEnv, c: ComponentInvocation): 
   if (isAlertComponent(c.customId)) return handleAlertComponent(env, c);
   const auth = authorize(env, c.caller);
   if (!auth.ok) return { update: errorReply(auth.reason) };
+  if (isSetupComponent(c.customId)) return handleSetupComponent(env, c);
   try {
     const u = await userCtx(env, c.caller);
     const meta = { interactionId: c.interactionId, source: "discord" as const, occurredAt: undefined, notes: "settings form" };
@@ -1597,7 +1600,9 @@ export async function handleComponent(env: CommandEnv, c: ComponentInvocation): 
 // ---------------------------------------------------------------------------
 
 export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> {
-  return withNextSteps(inv.name, inv.subcommand ?? (inv.name === "settings" ? "view" : undefined), await executeCommand(env, inv));
+  // Someone's very first command also offers the guided setup.
+  const firstRun = authorize(env, inv.caller).ok && !(await env.ledger.getUserByDiscordId(inv.caller.discordUserId));
+  return withNextSteps(inv.name, inv.subcommand ?? (inv.name === "settings" ? "view" : undefined), withWelcome(await executeCommand(env, inv), firstRun));
 }
 
 async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> {
@@ -1611,6 +1616,7 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
     if (inv.name === "help") return typeof inv.options.command === "string" && inv.options.command ? helpCard(inv.options.command) : helpOverview();
     if (inv.name === "search") return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
+    if (inv.name === "setup") return await setupStart(env, u);
     switch (inv.name) {
       case "price":
         return await price(env, inv, u);

@@ -24,6 +24,7 @@ export interface HelpEntry {
 }
 
 export const HELP: HelpEntry[] = [
+  { key: "setup", emoji: "🚀", group: "Start", summary: "A 1-minute guided setup: house, character, gold and a watchlist.", example: "/setup", exampleMeans: "Walks you through setup, one step at a time.", tryIt: { id: cid("m", "setup"), label: "Start setup" } },
   { key: "menu", emoji: "🧭", group: "Start", summary: "Buttons for everything, no typing.", example: "/menu", exampleMeans: "Opens the button menu.", tryIt: { id: cid("m", "menu"), label: "Open menu" } },
   { key: "ping", emoji: "🏓", group: "Start", summary: "Is the bot up, and how fresh are prices?", example: "/ping", exampleMeans: "Shows bot health and data age.", tryIt: { id: cid("m", "ping"), label: "Ping" } },
   { key: "search", emoji: "🔎", group: "Prices", summary: "Find an item in a pop-up form and see its price.", example: "/search", exampleMeans: "Type “copper bar”, pick it, see the price.", tryIt: { id: cid("s"), label: "Search" } },

@@ -59,6 +59,7 @@ All replies are ephemeral (only you see them); price, deals and portfolio replie
 
 | Command | Does |
 | --- | --- |
+| `/setup` | Guided first-run setup: auction house, character, gold, two watchlist items (one card per step, each skippable) |
 | `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
 | `/help [command]` | One example per command, a pick list for each command's card, and a Try it button that runs it (or opens the form for it) |
 | `/search` | Pop-up form: type an item name (and quantity), pick from the matches, see its price |
@@ -96,6 +97,7 @@ After each hourly market download (in the bot with PGlite, or in `pnpm worker` w
 
 Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns new commands (`/menu`, `/search`, `/help`, `/watch`, `/alerts`, `/timing`, `/backtest`).
 
+- **First-run setup**: someone's very first command also shows a 👋 welcome card with 🚀 Start setup (also on `/menu` and as `/setup`). Four short steps: pick the house from a menu, link the character (form), type your gold (form, recorded like `/settings cash`, so `/undo` reverses it), and name up to two items to watch with the most you'd pay (blank = 10% under today's cheapest). Watched items are the same price alerts `/watch` uses. Run `pnpm bot:register` once so Discord learns `/setup`.
 - **Every reply** ends with a row of "what next" buttons (for example, after /sell: Profit, Portfolio, Deals, Menu). They are set in one place, `packages/commands/src/next-steps.ts`.
 - **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
 - **Several items match**: a pick list instead of an error.
