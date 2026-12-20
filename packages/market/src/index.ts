@@ -10,3 +10,4 @@ export * from "./observation";
 export * from "./providers";
 export * from "./catalog";
 export * from "./character";
+export * from "./item-media";

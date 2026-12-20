@@ -13,6 +13,8 @@ export interface Embed {
   fields?: EmbedField[];
   footer?: string;
   color?: number;
+  /** Image URL shown at the top right (item icons). */
+  thumbnail?: string;
 }
 /** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
 export type Control =

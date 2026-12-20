@@ -47,6 +47,8 @@ export const envSchema = z.object({
   /** Character profiles (/settings character): realmless first-surname routes on WoW: Forever. */
   BLIZZARD_PROFILE_NAMESPACE: z.string().default("profile-forever-us"),
   BLIZZARD_LOCALE: z.string().default("en_US"),
+  /** Item icons: static namespaces tried in order (Forever's isn't documented; item ids and icons match Classic). "none" = no icons. */
+  BLIZZARD_MEDIA_NAMESPACES: z.string().default("static-forever-us,static-classic1x-us,static-classic-us"),
 
   /**
    * Live providers queried on demand (never stored), comma-separated:
