@@ -78,7 +78,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 
 ### Buttons, menus and forms
 
-Replies carry buttons so most things need no typing. Run `pnpm bot:register` once after updating so Discord learns `/menu` and `/search`.
+Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns `/menu` and `/search`.
 
 - **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
 - **Several items match**: a pick list instead of an error.
