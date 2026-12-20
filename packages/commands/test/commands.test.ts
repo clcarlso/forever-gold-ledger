@@ -43,7 +43,7 @@ const failed = (r: Reply) => r.embeds[0]?.title === "Couldn't do that";
 describe("command coverage", () => {
   it("defines every P0 command", () => {
     const names = COMMANDS.map((c) => c.name).sort();
-    expect(names).toEqual(["buy", "craft", "deals", "invest", "list", "market", "ping", "portfolio", "price", "profit", "sell", "settings", "undo", "unlist"]);
+    expect(names).toEqual(["buy", "craft", "deals", "invest", "list", "market", "menu", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "undo", "unlist"]);
     for (const c of COMMANDS) expect(c.ephemeral).toBe(true);
   });
 });
@@ -77,7 +77,7 @@ describe("market commands", () => {
   });
 
   it("/price asks for a choice on ambiguous names", async () => {
-    expect(text(await execute(env, inv("price", { item: "bar" })))).toMatch(/matches several items/);
+    expect(text(await execute(env, inv("price", { item: "bar" })))).toMatch(/items match "bar"[\s\S]*\[menu: Choose an item\] Bronze Bar/);
   });
 
   it("/deals, /craft opportunities and /invest give recommendations on fresh data", async () => {

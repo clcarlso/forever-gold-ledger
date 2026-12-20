@@ -14,11 +14,51 @@ export interface Embed {
   footer?: string;
   color?: number;
 }
+export interface Button {
+  kind: "button";
+  /** Interaction id (see interactions.ts). */
+  id: string;
+  label: string;
+  emoji?: string;
+  style?: "primary" | "secondary" | "success" | "danger";
+}
+export interface SelectOption {
+  label: string;
+  value: string;
+  description?: string;
+  emoji?: string;
+}
+export interface Select {
+  kind: "select";
+  id: string;
+  placeholder: string;
+  options: SelectOption[];
+}
+/** One row: up to five buttons, or one select menu. */
+export type ComponentRow = Button[] | [Select];
+
+export interface ModalInput {
+  id: string;
+  label: string;
+  value?: string;
+  placeholder?: string;
+  required?: boolean;
+}
+/** A pop-up form. A reply that carries one shows only the form. */
+export interface Modal {
+  id: string;
+  title: string;
+  inputs: ModalInput[];
+}
+
 export interface Reply {
   ephemeral: boolean;
   content?: string;
   embeds: Embed[];
   links?: { label: string; url: string }[];
+  /** Buttons and select menus under the embeds (Discord allows five rows with link buttons). */
+  components?: ComponentRow[];
+  modal?: Modal;
 }
 
 export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };
@@ -84,12 +124,22 @@ export function errorReply(message: string): Reply {
 /** Plain-text rendering, used by the CLI harness and logs. */
 export function renderText(reply: Reply): string {
   const out: string[] = [];
+  if (reply.modal) {
+    out.push(`[form: ${reply.modal.title}]`);
+    for (const i of reply.modal.inputs) out.push(`  ${i.label}${i.value ? ` = ${i.value}` : ""}`);
+    return out.join("\n");
+  }
   if (reply.content) out.push(reply.content);
   for (const e of reply.embeds) {
     out.push(`== ${e.title} ==`);
     if (e.description) out.push(e.description);
     for (const f of e.fields ?? []) out.push(`-- ${f.name}\n${f.value}`);
     if (e.footer) out.push(`[${e.footer}]`);
+  }
+  for (const row of reply.components ?? []) {
+    const first = row[0];
+    if (first?.kind === "select") out.push(`[menu: ${first.placeholder}] ${first.options.map((o) => o.label).join(" | ")}`);
+    else out.push((row as Button[]).map((b) => `[${b.emoji ? `${b.emoji} ` : ""}${b.label}]`).join(" "));
   }
   for (const l of reply.links ?? []) out.push(`${l.label}: ${l.url}`);
   out.push(reply.ephemeral ? "(only visible to you)" : "(visible to the channel)");

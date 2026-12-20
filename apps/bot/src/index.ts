@@ -5,7 +5,8 @@
  */
 import { Client, Events, GatewayIntentBits, type Interaction } from "discord.js";
 import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand } from "@fgl/commands";
-import { EPHEMERAL, invocationFromInteraction, toDiscordReply } from "./discord";
+import { handleComponent } from "./components";
+import { EPHEMERAL, invocationFromInteraction, toDiscordModal, toDiscordReply } from "./discord";
 import { ingestInBot, startHourlyIngest } from "./ingest-schedule";
 import { log } from "./log";
 
@@ -63,12 +64,14 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
       if (!kind) return interaction.respond([]);
       return interaction.respond(await autocomplete(commandEnv, kind, String(focused.value)));
     }
+    if (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) return await handleComponent(commandEnv, interaction);
     if (!interaction.isChatInputCommand()) return;
     const spec = findCommand(interaction.commandName);
     const ephemeral = spec?.ephemeral ?? true;
     const started = Date.now();
     if (spec?.defer) await interaction.deferReply({ flags: ephemeral ? EPHEMERAL : undefined });
     const reply = await execute(commandEnv, invocationFromInteraction(interaction));
+    if (reply.modal && !interaction.deferred) return await interaction.showModal(toDiscordModal(reply.modal));
     const payload = toDiscordReply(reply);
     if (interaction.deferred) await interaction.editReply(payload);
     else await interaction.reply({ ...payload, content: payload.content ?? undefined, flags: reply.ephemeral ? EPHEMERAL : undefined });

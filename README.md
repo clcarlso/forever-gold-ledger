@@ -59,6 +59,8 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 
 | Command | Does |
 | --- | --- |
+| `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
+| `/search` | Pop-up form: type an item name (and quantity), pick from the matches, see its price |
 | `/ping` | Database, provider and data freshness |
 | `/price item quantity` | Walks the book for the exact quantity; shows history, supply and data age |
 | `/market` | House, data age, top movers, data gaps |
@@ -73,6 +75,17 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/portfolio`, `/profit [days]` | Cash, positions, listings, realized P&L and clearly labelled projections |
 | `/undo [transaction]` | Audited correction; blocked when later transactions depend on the same stock |
 | `/settings view|set|cash|learn` | Reserve, caps, ROI, AH cut, time zone, skills, tracked cash, known recipes |
+
+### Buttons, menus and forms
+
+Replies carry buttons so most things need no typing. Run `pnpm bot:register` once after updating so Discord learns `/menu` and `/search`.
+
+- **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
+- **Several items match**: a pick list instead of an error.
+- **/deals**: "Bought one? Record it…" menu opens a purchase form prefilled from the deal; 🔄 Refresh; 💰 Change budget (form).
+- **/portfolio**: "Sold something?" and "Put something up?" menus open sale and listing forms; 🔄 Refresh; 📈 Profit.
+
+Every form submission is recorded once (the interaction id is the idempotency key), and buttons only open read-only views; anything that records a trade goes through a form you submit. Button ids carry everything they need (`packages/commands/src/ids.ts`), so old buttons keep working after a restart.
 
 ## Accounting rules
 

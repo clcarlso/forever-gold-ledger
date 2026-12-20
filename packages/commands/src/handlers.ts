@@ -16,6 +16,8 @@ import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type
 import { countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
+import { cid } from "./ids";
+import { searchForm } from "./interactions";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Embed, type EmbedField, type Reply } from "./render";
 
 export interface Caller {
@@ -206,10 +208,29 @@ async function ping(env: CommandEnv): Promise<Reply> {
   };
 }
 
+/** Several items match: let the player pick one from a menu instead of retyping. */
+async function itemPicker(env: CommandEnv, query: string, qty: number): Promise<Reply> {
+  const rows = await searchItems(env.db, query, 25);
+  return {
+    ephemeral: true,
+    embeds: [{ title: `🔎 ${rows.length}${rows.length === 25 ? "+" : ""} items match "${clip(query, 60)}"`, description: "Pick one below, or search again with more of the name.", color: COLORS.info }],
+    components: [
+      [{ kind: "select", id: cid("pk", qty), placeholder: "Choose an item", options: rows.map((r) => ({ label: clip(r.name, 100), value: String(r.id), description: `Item ${r.id}` })) }],
+      [{ kind: "button", id: cid("s"), label: "Search again", emoji: "🔎" }],
+    ],
+  };
+}
+
 async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
-  const item = await itemOrExplain(env, reqStr(inv, "item"));
+  const query = reqStr(inv, "item");
   const qty = int(inv, "quantity") ?? 1;
   if (qty <= 0) throw new UserError("quantity must be at least 1");
+  const found = await resolveItem(env.db, query);
+  if (found.kind === "not-found") {
+    return { ...errorReply(`No item matches "${query}".`), components: [[{ kind: "button", id: cid("s"), label: "Search again", emoji: "🔎" }]] };
+  }
+  if (found.kind === "ambiguous") return itemPicker(env, query, qty);
+  const item = found.item;
   const ctx = await env.market.context(env.now());
   const { quote, view } = await env.market.quote(ctx, item.id, qty);
   // Without stored listings there is no book to walk: say so instead of showing an empty book.
@@ -278,6 +299,14 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         fields,
         footer: `Item ${item.id} · ${marketFooter(ctx, u.preferences.timezone)}`,
       },
+    ],
+    components: [
+      [
+        { kind: "button", id: cid("pr", item.id, qty), label: "Refresh", emoji: "🔄" },
+        { kind: "button", id: cid("pq", item.id, qty), label: "Quantity", emoji: "🔢" },
+        { kind: "button", id: cid("b", item.id, qty, quote.averageUnitPrice ?? quote.lowestUnitPrice ?? undefined), label: "I bought it", emoji: "🛒", style: "success" },
+        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎" },
+      ],
     ],
   };
 }
@@ -372,7 +401,27 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   };
   const credit = creditsField(referenceCredits(lookup.referenceSources));
   if (credit) embed.fields = [...(embed.fields ?? []), credit];
-  return withDashboard(env, { ephemeral: true, embeds: [embed] });
+  const budgetArg = money(inv, "budget");
+  const components: Reply["components"] = [];
+  if (result.deals.length)
+    components.push([
+      {
+        kind: "select",
+        id: cid("db"),
+        placeholder: "🛒 Bought one? Record it…",
+        options: result.deals.map((d, i) => ({
+          label: clip(`${i + 1}. ${d.itemName}`, 100),
+          value: `${d.itemId}:${d.buyQuantity}:${d.averageUnitCost}`,
+          description: clip(`${d.buyQuantity} at ≤ ${g(d.maxUnitPrice)} · ${signed(d.expectedProfit)}`, 100),
+        })),
+      },
+    ]);
+  components.push([
+    { kind: "button", id: cid("dr", budgetArg), label: "Refresh", emoji: "🔄" },
+    { kind: "button", id: cid("dB"), label: "Change budget", emoji: "💰" },
+    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭" },
+  ]);
+  return withDashboard(env, { ephemeral: true, embeds: [embed], components });
 }
 
 async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -640,7 +689,72 @@ async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {
         footer: `${view.market.label} · ${view.market.source} · prices from ${view.market.snapshotAt ?? "no snapshot"}${view.market.freshness.ageMs !== null ? `, ${formatAge(view.market.freshness.ageMs)} old` : ""}${view.market.freshness.status === "fresh" ? "" : ` (${view.market.freshness.status})`}`,
       },
     ],
+    components: portfolioComponents(p.positions, active),
   });
+}
+
+function portfolioComponents(
+  positions: { itemId: number; name: string; quantity: number; listedQuantity: number }[],
+  active: { itemId: number; quantity: number; unitPriceCopper: number }[],
+): Reply["components"] {
+  const rows: NonNullable<Reply["components"]> = [];
+  const held = positions.filter((x) => x.quantity > 0).slice(0, 25);
+  if (held.length) {
+    rows.push([
+      {
+        kind: "select",
+        id: cid("sp"),
+        placeholder: "💸 Sold something? Record it…",
+        options: held.map((x) => {
+          const listing = active.find((l) => l.itemId === x.itemId);
+          return { label: clip(x.name, 100), value: `${x.itemId}:${listing?.quantity ?? x.quantity}:${listing?.unitPriceCopper ?? 0}`, description: `${x.quantity} held${x.listedQuantity ? `, ${x.listedQuantity} listed` : ""}` };
+        }),
+      },
+    ]);
+    const unlisted = held.filter((x) => x.quantity > x.listedQuantity);
+    if (unlisted.length)
+      rows.push([
+        {
+          kind: "select",
+          id: cid("lp"),
+          placeholder: "🏷️ Put something up? Record the listing…",
+          options: unlisted.map((x) => ({ label: clip(x.name, 100), value: `${x.itemId}:${x.quantity - x.listedQuantity}:0`, description: `${x.quantity - x.listedQuantity} not listed` })),
+        },
+      ]);
+  }
+  rows.push([
+    { kind: "button", id: cid("po"), label: "Refresh", emoji: "🔄" },
+    { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈" },
+    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭" },
+  ]);
+  return rows;
+}
+
+function menu(): Reply {
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        title: "🧭 Forever Gold Ledger",
+        description: "What do you want to do?\n🔎 **Search** an item's price · 💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 📒 **Portfolio** and 📈 **Profit** for what you hold and made.",
+        color: COLORS.info,
+      },
+    ],
+    components: [
+      [
+        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "primary" },
+        { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
+        { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨" },
+        { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭" },
+      ],
+      [
+        { kind: "button", id: cid("m", "portfolio"), label: "Portfolio", emoji: "📒" },
+        { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈" },
+        { kind: "button", id: cid("m", "market"), label: "Market", emoji: "📊" },
+        { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️" },
+      ],
+    ],
+  };
 }
 
 async function profit(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -788,6 +902,8 @@ export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> 
   if (!auth.ok) return errorReply(auth.reason);
   try {
     if (inv.name === "ping") return await ping(env);
+    if (inv.name === "menu") return menu();
+    if (inv.name === "search") return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
     switch (inv.name) {
       case "price":

@@ -6,13 +6,17 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ModalBuilder,
   SlashCommandBuilder,
+  StringSelectMenuBuilder,
+  TextInputBuilder,
+  TextInputStyle,
   SlashCommandSubcommandBuilder,
   type ChatInputCommandInteraction,
   type InteractionEditReplyOptions,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from "discord.js";
-import { COMMANDS, type CommandSpec, type Invocation, type OptionSpec, type Reply } from "@fgl/commands";
+import { COMMANDS, type CommandSpec, type Button, type ComponentRow, type Invocation, type Modal, type OptionSpec, type Reply } from "@fgl/commands";
 
 type OptionHost = SlashCommandBuilder | SlashCommandSubcommandBuilder;
 
@@ -96,10 +100,55 @@ export function toDiscordReply(reply: Reply): InteractionEditReplyOptions {
     if (e.footer) eb.setFooter({ text: e.footer.slice(0, 2048) });
     return eb;
   });
-  const components = reply.links?.length
-    ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...reply.links.slice(0, 5).map((l) => new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(l.label).setURL(l.url)))]
-    : [];
+  const rows = (reply.components ?? []).map(toActionRow);
+  if (reply.links?.length) {
+    rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...reply.links.slice(0, 5).map((l) => new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(l.label).setURL(l.url))));
+  }
+  // Discord allows five rows; the link row (dashboard) is the one to drop.
+  const components = rows.slice(0, 5);
   return { content: reply.content, embeds, components };
+}
+
+const STYLE = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger } as const;
+
+function toActionRow(row: ComponentRow): ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder> {
+  const first = row[0];
+  if (first?.kind === "select") {
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId(first.id)
+      .setPlaceholder(first.placeholder.slice(0, 150))
+      .addOptions(
+        first.options.slice(0, 25).map((o) => ({
+          label: o.label.slice(0, 100),
+          value: o.value.slice(0, 100),
+          ...(o.description ? { description: o.description.slice(0, 100) } : {}),
+          ...(o.emoji ? { emoji: o.emoji } : {}),
+        })),
+      );
+    return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu);
+  }
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    ...(row as Button[]).slice(0, 5).map((b) => {
+      const btn = new ButtonBuilder().setCustomId(b.id).setLabel(b.label.slice(0, 80)).setStyle(STYLE[b.style ?? "secondary"]);
+      if (b.emoji) btn.setEmoji(b.emoji);
+      return btn;
+    }),
+  );
+}
+
+/** A pop-up form (modal). Discord allows five text inputs. */
+export function toDiscordModal(modal: Modal): ModalBuilder {
+  return new ModalBuilder()
+    .setCustomId(modal.id)
+    .setTitle(modal.title.slice(0, 45))
+    .addComponents(
+      ...modal.inputs.slice(0, 5).map((i) => {
+        const input = new TextInputBuilder().setCustomId(i.id).setLabel(i.label.slice(0, 45)).setStyle(TextInputStyle.Short).setRequired(i.required ?? true);
+        if (i.value) input.setValue(i.value.slice(0, 4000));
+        if (i.placeholder) input.setPlaceholder(i.placeholder.slice(0, 100));
+        return new ActionRowBuilder<TextInputBuilder>().addComponents(input);
+      }),
+    );
 }
 
 export const EPHEMERAL = MessageFlags.Ephemeral;
