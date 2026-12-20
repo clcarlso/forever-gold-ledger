@@ -36,6 +36,8 @@ export interface Reply {
   links?: { label: string; url: string }[];
   /** Rows of controls (each inner array is one row; selects take a row alone). */
   controls?: Control[][];
+  /** A pop-up form to show instead of a message (e.g. /search). */
+  modal?: ModalSpec;
 }
 
 export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };
@@ -101,12 +103,20 @@ export function errorReply(message: string): Reply {
 /** Plain-text rendering, used by the CLI harness and logs. */
 export function renderText(reply: Reply): string {
   const out: string[] = [];
+  if (reply.modal) {
+    out.push(`[form: ${reply.modal.title}]`);
+    for (const i of reply.modal.fields) out.push(`  ${i.label}${i.kind === "text" && i.value ? ` = ${i.value}` : ""}`);
+    return out.join("\n");
+  }
   if (reply.content) out.push(reply.content);
   for (const e of reply.embeds) {
     out.push(`== ${e.title} ==`);
     if (e.description) out.push(e.description);
     for (const f of e.fields ?? []) out.push(`-- ${f.name}\n${f.value}`);
     if (e.footer) out.push(`[${e.footer}]`);
+  }
+  for (const row of reply.controls ?? []) {
+    out.push(row.map((c) => (c.kind === "select" ? `[menu: ${c.placeholder}] ${c.options.map((o) => o.label).join(" | ")}` : `[${c.emoji ? `${c.emoji} ` : ""}${c.label}]`)).join(" "));
   }
   for (const l of reply.links ?? []) out.push(`${l.label}: ${l.url}`);
   out.push(reply.ephemeral ? "(only visible to you)" : "(visible to the channel)");

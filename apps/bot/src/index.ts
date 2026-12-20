@@ -6,6 +6,7 @@
 import { Client, Events, GatewayIntentBits, type Interaction } from "discord.js";
 import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand, handleComponent, syncCharacters } from "@fgl/commands";
 import { selectedMarkets } from "@fgl/market";
+import { handleQuickAction, isQuickAction } from "./components";
 import { EPHEMERAL, invocationFromInteraction, modalFields, toDiscordModal, toDiscordReply } from "./discord";
 import { ingestInBot, ingestOne, startHourlyIngest } from "./ingest-schedule";
 import { log } from "./log";
@@ -76,6 +77,11 @@ function startCharacterSync(): void {
 
 client.on(Events.InteractionCreate, async (interaction: Interaction) => {
   try {
+    if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && isQuickAction(interaction.customId)) {
+      await handleQuickAction(commandEnv, interaction);
+      log("info", "component", { id: interaction.customId, user: interaction.user.id });
+      return;
+    }
     if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith("fgl:")) {
       const caller = { discordUserId: interaction.user.id, displayName: interaction.user.username, guildId: interaction.guildId };
       const result = await handleComponent(commandEnv, {
@@ -113,6 +119,7 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
     const started = Date.now();
     if (spec?.defer) await interaction.deferReply({ flags: ephemeral ? EPHEMERAL : undefined });
     const reply = await execute(commandEnv, invocationFromInteraction(interaction));
+    if (reply.modal && !interaction.deferred) return await interaction.showModal(toDiscordModal(reply.modal));
     const payload = toDiscordReply(reply);
     if (interaction.deferred) await interaction.editReply(payload);
     else await interaction.reply({ ...payload, content: payload.content ?? undefined, flags: reply.ephemeral ? EPHEMERAL : undefined });

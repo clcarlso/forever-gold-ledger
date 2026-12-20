@@ -1,0 +1,86 @@
+/**
+ * Interaction ids for buttons, select menus and pop-up forms. Everything an
+ * action needs travels in the id itself (Discord allows 100 characters), so
+ * the bot keeps no state between a click and its answer.
+ *
+ * Format: "fgl:<action>[:<arg>...]". Arguments are numbers or command names.
+ */
+export const ID_PREFIX = "fgl";
+
+export type Action =
+  /** Run a read-only command from the menu: m:<command>[:<subcommand>] */
+  | "m"
+  /** Open the search form: s */
+  | "s"
+  /** Search form submitted: sF */
+  | "sF"
+  /** Item picked from search results: pk:<qty> (value = item id) */
+  | "pk"
+  /** Refresh a price card: pr:<itemId>:<qty> */
+  | "pr"
+  /** Open the quantity form for a price card: pq:<itemId>:<qty> */
+  | "pq"
+  /** Quantity form submitted: pqF:<itemId> */
+  | "pqF"
+  /** Open the record-a-buy form: b:<itemId>:<qty>:<unitCopper> */
+  | "b"
+  /** Pick a deal to record (value = itemId:qty:unitCopper): db */
+  | "db"
+  /** Record-a-buy form submitted: bF:<itemId> */
+  | "bF"
+  /** Refresh deals: dr[:<budgetCopper>] */
+  | "dr"
+  /** Open the budget form for deals: dB */
+  | "dB"
+  /** Budget form submitted: dBF */
+  | "dBF"
+  /** Pick a holding to sell (value = itemId:qty:unitCopper): sp */
+  | "sp"
+  /** Sell form submitted: slF:<itemId> */
+  | "slF"
+  /** Pick a holding to list (value = itemId:qty:unitCopper): lp */
+  | "lp"
+  /** List form submitted: lF:<itemId> */
+  | "lF"
+  /** Refresh portfolio: po */
+  | "po";
+
+export function cid(action: Action, ...args: (string | number | undefined)[]): string {
+  return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
+}
+
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po"]);
+
+/** Parse one of these ids; null for anything else (including the settings panel's own ids). */
+export function parseCid(id: string): { action: Action; args: string[] } | null {
+  const [prefix, action, ...args] = id.split(":");
+  if (prefix !== ID_PREFIX || !action || !ACTIONS.has(action)) return null;
+  return { action: action as Action, args };
+}
+
+/**
+ * How the bot must answer each action. "form" opens a pop-up form and must be
+ * the first response; "update" replaces the message the click came from;
+ * "new" sends a new private message.
+ */
+export function responseMode(action: Action): "form" | "update" | "new" {
+  switch (action) {
+    case "s":
+    case "pq":
+    case "b":
+    case "db":
+    case "dB":
+    case "sp":
+    case "lp":
+      return "form";
+    case "pk":
+    case "pr":
+    case "pqF":
+    case "dr":
+    case "dBF":
+    case "po":
+      return "update";
+    default:
+      return "new";
+  }
+}
