@@ -51,7 +51,7 @@ This starts Postgres, runs migrations and loads the catalog, then starts the bot
 | `packages/ledger` | Ledger service: buy, craft, list, unlist, sell, cash adjust, undo, portfolio, profit, reconciliation, export/import |
 | `packages/commands` | Slash-command specs and handlers shared by the bot, the CLI and tests; one portfolio read model for Discord and web |
 | `apps/bot` | discord.js client, guild command registration, invite link, market worker, CLI harness, provider probe |
-| `apps/web` | Next.js dashboard: portfolio, positions, listings, audit trail, record buy/sell, undo, export/import, Discord OAuth sign-in |
+| `apps/web` | Next.js dashboard: portfolio with profit and cash charts, full ledger (filters, paging, CSV), item price pages (30-day chart, listings, your trades), record buy/sell, undo, export/import, Discord OAuth sign-in |
 
 ## Commands
 
@@ -190,7 +190,7 @@ TEST_DATABASE_URL=postgres://fgl:fgl@localhost:5432/fgl_test pnpm vitest run pac
 - No live market data yet: every provider adapter is tested offline against its documented format only. Blizzard's route and house mapping need checking; AHledger's single-item JSON nesting and AuctionHouse.fyi's item key are inferred from the docs; AuctionHouse TK needs one look at a real response before its parser is written.
 - AuctionHouse.fyi says WoW Forever has no Blizzard auction API, while AuctionHouse TK says it reads Blizzard's hourly snapshots for house 114. `pnpm market:probe` with a Blizzard key settles it.
 - The catalog comes from Umbral Market: every item seen on the Normal Horde US auction house plus profession recipes. Reagents never listed there get a placeholder name (`Item <id>`), and vendor prices are not known, so vendor flips are off until a vendor price source is added.
-- Demand and time-to-sell are heuristics from listed supply, labelled as such. There is no sold-volume model yet (P1).
-- Scheduled reports and backtests (P1/P2) are not built; the Central-time scheduler helpers exist. Alerts cover watchlist prices and flips, not the PRD's supply, trend or risk signals yet.
-- Dashboard: no pagination, no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.
+- Demand and time-to-sell are heuristics from listed supply, labelled as such. Sales per day on /price are estimated from listings that vanish between hourly scans.
+- Alerts cover watchlist prices, flips, stop-loss and a morning digest, not the PRD's supply, trend or risk signals yet. /backtest replays /deals over stored hourly prices.
+- Dashboard: no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.
 - The Docker stack (Postgres, migrations, worker, backups, `pnpm db:copy`) has been built and run, but the bot has not yet connected to Discord from inside Docker.
