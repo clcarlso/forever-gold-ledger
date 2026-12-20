@@ -3,6 +3,7 @@ import { items, marketListings, marketPrices, recipeMaterials, recipes, sourceSn
 import type { MarketRow } from "./repository";
 import type { AggregatePoint, NormalizedSnapshot } from "./types";
 import { MarketValidationError } from "./types";
+import { PROVIDER_POLICIES, storeLimitSeconds, type ProviderId } from "./providers/policy";
 import type { FixtureData } from "./fixture";
 
 export interface IngestResult {
@@ -27,11 +28,26 @@ export function validateSnapshotMarket(snapshot: NormalizedSnapshot, market: Mar
 const CHUNK = 500;
 
 /**
+ * Enforce the provider's storage policy. Live-only providers (AHledger, AHPrice,
+ * AuctionHouse.fyi) may never be written to the database; snapshot providers are
+ * kept no longer than their limit (Blizzard and its mirrors: 30 days).
+ */
+export function retentionDays(provider: string, requestedDays: number): number {
+  const policy = PROVIDER_POLICIES[provider as ProviderId];
+  if (!policy) return requestedDays;
+  if (policy.mode !== "snapshot") {
+    throw new MarketValidationError(`${policy.label} data may not be stored (its terms allow caching only for the response's cache time).`);
+  }
+  return Math.min(requestedDays, storeLimitSeconds(policy) / 86_400);
+}
+
+/**
  * Store a snapshot idempotently: the same provider + market + observation time
  * is ignored the second time. Bid-only listings are kept but never priced.
  */
 export async function ingestSnapshot(db: Db, market: MarketRow, snapshot: NormalizedSnapshot, ttlDays: number): Promise<IngestResult> {
   validateSnapshotMarket(snapshot, market);
+  ttlDays = retentionDays(snapshot.provider, ttlDays);
   return db.transaction(async (tx) => {
     const inserted = await tx
       .insert(sourceSnapshots)
@@ -89,6 +105,7 @@ export async function ingestSnapshot(db: Db, market: MarketRow, snapshot: Normal
 
 /** Store aggregate-only history points (one snapshot per observation time), idempotently. */
 export async function ingestAggregates(db: Db, market: MarketRow, provider: string, points: AggregatePoint[], ttlDays: number): Promise<number> {
+  ttlDays = retentionDays(provider, ttlDays);
   const byTime = new Map<number, AggregatePoint[]>();
   for (const p of points) {
     const list = byTime.get(p.observedAt.getTime()) ?? [];

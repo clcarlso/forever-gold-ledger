@@ -38,6 +38,15 @@ export const envSchema = z.object({
   BLIZZARD_NAMESPACE: z.string().default("dynamic-forever-us"),
   BLIZZARD_LOCALE: z.string().default("en_US"),
 
+  /**
+   * Live providers queried on demand (never stored), comma-separated:
+   * ahledger, ahprice, auctionhouse-fyi. Empty = none are called.
+   */
+  LIVE_PROVIDERS: csv.pipe(z.array(z.enum(["ahledger", "ahprice", "auctionhouse-fyi"]))),
+  AHLEDGER_API_KEY: z.string().optional(),
+  AHPRICE_API_KEY: z.string().optional(),
+  AUCTIONHOUSE_FYI_API_KEY: z.string().optional(),
+
   FOREVER_AH_BASE_URL: z.string().optional(),
   FOREVER_AH_API_KEY: z.string().optional(),
 

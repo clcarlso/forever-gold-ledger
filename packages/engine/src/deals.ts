@@ -3,7 +3,7 @@ import { ahCut, expenseAllowance, maxBuyPrice, roiBps } from "./pricing";
 import { buyoutLevels, lowestAskAfter, quoteBuy, type Quote } from "./quote";
 import type { TradingSettings } from "./settings";
 import type { BookLevel, Confidence, ItemCategory, ItemInfo, PricePoint } from "./types";
-import { CONFIDENCE_WEIGHT, viewItemMarket } from "./valuation";
+import { CONFIDENCE_WEIGHT, viewItemMarket, type MarketReference } from "./valuation";
 import { formatMoney, mulDivFloor } from "@fgl/core";
 
 export interface DealInput {
@@ -12,6 +12,8 @@ export interface DealInput {
   history: PricePoint[];
   /** Units the player already holds (listed or not); reduces how many more to buy. */
   heldQuantity?: number;
+  /** Optional provider summary (fresher typical price and sales estimate). */
+  reference?: MarketReference | null;
 }
 
 export interface Deal {
@@ -46,9 +48,12 @@ export interface DealsResult {
   rejected: { itemName: string; reason: string }[];
 }
 
-/** Heuristic days to sell `qty` units given typical listed supply. Clearly not a probability. */
-export function estimateDaysToSell(qty: number, typicalSupply: number | null): number {
-  const perDay = Math.max(1, Math.floor((typicalSupply ?? 0) / 4));
+/**
+ * Heuristic days to sell `qty` units. Uses a provider's estimated sales per day
+ * when available, otherwise a quarter of typical listed supply. Not a probability.
+ */
+export function estimateDaysToSell(qty: number, typicalSupply: number | null, soldPerDay: number | null = null): number {
+  const perDay = soldPerDay !== null && soldPerDay > 0 ? soldPerDay : Math.max(1, Math.floor((typicalSupply ?? 0) / 4));
   return Math.min(14, Math.max(0.25, qty / perDay));
 }
 
@@ -103,8 +108,9 @@ export function affordable(book: readonly BookLevel[], maxQty: number, maxUnitPr
 
 function flipDeal(input: DealInput, settings: TradingSettings, budget: number): { deal: Deal | null; reason?: string } {
   const { item, book, history } = input;
-  const view = viewItemMarket(book, history);
+  const view = viewItemMarket(book, history, input.reference);
   if (view.typicalPrice === null) return { deal: null, reason: "no price history" };
+  if (book.length === 0) return { deal: null, reason: "no order book depth from any provider" };
   if (view.currentSupply === 0) return { deal: null, reason: "nothing listed" };
 
   // Choose how many units to buy. Candidates are whole price levels (a partial
@@ -113,7 +119,11 @@ function flipDeal(input: DealInput, settings: TradingSettings, budget: number): 
   // every unit bought must be at or below the cap that target allows.
   const typical = view.typicalPrice;
   const levels = buyoutLevels(book);
-  const demandCap = Math.max(1, mulDivFloor(view.typicalSupply ?? view.currentSupply, settings.demandShareBps, 10_000));
+  // Demand: estimated sales over two days when a provider gives them, else a share of typical supply.
+  const demandCap =
+    view.soldPerDay !== null && view.soldPerDay > 0
+      ? Math.max(1, Math.floor(view.soldPerDay * 2))
+      : Math.max(1, mulDivFloor(view.typicalSupply ?? view.currentSupply, settings.demandShareBps, 10_000));
   let maxQty = Math.min(view.currentSupply, demandCap) - (input.heldQuantity ?? 0);
   if (view.confidence === "low") maxQty = Math.floor(maxQty / 2);
   if (maxQty <= 0) return { deal: null, reason: "already holding enough for the estimated demand" };
@@ -155,9 +165,9 @@ function flipDeal(input: DealInput, settings: TradingSettings, budget: number): 
   if (!best) return { deal: null, reason: lastReason };
   const { fill, target, cap, net, allowance, profit } = best;
   const qty = best.k;
-  const days = estimateDaysToSell(fill.filled, view.typicalSupply);
+  const days = estimateDaysToSell(fill.filled, view.typicalSupply, view.soldPerDay);
   const reasons = [
-    `Typical price ${view.typicalPrice}c over ${view.history.samples} observations; listing target ${target}c.`,
+    `Typical price ${view.typicalPrice}c (${view.typicalSource}); listing target ${target}c.`,
     `Cap ${cap}c keeps a ${settings.targetRoiBps / 100}% target return after the ${settings.ahCutBps / 100}% AH cut and a ${settings.expenseAllowanceBps / 100}% expense allowance.`,
     ...view.notes,
   ];

@@ -12,7 +12,7 @@ Requires Node 22+ and pnpm 10 (`corepack enable`).
 
 ```bash
 pnpm install
-pnpm test          # 92 tests (PGlite in-memory Postgres; no server needed)
+pnpm test          # 113 tests (PGlite in-memory Postgres; no server needed)
 pnpm typecheck
 pnpm demo          # runs a full buy → craft → list → sell cycle through the real command handlers
 pnpm cli "/price item:Copper Bar quantity:55"
@@ -92,6 +92,27 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 - Data older than `STALE_AFTER_MINUTES` (default 120) is stale: quotes still show with a warning, but `/deals`, `/craft opportunities` and `/invest` return an explanation and no recommendations.
 - Provider data expires after its TTL (30 days for Blizzard) and is purged by the worker. Your ledger is never purged.
 
+## Market data providers
+
+The app reads market data from several providers through two kinds of adapter, and never treats one provider as the only source of truth.
+
+- **Snapshot providers** (`MARKET_PROVIDER`): whole-market order books we may store and analyse, for at most 30 days. Blizzard, and the fixture for development. Order-book depth (needed to walk the book for a quote or a deal) only comes from here.
+- **Live providers** (`LIVE_PROVIDERS`): queried when a command needs them, cached in memory for no longer than the provider allows, and never written to the database. AHledger, AHPrice and AuctionHouse.fyi.
+
+For each item, `/price` gathers every source, scores each observation on freshness (decays to zero at the stale threshold), provider reliability (drops after failures), completeness (book, lowest price, typical price, history, volume) and agreement with independent sources, picks the best one, and shows a cross-check. Blizzard and AuctionHouse TK count as one source in cross-checks because TK republishes Blizzard's snapshots. `/deals`, `/craft opportunities`, `/invest` and portfolio valuations use AHledger's 7-day median and estimated sales per day when it is enabled; deals still need a stored order book.
+
+Each provider's limits are encoded in `packages/market/src/providers/policy.ts` and enforced in code: retention (live providers can't be stored; Blizzard data is purged after 30 days), our own rate limiter under the published limits, `Retry-After` back-off, and credits. Every reply that shows AHledger data includes a "Prices from AHledger" link, and the dashboard marks it `rel="nofollow"`, as AHledger's terms require.
+
+| Provider | Covers US Normal Horde | Key | Free limits | Keep data | Credit | Status here |
+| --- | --- | --- | --- | --- | --- | --- |
+| Blizzard Battle.net | Expected house 114, unverified | Required (client credentials) | 36,000/hour | 30 days | Not stated | Snapshot adapter, offline tests |
+| AHledger | Yes (`forever.normal.horde.us`) | Optional, free | 30/min (300 with key); price table 60/hour | Only for the response's cache time (1 min); archives and model training need a Data licence | Link required, nofollow | Live adapter, offline tests |
+| AHPrice | Yes (`us-normal-horde`) | Optional (Pro) | 10/hour, 100/day | Not stated (we keep ≤ 1 hour) | Not stated (we credit) | Live adapter, offline tests |
+| AuctionHouse.fyi | Yes (`forever.normal.horde.us`, US only) | Optional; contributor or premium for live, depth, volume | Hourly answers, 7 days history | Not stated (we keep ≤ 1 hour) | Not stated (we credit) | Live adapter, offline tests |
+| AuctionHouse TK | Yes (`us-2-114`) | None | Poll at most hourly | Not stated (Blizzard-derived, so we use 30 days) | Link appreciated | Not enabled: response fields need checking |
+
+Enable a live provider by adding it to `LIVE_PROVIDERS` in `.env` (and its key if you have one). Nothing is called until you do.
+
 ## Discord setup (you do this)
 
 1. Go to https://discord.com/developers/applications and choose **New Application** (for example "Forever Gold Ledger").
@@ -113,7 +134,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 
 ## Testing
 
-`pnpm test` runs 92 tests: integer currency, partial sales, crafting cost conservation, insufficient stock, duplicate and concurrent interaction ids, stale data blocking buy signals, book-walking quotes, the 74s 40c worked example, America/Chicago DST, market mismatch rejection, ingestion idempotency, TTL purge, Blizzard payload normalization (mocked fetch), the full buy → craft → list → sell cycle reconciling between `/portfolio` and the dashboard view, command registration payloads and session cookies.
+`pnpm test` runs 113 tests, including provider parsing (from each provider's documented formats), caching and rate limits, source selection and cross-checks, and: integer currency, partial sales, crafting cost conservation, insufficient stock, duplicate and concurrent interaction ids, stale data blocking buy signals, book-walking quotes, the 74s 40c worked example, America/Chicago DST, market mismatch rejection, ingestion idempotency, TTL purge, Blizzard payload normalization (mocked fetch), the full buy → craft → list → sell cycle reconciling between `/portfolio` and the dashboard view, command registration payloads and session cookies.
 
 Ledger tests can also run against real Postgres:
 
@@ -123,7 +144,8 @@ TEST_DATABASE_URL=postgres://fgl:fgl@localhost:5432/fgl_test pnpm vitest run pac
 
 ## Known gaps
 
-- No live market data yet: the Blizzard adapter is written and unit-tested offline, but the route, house mapping and terms need your check. The Forever AH adapter is a placeholder until its API and terms are confirmed.
+- No live market data yet: every provider adapter is tested offline against its documented format only. Blizzard's route and house mapping need checking; AHledger's single-item JSON nesting and AuctionHouse.fyi's item key are inferred from the docs; AuctionHouse TK needs one look at a real response before its parser is written.
+- AuctionHouse.fyi says WoW Forever has no Blizzard auction API, while AuctionHouse TK says it reads Blizzard's hourly snapshots for house 114. `pnpm market:probe` with a Blizzard key settles it.
 - The item and recipe catalog is the small illustrative fixture. A real catalog (all items, verified recipes and yields) is still needed.
 - Demand and time-to-sell are heuristics from listed supply, labelled as such. There is no sold-volume model yet (P1).
 - Alerts, scheduled reports, watchlists and backtests (P1/P2) are not built; the tables and the Central-time scheduler helpers exist.

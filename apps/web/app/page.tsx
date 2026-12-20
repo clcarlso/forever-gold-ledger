@@ -57,6 +57,21 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
         </tbody>
       </table>
 
+      {view.credits.length > 0 && (
+        <p className="muted">
+          Valuations use{" "}
+          {view.credits.map((c, i) => (
+            <span key={c.text}>
+              {i > 0 && ", "}
+              <a href={c.url} rel={c.nofollow ? "nofollow noopener" : "noopener"} target="_blank" style={{ color: "var(--gold)" }}>
+                {c.text}
+              </a>
+            </span>
+          ))}
+          .
+        </p>
+      )}
+
       <h2>Record</h2>
       <form className="inline" action={recordBuy}>
         <input type="hidden" name="nonce" value={randomUUID()} />

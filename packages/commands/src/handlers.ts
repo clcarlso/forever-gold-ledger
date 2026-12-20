@@ -13,10 +13,10 @@ import {
   type TradingSettings,
 } from "@fgl/engine";
 import { Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { countSnapshots, findMissingHours, getItems, getRecipes, resolveItem, searchItems, type ItemRow, type MarketContext, type MarketService } from "@fgl/market";
+import { countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
-import { COLORS, clip, errorReply, g, marketFooter, pct, type Embed, type Reply } from "./render";
+import { COLORS, clip, errorReply, g, marketFooter, pct, type Embed, type EmbedField, type Reply } from "./render";
 
 export interface Caller {
   discordUserId: string;
@@ -161,6 +161,20 @@ function duplicateNote(r: OpResult): string {
   return r.duplicate ? "\n\n_This interaction was already recorded; nothing was applied twice._" : "";
 }
 
+type Credit = { text: string; url: string } | null | undefined;
+
+/** Provider credits (AHledger requires a visible link wherever its data is shown). */
+export function creditsField(credits: Credit[]): EmbedField | null {
+  const seen = new Map<string, string>();
+  for (const c of credits) if (c && c.text && !seen.has(c.text)) seen.set(c.text, c.url);
+  if (!seen.size) return null;
+  return { name: "Data credits", value: [...seen].map(([text, url]) => (url ? `[${text}](${url})` : text)).join(" · ") };
+}
+
+function referenceCredits(sources: ProviderPolicy[]): Credit[] {
+  return sources.map((p) => (p.attribution.text ? { text: p.attribution.text, url: p.attribution.url } : null));
+}
+
 function withDashboard(env: CommandEnv, reply: Reply): Reply {
   if (env.dashboardUrl) reply.links = [...(reply.links ?? []), { label: "Open dashboard", url: env.dashboardUrl }];
   return reply;
@@ -169,6 +183,11 @@ function withDashboard(env: CommandEnv, reply: Reply): Reply {
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
+
+async function providerLines(env: CommandEnv, now: Date): Promise<string> {
+  const rows = await env.market.providerStatuses(now);
+  return rows.length ? rows.map((r) => `${r.ok ? "✅" : "⚠️"} ${r.label} (${r.mode}): ${r.detail}`).join("\n") : "None configured";
+}
 
 async function ping(env: CommandEnv): Promise<Reply> {
   const ctx = await env.market.context(env.now());
@@ -181,7 +200,7 @@ async function ping(env: CommandEnv): Promise<Reply> {
         color: ctx.freshness.actionable ? COLORS.ok : COLORS.warn,
         fields: [
           { name: "Database", value: `OK (${snapshots} snapshot(s) stored)`, inline: true },
-          { name: "Provider", value: `${env.market.adapter?.label ?? "none"}: ${ctx.health.ok ? "ready" : ctx.health.detail}`, inline: true },
+          { name: "Providers", value: await providerLines(env, ctx.now) },
           { name: "Market data", value: `${ctx.freshness.status}. ${ctx.freshness.explanation}` },
         ],
         footer: marketFooter(ctx, "America/Chicago"),
@@ -218,12 +237,38 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     },
   ];
   if (quote.fills.length > 1) fields.push({ name: "Book walk", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join("\n")), inline: false });
+  let description = ctx.freshness.actionable ? undefined : `⚠ ${ctx.freshness.explanation}`;
+  if (env.market.liveProviders.length) {
+    const sel = await env.market.observeItem(ctx, item.id);
+    const lines = sel.assessed.map((a) => {
+      const o = a.observation;
+      const label = policyFor(o.provider as ProviderId).label;
+      const parts = [o.minUnitPrice !== null ? `lowest ${g(o.minUnitPrice)}${o.quantity !== null ? ` (${o.quantity} listed)` : ""}` : null, o.typicalPrice !== null ? `typical ${g(o.typicalPrice)}` : null, o.soldPerDay !== null ? `~${o.soldPerDay}/day sold (est.)` : null].filter(Boolean);
+      return `${sel.chosen === a ? "▶ " : ""}${label}: ${parts.join(", ") || "no price"}; ${formatAge(a.ageMs)} old${a.stale ? " (stale)" : ""}`;
+    });
+    if (sel.errors.length) lines.push(...sel.errors.map((e) => `⚠ ${e}`));
+    fields.push({ name: "Sources", value: clip(lines.join("\n") || "No source has this item.") });
+    const cc = sel.crossCheck;
+    fields.push({
+      name: "Cross-check",
+      value:
+        cc.lineages >= 2
+          ? `${cc.lineages} independent sources; typical price consensus ${g(cc.consensus!)}, spread ${((cc.spread ?? 0) * 100).toFixed(0)}%${cc.agrees ? " (they agree)" : " (they disagree; treat with care)"}. ${sel.reason}`.trim()
+          : `${sel.reason} ${cc.notes.join(" ")}`.trim(),
+    });
+    const chosen = sel.chosen?.observation;
+    if (chosen && !chosen.book && ctx.snapshot && chosen.observedAt > ctx.snapshot.observedAt && chosen.minUnitPrice !== null) {
+      description = `${description ? `${description}\n` : ""}A fresher lowest price (${g(chosen.minUnitPrice)}) is shown under Sources; the cost above walks the last stored order book.`;
+    }
+    const credit = creditsField(sel.observations.map((o) => o.attribution));
+    if (credit) fields.push(credit);
+  }
   return {
     ephemeral: true,
     embeds: [
       {
         title: `Quote: ${qty} × ${item.name}`,
-        description: ctx.freshness.actionable ? undefined : `⚠ ${ctx.freshness.explanation}`,
+        description,
         color: ctx.freshness.actionable ? COLORS.info : COLORS.warn,
         fields,
         footer: marketFooter(ctx, u.preferences.timezone),
@@ -260,6 +305,7 @@ async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
             value: movers.length ? movers.map((m) => `${m.name}: ${g(m.now)} vs ${g(m.typical)} (${m.change >= 0 ? "+" : ""}${(m.change * 100).toFixed(0)}%)`).join("\n") : "Not enough history.",
           },
           { name: "Data gaps (24h)", value: missing.length ? `${missing.length} hour(s) with no snapshot` : "None" },
+          { name: "Providers", value: await providerLines(env, ctx.now) },
         ],
         footer: marketFooter(ctx, u.preferences.timezone),
       },
@@ -273,14 +319,20 @@ async function engineInputs(env: CommandEnv, u: UserCtx, ctx: MarketContext) {
   const held = new Map(positions.map((p) => [p.itemId, p.quantity]));
   const listed = await env.ledger.listings(u.userId, "active");
   const unlisted = new Map(positions.map((p) => [p.itemId, p.quantity - listed.filter((l) => l.itemId === p.itemId).reduce((n, l) => n + l.quantity, 0)]));
-  const dealInputs: DealInput[] = lookup.infos.map((info) => ({ item: info, book: lookup.book(info.id), history: lookup.history(info.id), heldQuantity: held.get(info.id) ?? 0 }));
+  const dealInputs: DealInput[] = lookup.infos.map((info) => ({
+    item: info,
+    book: lookup.book(info.id),
+    history: lookup.history(info.id),
+    heldQuantity: held.get(info.id) ?? 0,
+    reference: lookup.reference?.(info.id) ?? null,
+  }));
   const account = await env.ledger.account(u.userId);
   return { lookup, dealInputs, unlisted, cash: account.cashCopper };
 }
 
 async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
   const ctx = await env.market.context(env.now());
-  const { dealInputs, cash } = await engineInputs(env, u, ctx);
+  const { dealInputs, cash, lookup } = await engineInputs(env, u, ctx);
   const caps = planCaps(cash, u.settings, money(inv, "budget"));
   const result = findDeals({ inputs: dealInputs, settings: u.settings, budget: Math.min(caps.budget, caps.positionCap || caps.budget), freshness: ctx.freshness, limit: 5 });
   const embed: Embed = {
@@ -299,6 +351,8 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     })),
     footer: marketFooter(ctx, u.preferences.timezone),
   };
+  const credit = creditsField(referenceCredits(lookup.referenceSources));
+  if (credit) embed.fields = [...(embed.fields ?? []), credit];
   return withDashboard(env, { ephemeral: true, embeds: [embed] });
 }
 
@@ -317,7 +371,7 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
     crafts: int(inv, "crafts") ?? 1,
     limit: 5,
   });
-  return {
+  const reply: Reply = {
     ephemeral: true,
     embeds: [
       {
@@ -339,6 +393,9 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
       },
     ],
   };
+  const credit = creditsField(referenceCredits(lookup.referenceSources));
+  if (credit) reply.embeds[0]!.fields = [...(reply.embeds[0]!.fields ?? []), credit];
+  return reply;
 }
 
 async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -385,6 +442,7 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
             value: clip(`${a.bucket}: ${g(a.capital)} → est. profit ${g(a.expectedProfit)}\n${a.reason}`),
           })),
           { name: "Totals", value: `Allocated ${g(plan.allocated)}, unallocated ${g(plan.unallocated)}, est. profit ${g(plan.expectedProfit)} if everything sells (not guaranteed).` },
+          ...[creditsField(referenceCredits(lookup.referenceSources))].filter((f): f is EmbedField => f !== null),
         ],
         footer: marketFooter(ctx, u.preferences.timezone),
       },
@@ -531,6 +589,7 @@ async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {
             name: "Active listings",
             value: active.length ? clip(active.map((l) => `#${l.id} ${l.quantity}/${l.originalQuantity} ${l.name} at ${g(l.unitPriceCopper)}`).join("\n")) : "None",
           },
+          ...[creditsField(view.credits)].filter((f): f is EmbedField => f !== null),
         ],
         footer: `${view.market.label} · ${view.market.source} · snapshot ${view.market.snapshotAt ?? "none"} (${view.market.freshness.status})`,
       },

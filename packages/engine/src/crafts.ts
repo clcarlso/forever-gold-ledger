@@ -3,7 +3,7 @@ import { ahCut, expenseAllowance, roiBps } from "./pricing";
 import { quoteBuy } from "./quote";
 import type { TradingSettings } from "./settings";
 import type { BookLevel, Confidence, ItemInfo, PricePoint } from "./types";
-import { CONFIDENCE_WEIGHT, viewItemMarket } from "./valuation";
+import { CONFIDENCE_WEIGHT, viewItemMarket, type MarketReference } from "./valuation";
 
 export interface RecipeInfo {
   id: number;
@@ -25,6 +25,8 @@ export interface MarketLookup {
   item(id: number): ItemInfo | undefined;
   book(id: number): BookLevel[];
   history(id: number): PricePoint[];
+  /** Optional provider summary (e.g. AHledger 7-day median). */
+  reference?(id: number): MarketReference | null;
 }
 
 export interface MaterialLine {
@@ -73,7 +75,7 @@ export interface CraftsResult {
 }
 
 function netUnitValue(itemId: number, m: MarketLookup, settings: TradingSettings): number {
-  const view = viewItemMarket(m.book(itemId), m.history(itemId));
+  const view = viewItemMarket(m.book(itemId), m.history(itemId), m.reference?.(itemId));
   const p = view.typicalPrice ?? view.currentLowest ?? 0;
   return p - ahCut(p, settings.ahCutBps);
 }
@@ -122,7 +124,7 @@ export function evaluateRecipe(args: {
   const stockOpportunityCost = materials.reduce((n, m) => n + m.stockOpportunityCost, 0);
   const outputInfo = market.item(recipe.outputItemId);
   const outBook = market.book(recipe.outputItemId);
-  const outView = viewItemMarket(outBook, market.history(recipe.outputItemId));
+  const outView = viewItemMarket(outBook, market.history(recipe.outputItemId), market.reference?.(recipe.outputItemId));
   // List at the typical price, undercutting the current lowest competitor if it is lower.
   const candidates = [outView.typicalPrice, outView.currentLowest !== null ? outView.currentLowest - 1 : null].filter(
     (v): v is number => v !== null && v > 0,

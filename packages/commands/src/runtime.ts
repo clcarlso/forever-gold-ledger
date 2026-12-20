@@ -9,6 +9,11 @@ import {
   getRecipes,
   seedFromFixture,
   upsertCatalog,
+  AhledgerProvider,
+  AhpriceProvider,
+  AuctionhouseFyiProvider,
+  BaseLiveProvider,
+  type LiveProvider,
   type MarketAdapter,
 } from "@fgl/market";
 import type { CommandEnv } from "./handlers";
@@ -35,6 +40,19 @@ export function createAdapter(env: AppEnv, now: () => Date = () => new Date()): 
   }
 }
 
+export function createLiveProviders(env: AppEnv, now: () => Date = () => new Date()): LiveProvider[] {
+  return env.LIVE_PROVIDERS.map((id) => {
+    switch (id) {
+      case "ahledger":
+        return new AhledgerProvider({ apiKey: env.AHLEDGER_API_KEY, now });
+      case "ahprice":
+        return new AhpriceProvider({ apiKey: env.AHPRICE_API_KEY, now });
+      case "auctionhouse-fyi":
+        return new AuctionhouseFyiProvider({ apiKey: env.AUCTIONHOUSE_FYI_API_KEY, now });
+    }
+  });
+}
+
 export interface Runtime {
   env: AppEnv;
   handle: DbHandle;
@@ -51,7 +69,15 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
   const handle = await openDb(resolveDatabaseUrl(env.DATABASE_URL));
   await migrateDb(handle, env.MIGRATIONS_DIR);
   const adapter = createAdapter(env, now);
-  const market = new MarketService(handle.db, { market: NORMAL_HORDE_US, adapter, staleAfterMs: env.STALE_AFTER_MINUTES * 60_000 });
+  const liveProviders = createLiveProviders(env, now);
+  // Drop cached provider answers as soon as their cache time ends (AHledger terms), even if never read again.
+  if (liveProviders.length) setInterval(() => liveProviders.forEach((p) => p instanceof BaseLiveProvider && p.purgeCache()), 15_000).unref();
+  const market = new MarketService(handle.db, {
+    market: NORMAL_HORDE_US,
+    adapter,
+    liveProviders,
+    staleAfterMs: env.STALE_AFTER_MINUTES * 60_000,
+  });
   // The item/recipe catalog comes from the fixture file for now (reference data,
   // not prices). Market snapshots come from the fixture only when it is the provider.
   const catalog = adapter instanceof FixtureAdapter ? adapter : new FixtureAdapter({ file: env.FIXTURE_PATH });

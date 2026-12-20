@@ -6,3 +6,5 @@ export * from "./repository";
 export * from "./ingest";
 export * from "./search";
 export * from "./service";
+export * from "./observation";
+export * from "./providers";

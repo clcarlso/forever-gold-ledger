@@ -15,7 +15,7 @@ export async function getPortfolioView(env: CommandEnv, discordUserId: string) {
   const lookup = await env.market.lookup(ctx);
   const names = new Map(lookup.infos.map((i) => [i.id, i.name]));
   const netUnitValue = (itemId: number) => {
-    const v = viewItemMarket(lookup.book(itemId), lookup.history(itemId));
+    const v = viewItemMarket(lookup.book(itemId), lookup.history(itemId), lookup.reference?.(itemId));
     const p = v.typicalPrice ?? v.currentLowest;
     return p === null ? null : p - ahCut(p, settings.ahCutBps);
   };
@@ -37,6 +37,8 @@ export async function getPortfolioView(env: CommandEnv, discordUserId: string) {
     listings: listings.map((l) => ({ ...l, name: names.get(l.itemId) ?? `#${l.itemId}` })),
     history: history.map((t) => ({ ...t, itemName: t.itemId !== null ? (names.get(t.itemId) ?? `#${t.itemId}`) : null })),
     reconciliation,
+    /** Credits owed for any provider data used in the valuations (AHledger requires a nofollow link). */
+    credits: lookup.referenceSources.filter((p) => p.attribution.text).map((p) => ({ text: p.attribution.text, url: p.attribution.url, nofollow: p.attribution.nofollow })),
   };
 }
 

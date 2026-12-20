@@ -2,6 +2,16 @@ import { summarize, type RobustSummary } from "./stats";
 import type { BookLevel, Confidence, PricePoint } from "./types";
 import { buyoutLevels } from "./quote";
 
+/** A provider's robust summary for an item (e.g. AHledger 7-day median and sales estimate). */
+export interface MarketReference {
+  typicalPrice: number;
+  typicalSupply?: number | null;
+  /** Estimated units sold per day (an estimate, not confirmed trades). */
+  soldPerDay?: number | null;
+  /** Human label for responses, e.g. "AHledger 7-day median". */
+  source: string;
+}
+
 export interface ItemMarketView {
   history: RobustSummary;
   /** Median of historical lowest buyouts (robust "typical" sale price). */
@@ -11,6 +21,9 @@ export interface ItemMarketView {
   currentLowest: number | null;
   currentSupply: number;
   confidence: Confidence;
+  soldPerDay: number | null;
+  /** Where typicalPrice came from. */
+  typicalSource: string;
   notes: string[];
 }
 
@@ -18,7 +31,7 @@ export interface ItemMarketView {
  * Explainable view of an item's market: robust historical price and supply
  * plus the current book. No numeric sale probability is inferred.
  */
-export function viewItemMarket(book: readonly BookLevel[], history: readonly PricePoint[]): ItemMarketView {
+export function viewItemMarket(book: readonly BookLevel[], history: readonly PricePoint[], reference?: MarketReference | null): ItemMarketView {
   const prices = history.map((p) => p.minUnitPrice).filter((p) => p > 0);
   const supplies = history.map((p) => p.totalQuantity);
   const h = summarize(prices);
@@ -28,15 +41,18 @@ export function viewItemMarket(book: readonly BookLevel[], history: readonly Pri
   const notes: string[] = [];
   let confidence: Confidence;
   if (h.samples >= 12 && (h.dispersion ?? 1) <= 0.15 && currentSupply > 0) confidence = "high";
-  else if (h.samples >= 3) confidence = "medium";
+  else if (h.samples >= 3 || reference) confidence = "medium";
   else confidence = "low";
-  if (h.samples < 3) notes.push(`Only ${h.samples} historical observation(s); history is inconclusive.`);
+  if (h.samples < 3 && !reference) notes.push(`Only ${h.samples} historical observation(s); history is inconclusive.`);
   if ((h.dispersion ?? 0) > 0.15) notes.push("Prices have been volatile.");
   if (currentSupply === 0) notes.push("Nothing is listed right now.");
   return {
     history: h,
-    typicalPrice: h.median,
-    typicalSupply: s.median,
+    // A provider reference is preferred: it reflects more scans than our stored history.
+    typicalPrice: reference?.typicalPrice ?? h.median,
+    typicalSupply: reference?.typicalSupply ?? s.median,
+    soldPerDay: reference?.soldPerDay ?? null,
+    typicalSource: reference ? reference.source : `median of ${h.samples} stored observation(s)`,
     currentLowest: levels[0]?.unitPrice ?? null,
     currentSupply,
     confidence,
