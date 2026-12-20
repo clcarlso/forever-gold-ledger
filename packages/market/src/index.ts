@@ -4,6 +4,7 @@ export * from "./blizzard";
 export * from "./forever-ah";
 export * from "./repository";
 export * from "./ingest";
+export * from "./sales";
 export * from "./search";
 export * from "./service";
 export * from "./observation";
