@@ -61,6 +61,14 @@ describe("menu and search", () => {
     const picked = await interact(env, ev(cid("pk", 20), { values: ["2840"] }));
     expect(renderText(picked)).toMatch(/20 × Copper Bar/);
     expect(ids(picked)).toContain(cid("pr", 2840, 20));
+    expect(ids(picked)).toContain(cid("tm", 2840, 20));
+  });
+
+  it("the Best times button opens the timing card, which links back to the price", async () => {
+    expect(responseMode("tm")).toBe("update");
+    const r = await interact(env, ev(cid("tm", 2840, 20)));
+    expect(renderText(r)).toMatch(/Best times: Copper Bar/);
+    expect(ids(r)).toContain(cid("pr", 2840, 20));
   });
 
   it("a search with no match says so and offers to search again", async () => {

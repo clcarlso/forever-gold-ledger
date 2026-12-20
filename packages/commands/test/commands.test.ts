@@ -43,7 +43,7 @@ const failed = (r: Reply) => r.embeds[0]?.title === "Couldn't do that";
 describe("command coverage", () => {
   it("defines every P0 command", () => {
     const names = COMMANDS.map((c) => c.name).sort();
-    expect(names).toEqual(["buy", "craft", "deals", "invest", "list", "market", "menu", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "undo", "unlist"]);
+    expect(names).toEqual(["buy", "craft", "deals", "invest", "list", "market", "menu", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "timing", "undo", "unlist"]);
     for (const c of COMMANDS) expect(c.ephemeral).toBe(true);
   });
 });
@@ -86,6 +86,13 @@ describe("market commands", () => {
     expect(r.embeds[0]!.image).toBe("price-trend.png");
     const png = r.files?.find((f) => f.name === "price-trend.png")?.data;
     expect(png?.subarray(1, 4).toString()).toBe("PNG");
+  });
+
+  it("/timing says what it still needs while history is short", async () => {
+    const t = text(await execute(env, inv("timing", { item: "Copper Bar" })));
+    expect(t).toMatch(/⏰ Best times: Copper Bar/);
+    expect(t).toMatch(/Still learning: hours need 5 days of prices/);
+    expect(t).toMatch(/Times in America\/Chicago/);
   });
 
   it("/price asks for a choice on ambiguous names", async () => {

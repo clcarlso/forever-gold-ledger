@@ -8,11 +8,15 @@ import {
   planCaps,
   planInvestment,
   priceSignals,
+  hourRange,
+  priceTiming,
   priceTrend,
   sparkline,
+  weekdayName,
   viewItemMarket,
   type DealInput,
   type PriceSignals,
+  type PriceTiming,
   type PriceTrend,
   type RecipeInfo,
   type TradingSettings,
@@ -24,6 +28,7 @@ import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
 import { searchForm } from "./interactions";
 import { trendPng } from "./chart";
+import { timingPng } from "./timing-chart";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 
 export interface Caller {
@@ -339,7 +344,8 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     }
     const typical = fields.find((f) => f.name === "Typical");
     if (typical && trend.median !== null) typical.value = g(trend.median);
-    fields.push({ name: `📈 Last ${trendSpan(trend)}`, value: trendText(trend) });
+    const hint = timingHint(priceTiming(trend.points, u.preferences.timezone));
+    fields.push({ name: `📈 Last ${trendSpan(trend)}`, value: [trendText(trend), hint].filter(Boolean).join("\n") });
     if (signals && signals.current !== null) fields.push({ name: "📊 Signals", value: signalsText(signals) });
   } else if (listings || view.history.samples) {
     fields.push({ name: `📈 Last ${TREND_DAYS} days`, value: "No history yet. A price is stored every hour; the chart appears after two." });
@@ -398,6 +404,89 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         { kind: "button", id: cid("pr", item.id, qty), label: "Refresh", emoji: "🔄", style: "secondary" },
         { kind: "button", id: cid("pq", item.id, qty), label: "Quantity", emoji: "🔢", style: "secondary" },
         { kind: "button", id: cid("b", item.id, qty, quote.averageUnitPrice ?? quote.lowestUnitPrice ?? undefined), label: "I bought it", emoji: "🛒", style: "success" },
+        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
+      ],
+      // Own row: Discord allows 5 buttons per row and the first row is full once Share is added.
+      [{ kind: "button", id: cid("tm", item.id, qty), label: "Best times to buy and list", emoji: "⏰", style: "secondary" }],
+    ],
+  };
+}
+
+const TIMING_CHART = "best-times.png";
+
+const pctOf = (bps: number) => `${Math.max(1, Math.abs(Math.round(bps / 100)))}%`;
+
+/** One line for /price: "⏰ Usually cheapest 4–7 AM, priciest 7–10 PM". Empty without a pattern. */
+function timingHint(t: PriceTiming): string {
+  const parts: string[] = [];
+  if (t.hourly?.buy && t.hourly.sell) parts.push(`cheapest ${hourRange(t.hourly.buy.start, t.hourly.buy.length)}, priciest ${hourRange(t.hourly.sell.start, t.hourly.sell.length)}`);
+  if (t.weekly?.buy && t.weekly.sell) parts.push(`cheapest on ${weekdayName(t.weekly.buy.start, true)}, priciest on ${weekdayName(t.weekly.sell.start, true)}`);
+  return parts.length ? `⏰ Usually ${parts.join(" · ")}` : "";
+}
+
+const STRENGTH: Record<"weak" | "clear", string> = {
+  clear: "✅ Steady pattern",
+  weak: "〰️ Weak pattern: a hint, not a rule",
+};
+
+/** /timing: when an item is usually cheapest (buy) and priciest (list), in the user's time zone. */
+async function timing(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
+  const query = reqStr(inv, "item");
+  const qty = int(inv, "quantity") ?? 1;
+  const item = await itemOrExplain(env, query);
+  const ctx = await u.market.context(env.now());
+  const tz = u.preferences.timezone;
+  const t = priceTiming(await u.market.trendHistory(ctx, item.id, TREND_DAYS), tz);
+  const lines: string[] = [];
+  const fields: EmbedField[] = [];
+
+  if (t.hourly?.buy && t.hourly.sell) {
+    lines.push(
+      `🛒 **Buy around ${hourRange(t.hourly.buy.start, t.hourly.buy.length)}**: usually ${pctOf(t.hourly.buy.vsNormalBps)} under normal`,
+      `💰 **List around ${hourRange(t.hourly.sell.start, t.hourly.sell.length)}**: usually ${pctOf(t.hourly.sell.vsNormalBps)} over normal`,
+      `${STRENGTH[t.hourly.strength as "weak" | "clear"]} by hour, from ${t.days} days of prices.`,
+    );
+  } else if (t.hourly) {
+    lines.push(`➖ **No real best hour.** The price is about the same all day (it moves about ${pctOf(t.hourly.swingBps)} at most). Buy when /price says cheap.`);
+  }
+  if (t.weekly?.buy && t.weekly.sell) {
+    lines.push(
+      `📅 **Cheapest on ${weekdayName(t.weekly.buy.start)}s** (${pctOf(t.weekly.buy.vsNormalBps)} under) · **priciest on ${weekdayName(t.weekly.sell.start)}s** (${pctOf(t.weekly.sell.vsNormalBps)} over)${t.weekly.strength === "weak" ? " · weak pattern" : ""}`,
+    );
+  } else if (t.weekly) {
+    lines.push("📅 No real best day: weekdays look about the same.");
+  }
+  if (t.quietHours) lines.push(`🤫 Fewest listings around ${hourRange(t.quietHours.start, t.quietHours.length)}: less undercutting if you list then.`);
+  if (t.needs) lines.push(`⏳ Still learning: ${t.needs}.${t.hours ? "" : " A price is stored every hour while the bot runs."}`);
+
+  if (t.hours) {
+    const hourVals = t.hours.map((h) => h.vsNormalBps);
+    fields.push({ name: "By hour, from 12 AM", value: `\`${sparkline(hourVals.map((v) => (v === null ? null : v)))}\`` });
+  }
+  if (t.weekdays) {
+    fields.push({
+      name: "By day",
+      value: t.weekdays.map((d) => `${weekdayName(d.key, true)} ${d.vsNormalBps === null ? "?" : `${d.vsNormalBps > 0 ? "+" : d.vsNormalBps < 0 ? "−" : ""}${Math.abs(Math.round(d.vsNormalBps / 100))}%`}`).join(" · "),
+    });
+  }
+
+  const chart = await timingPng(t, { credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` });
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        title: `⏰ Best times: ${item.name}`,
+        description: lines.join("\n") || "No price history yet.",
+        color: t.hourly?.strength === "clear" || t.weekly?.strength === "clear" ? COLORS.ok : COLORS.info,
+        fields,
+        footer: `Times in ${tz} · item ${item.id} · ${marketFooter(ctx, tz)}`,
+        ...(chart ? { image: TIMING_CHART } : {}),
+      },
+    ],
+    ...(chart ? { files: [{ name: TIMING_CHART, data: chart }] } : {}),
+    controls: [
+      [
+        { kind: "button", id: cid("pr", item.id, qty), label: "Price now", emoji: "💰", style: "primary" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
       ],
     ],
@@ -1237,6 +1326,8 @@ export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> 
         return await price(env, inv, u);
       case "market":
         return await market(env, u);
+      case "timing":
+        return await timing(env, inv, u);
       case "deals":
         return await deals(env, inv, u);
       case "craft":
