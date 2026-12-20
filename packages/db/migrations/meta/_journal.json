@@ -15,6 +15,13 @@
       "when": 1797791352439,
       "tag": "0001_character_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797797220304,
+      "tag": "0002_alerts",
+      "breakpoints": true
     }
   ]
 }

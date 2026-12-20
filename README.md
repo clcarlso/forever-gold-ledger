@@ -77,10 +77,22 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/portfolio`, `/profit [days]` | Cash, positions, listings, realized P&L and clearly labelled projections |
 | `/undo [transaction]` | Audited correction; blocked when later transactions depend on the same stock |
 | `/settings view|set|cash|learn` | Reserve, caps, ROI, AH cut, time zone, skills, tracked cash, known recipes |
+| `/watch add item price`, `/watch remove item`, `/watch list` | Watchlist: a DM when the cheapest listing is at or below your price |
+| `/alerts view`, `/alerts flips [on] [min_profit]`, `/alerts stoploss [on] [drop]`, `/alerts quiet start end` | Alert panel; DM when `/deals` finds a flip worth at least `min_profit` (default 50s); DM when something you hold sells `drop`% (default 15) below what you paid; hours with no DMs |
+
+### Alerts (DMs)
+
+After each hourly market download (in the bot with PGlite, or in `pnpm worker` with Postgres) the bot checks every user's alerts against the newest snapshot of their auction house and queues DMs in `alert_events`. The bot sends them within 30 seconds, so alerts work whichever process does the download.
+
+- **Watchlist**: one DM per dip. It fires when the cheapest listing is at or below the target, then waits until the price goes back above the target before it can fire again (and at most once every 3 hours).
+- **Flips**: the same search as `/deals` (your cash, reserve and position cap), medium or high confidence only, up to 3 per DM. The same item isn't sent again for 6 hours.
+- **Stop-loss**: for each item in your portfolio, a DM when the cheapest listing is at least `drop`% below your average cost. It shows what selling everything now would bring after the AH cut, whether your own listing is undercut, and whether the price looks like a dip compared with the week. The same holding is flagged again only after 24 hours, or sooner if it falls another full step. Nothing is sold for you.
+- **Never from stale data**, never during your quiet hours, and an alert not sent within 2 hours is dropped.
+- DMs have 💤 Snooze 24h and 🔕 Stop buttons. The `/alerts` panel has 📨 Test DM; if it never arrives, turn on Direct Messages from server members in the server's Privacy Settings.
 
 ### Buttons, menus and forms
 
-Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns `/menu` and `/search`.
+Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns new commands (`/menu`, `/search`, `/watch`, `/alerts`).
 
 - **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
 - **Several items match**: a pick list instead of an error.
@@ -172,6 +184,6 @@ TEST_DATABASE_URL=postgres://fgl:fgl@localhost:5432/fgl_test pnpm vitest run pac
 - AuctionHouse.fyi says WoW Forever has no Blizzard auction API, while AuctionHouse TK says it reads Blizzard's hourly snapshots for house 114. `pnpm market:probe` with a Blizzard key settles it.
 - The catalog comes from Umbral Market: every item seen on the Normal Horde US auction house plus profession recipes. Reagents never listed there get a placeholder name (`Item <id>`), and vendor prices are not known, so vendor flips are off until a vendor price source is added.
 - Demand and time-to-sell are heuristics from listed supply, labelled as such. There is no sold-volume model yet (P1).
-- Alerts, scheduled reports, watchlists and backtests (P1/P2) are not built; the tables and the Central-time scheduler helpers exist.
+- Scheduled reports and backtests (P1/P2) are not built; the Central-time scheduler helpers exist. Alerts cover watchlist prices and flips, not the PRD's supply, trend or risk signals yet.
 - Dashboard: no pagination, no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.
 - The Docker stack (Postgres, migrations, worker, backups, `pnpm db:copy`) has been built and run, but the bot has not yet connected to Discord from inside Docker.
