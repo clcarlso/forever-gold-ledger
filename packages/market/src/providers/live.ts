@@ -26,6 +26,9 @@ export interface LiveProvider {
   marketSummary?(market: LiveMarket): Promise<ItemObservation[]>;
   items(market: LiveMarket, itemIds: number[]): Promise<ItemObservation[]>;
   health(): Promise<ProviderHealth>;
+  /** Batch mode: minutes between scheduled refreshes; commands read the last batch in between. */
+  readonly batchEveryMinutes?: number;
+  refreshBatch?(market: LiveMarket, itemIds: number[]): Promise<{ requested: number; priced: number; dropped: number; calls: number }>;
 }
 
 export class RateLimitedError extends ProviderError {
@@ -67,6 +70,10 @@ export abstract class BaseLiveProvider implements LiveProvider {
   abstract items(market: LiveMarket, itemIds: number[]): Promise<ItemObservation[]>;
 
   protected abstract baseUrl(): string;
+  /** Headers every request carries (e.g. a User-Agent a provider asks for). */
+  protected extraHeaders(): Record<string, string> {
+    return {};
+  }
   protected authHeaders(): Record<string, string> {
     return this.cfg.apiKey ? { authorization: `Bearer ${this.cfg.apiKey}` } : {};
   }
@@ -96,14 +103,15 @@ export abstract class BaseLiveProvider implements LiveProvider {
     return this.cache.size;
   }
 
-  protected async get(path: string, as: "json" | "text" = "json"): Promise<{ body: unknown; headers: Headers }> {
+  /** `bypassCache`: always ask the provider and keep nothing (for callers that hold their own copy). */
+  protected async get(path: string, as: "json" | "text" = "json", opts: { bypassCache?: boolean } = {}): Promise<{ body: unknown; headers: Headers }> {
     const url = new URL(path, this.baseUrl()).toString();
     this.purgeCache();
-    const hit = this.cache.get(url);
+    const hit = opts.bypassCache ? undefined : this.cache.get(url);
     if (hit) return { body: hit.body, headers: hit.headers };
     const t = this.now().getTime();
     if (t < this.blockedUntil || !this.rateLimiter().tryAcquire()) throw new RateLimitedError(this.policy.label);
-    const res = await this.fetchImpl(url, { headers: { accept: as === "json" ? "application/json" : "text/plain", ...this.authHeaders() } });
+    const res = await this.fetchImpl(url, { headers: { accept: as === "json" ? "application/json" : "text/plain", ...this.extraHeaders(), ...this.authHeaders() } });
     if (res.status === 429 || res.status === 503) {
       const retry = Number(res.headers.get("retry-after") ?? "60");
       this.blockedUntil = t + (Number.isFinite(retry) ? retry : 60) * 1000;
@@ -113,7 +121,7 @@ export abstract class BaseLiveProvider implements LiveProvider {
     const body = as === "json" ? await res.json() : await res.text();
     const headerAge = cacheMaxAge(res.headers.get("cache-control"));
     const keepSeconds = Math.min(headerAge ?? storeLimitSeconds(this.policy), storeLimitSeconds(this.policy));
-    if (keepSeconds > 0) this.cache.set(url, { expiresAt: t + keepSeconds * 1000, body, headers: res.headers });
+    if (keepSeconds > 0 && !opts.bypassCache) this.cache.set(url, { expiresAt: t + keepSeconds * 1000, body, headers: res.headers });
     return { body, headers: res.headers };
   }
 

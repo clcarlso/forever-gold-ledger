@@ -243,8 +243,9 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     const lines = sel.assessed.map((a) => {
       const o = a.observation;
       const label = policyFor(o.provider as ProviderId).label;
-      const parts = [o.minUnitPrice !== null ? `lowest ${g(o.minUnitPrice)}${o.quantity !== null ? ` (${o.quantity} listed)` : ""}` : null, o.typicalPrice !== null ? `typical ${g(o.typicalPrice)}` : null, o.soldPerDay !== null ? `~${o.soldPerDay}/day sold (est.)` : null].filter(Boolean);
-      return `${sel.chosen === a ? "▶ " : ""}${label}: ${parts.join(", ") || "no price"}; ${formatAge(a.ageMs)} old${a.stale ? " (stale)" : ""}`;
+      const parts = [o.minUnitPrice !== null ? `lowest ${g(o.minUnitPrice)}${o.quantity !== null ? ` (${o.quantity} listed)` : ""}` : null, o.typicalPrice !== null ? `typical ${g(o.typicalPrice)}` : null, o.soldPerDay !== null ? `~${Math.round(o.soldPerDay).toLocaleString("en-US")}/day sold (est.)` : null].filter(Boolean);
+      const name = o.itemUrl ? ` ([${item.name}](${o.itemUrl}))` : "";
+      return `${sel.chosen === a ? "▶ " : ""}${label}${name}: ${parts.join(", ") || "no price"}; ${formatAge(a.ageMs)} old${a.stale ? " (stale)" : ""}`;
     });
     if (sel.errors.length) lines.push(...sel.errors.map((e) => `⚠ ${e}`));
     fields.push({ name: "Sources", value: clip(lines.join("\n") || "No source has this item.") });

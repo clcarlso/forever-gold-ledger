@@ -3,7 +3,7 @@
  * Code enforces these limits; the README and PRD summarise them.
  * Re-check the docs before relying on them: providers change terms.
  */
-export type ProviderId = "fixture" | "blizzard" | "auctionhouse-tk" | "ahledger" | "ahprice" | "auctionhouse-fyi" | "forever-ah";
+export type ProviderId = "fixture" | "blizzard" | "auctionhouse-tk" | "ahledger" | "ahprice" | "auctionhouse-fyi" | "umbral-market" | "forever-ah";
 
 /**
  * snapshot: whole-market snapshots we may store (up to `maxStoreSeconds`) and analyse.
@@ -151,6 +151,27 @@ export const PROVIDER_POLICIES: Record<ProviderId, ProviderPolicy> = {
     capabilities: { orderBook: false, history: true, volume: false, crafting: false, bulkSummary: false },
     notes: [
       "Anonymous: hourly prices and 7 days of history. Live updates, minute candles, order-book depth and volume need contributor (one upload every 7 days) or premium access.",
+    ],
+  },
+  "umbral-market": {
+    id: "umbral-market",
+    label: "Umbral Market",
+    homepage: "https://umbralmarket.com/forever",
+    mode: "live",
+    // Umbral Market republishes Blizzard's hourly auction data, so it is not independent of a Blizzard snapshot.
+    lineage: "blizzard-api",
+    maxStoreSeconds: 3_600, // Data changes when Blizzard publishes (hourly); we keep answers no longer than that.
+    archiveAllowed: false, // Terms: do not sell the data or republish it as our own price feed.
+    modelTrainingAllowed: false,
+    attribution: { required: true, text: "Data by Umbral Market", url: "https://umbralmarket.com/forever", nofollow: false },
+    // Published limit is 200 a minute per IP and endpoint; they ask for about one request per house per hour.
+    rateLimit: { perMinute: 30, perHour: 600 },
+    typicalLatencyMinutes: 60,
+    baseReliability: 0.85,
+    capabilities: { orderBook: false, history: true, volume: true, crafting: false, bulkSummary: true },
+    notes: [
+      "Free, no key. Prices read from Blizzard's WoW: Forever auction data about once an hour.",
+      "Show a visible 'Data by Umbral Market' link wherever prices appear; send a User-Agent naming the tool.",
     ],
   },
   "forever-ah": {
