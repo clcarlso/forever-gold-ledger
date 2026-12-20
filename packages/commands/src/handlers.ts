@@ -18,6 +18,7 @@ import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
 import { searchForm } from "./interactions";
+import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 
 export interface Caller {
@@ -54,7 +55,7 @@ export interface Invocation {
   caller: Caller;
 }
 
-class UserError extends Error {}
+export class UserError extends Error {}
 
 export function authorize(env: Pick<CommandEnv, "allowedGuildIds" | "allowedUserIds">, caller: Caller): { ok: true } | { ok: false; reason: string } {
   if (env.allowedUserIds.length && !env.allowedUserIds.includes(caller.discordUserId)) {
@@ -126,7 +127,7 @@ export function settingsFromPreferences(p: PreferencesRow): TradingSettings {
   };
 }
 
-async function itemOrExplain(env: CommandEnv, query: string): Promise<ItemRow> {
+export async function itemOrExplain(env: CommandEnv, query: string): Promise<ItemRow> {
   const r = await resolveItem(env.db, query);
   if (r.kind === "found") return r.item;
   if (r.kind === "not-found") throw new UserError(`No item matches "${query}".`);
@@ -146,7 +147,7 @@ async function recipeOrExplain(env: CommandEnv, query: string): Promise<RecipeIn
   throw new UserError(`"${query}" matches several recipes:\n${partial.map((r) => `• ${r.name} (ID ${r.id})`).join("\n")}`);
 }
 
-interface UserCtx {
+export interface UserCtx {
   userId: number;
   /** The auction house this user picked in /settings (default: the bot's market). */
   market: MarketService;
@@ -155,7 +156,7 @@ interface UserCtx {
   settings: TradingSettings;
 }
 
-async function userCtx(env: CommandEnv, caller: Caller): Promise<UserCtx> {
+export async function userCtx(env: CommandEnv, caller: Caller): Promise<UserCtx> {
   const user = await env.ledger.ensureUser(caller.discordUserId, { displayName: caller.displayName, character: env.defaultCharacter });
   const { preferences, character } = await env.ledger.profile(user.id);
   return { userId: user.id, preferences, character, settings: settingsFromPreferences(preferences), market: userMarket(env, preferences) };
@@ -764,6 +765,7 @@ function menu(): Reply {
         { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
         { kind: "button", id: cid("m", "market"), label: "Market", emoji: "📊", style: "secondary" },
         { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
+        { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },
       ],
     ],
   };
@@ -908,7 +910,7 @@ async function settingsPanel(env: CommandEnv, u: UserCtx, notice?: string): Prom
 }
 
 /** Switch the user's house; start downloading its listings if there are none yet. */
-async function chooseHouse(env: CommandEnv, u: UserCtx, key: string): Promise<string> {
+export async function chooseHouse(env: CommandEnv, u: UserCtx, key: string): Promise<string> {
   const m = marketByKey(key);
   if (!m) throw new UserError(`Unknown auction house "${key}".`);
   if (m.key === u.market.descriptor.key) return `Already looking at ${m.label}.`;
@@ -941,7 +943,7 @@ async function applyCharacter(env: CommandEnv, userId: number, c: CharacterSnaps
   });
 }
 
-async function loadCharacter(env: CommandEnv, u: UserCtx, name: string): Promise<void> {
+export async function loadCharacter(env: CommandEnv, u: UserCtx, name: string): Promise<void> {
   if (!env.characters) throw new UserError("Loading a character needs the Blizzard client (BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET in .env).");
   let c: CharacterSnapshot;
   try {
@@ -1081,6 +1083,7 @@ export type ComponentResult = { modal: ModalSpec } | { update: Reply };
 export async function handleComponent(env: CommandEnv, c: ComponentInvocation): Promise<ComponentResult> {
   const auth = authorize(env, c.caller);
   if (!auth.ok) return { update: errorReply(auth.reason) };
+  if (isSetupComponent(c.customId)) return handleSetupComponent(env, c);
   try {
     const u = await userCtx(env, c.caller);
     const meta = { interactionId: c.interactionId, source: "discord" as const, occurredAt: undefined, notes: "settings form" };
@@ -1142,6 +1145,12 @@ export async function handleComponent(env: CommandEnv, c: ComponentInvocation): 
 // ---------------------------------------------------------------------------
 
 export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> {
+  // Someone's very first command also offers the guided setup.
+  const firstRun = authorize(env, inv.caller).ok && !(await env.ledger.getUserByDiscordId(inv.caller.discordUserId));
+  return withWelcome(await runCommand(env, inv), firstRun);
+}
+
+async function runCommand(env: CommandEnv, inv: Invocation): Promise<Reply> {
   const spec = findCommand(inv.name);
   if (!spec) return errorReply(`Unknown command /${inv.name}`);
   const auth = authorize(env, inv.caller);
@@ -1151,6 +1160,7 @@ export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> 
     if (inv.name === "menu") return menu();
     if (inv.name === "search") return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
+    if (inv.name === "setup") return await setupStart(env, u);
     switch (inv.name) {
       case "price":
         return await price(env, inv, u);

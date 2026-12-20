@@ -126,6 +126,9 @@ importers:
       '@fgl/market':
         specifier: workspace:*
         version: link:../market
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@electric-sql/pglite@0.6.3)(@types/pg@8.23.1)(pg@8.23.1)
       zod:
         specifier: ^4.6.7
         version: 4.6.7

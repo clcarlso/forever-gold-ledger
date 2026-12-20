@@ -39,6 +39,7 @@ const money = (name: string, description: string, required = true): OptionSpec =
 
 export const COMMANDS: CommandSpec[] = [
   { name: "ping", description: "Bot health and market data readiness", ephemeral: true, defer: false },
+  { name: "setup", description: "Guided setup: auction house, character, gold and watchlist", ephemeral: true, defer: false },
   { name: "menu", description: "Buttons for everything: search, deals, crafts, plan, portfolio", ephemeral: true, defer: false },
   { name: "search", description: "Find an item in a pop-up form and see its price", ephemeral: true, defer: false },
   {
