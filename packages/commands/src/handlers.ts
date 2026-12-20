@@ -7,10 +7,12 @@ import {
   findDeals,
   planCaps,
   planInvestment,
+  priceSignals,
   priceTrend,
   sparkline,
   viewItemMarket,
   type DealInput,
+  type PriceSignals,
   type PriceTrend,
   type RecipeInfo,
   type TradingSettings,
@@ -269,6 +271,35 @@ function trendText(t: PriceTrend): string {
   return out.join("\n");
 }
 
+const SIGNAL_LABEL: Record<PriceSignals["signal"], string> = {
+  "buy-dip": "🟢 **Buy signal**",
+  falling: "🟠 **Dip, but falling**",
+  "sell-high": "💰 **Sell signal**",
+  "in-range": "⚪ **No signal**",
+  unknown: "⏳ **No signal yet**",
+};
+
+const VOLATILITY_TEXT: Record<PriceSignals["volatility"]["level"], (pct: string) => string> = {
+  steady: (p) => `🧊 Steady: moves about ${p} a day`,
+  moderate: (p) => `〰️ Some swing: about ${p} a day`,
+  swingy: (p) => `🎢 Swingy: about ${p} a day, more risk and more reward`,
+  wild: (p) => `🌋 Wild: about ${p} a day, risky to hold`,
+  unknown: () => "",
+};
+
+const DIRECTION_TEXT: Record<PriceSignals["averages"]["direction"], string> = { up: "▲ heading up", down: "▼ heading down", flat: "▶ holding level", unknown: "" };
+
+/** Buy/sell signal, volatility, floor and ceiling, and moving averages. */
+function signalsText(s: PriceSignals): string {
+  const out = [`${SIGNAL_LABEL[s.signal]}: ${s.reason}`];
+  const { dailySwingBps, level } = s.volatility;
+  if (dailySwingBps !== null) out.push(VOLATILITY_TEXT[level](`${Math.max(1, Math.round(dailySwingBps / 100))}%`));
+  if (s.levels.support !== null && s.levels.resistance !== null) out.push(dots(`Floor **${g(s.levels.support)}**`, `Ceiling **${g(s.levels.resistance)}**`));
+  const { ma24h, ma7d, direction } = s.averages;
+  if (ma24h !== null && ma7d !== null) out.push(dots(`24h avg ${g(ma24h)}`, `7d avg ${g(ma7d)}`, DIRECTION_TEXT[direction]));
+  return out.join("\n");
+}
+
 async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
   const query = reqStr(inv, "item");
   const qty = int(inv, "quantity") ?? 1;
@@ -296,7 +327,9 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       { name: "Listed", value: `${quote.availableQuantity.toLocaleString("en-US")} in ${quote.listingCount} listing${quote.listingCount === 1 ? "" : "s"}`, inline: true },
     );
   // 30 days of hourly lowest prices (Blizzard lets us keep 30 days): verdict, text trend and chart.
-  const trend = listings ? priceTrend(await u.market.trendHistory(ctx, item.id, TREND_DAYS), quote.lowestUnitPrice, { days: TREND_DAYS }) : null;
+  const history = listings ? await u.market.trendHistory(ctx, item.id, TREND_DAYS) : [];
+  const trend = listings ? priceTrend(history, quote.lowestUnitPrice, { days: TREND_DAYS }) : null;
+  const signals = listings ? priceSignals(history, quote.lowestUnitPrice, { days: TREND_DAYS }) : null;
   if (trend && trend.samples >= 2) {
     if (trend.current !== null) {
       // A cheap lowest price may be one stray listing: say how many units it covers.
@@ -307,6 +340,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     const typical = fields.find((f) => f.name === "Typical");
     if (typical && trend.median !== null) typical.value = g(trend.median);
     fields.push({ name: `📈 Last ${trendSpan(trend)}`, value: trendText(trend) });
+    if (signals && signals.current !== null) fields.push({ name: "📊 Signals", value: signalsText(signals) });
   } else if (listings || view.history.samples) {
     fields.push({ name: `📈 Last ${TREND_DAYS} days`, value: "No history yet. A price is stored every hour; the chart appears after two." });
   }
@@ -345,7 +379,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     const credit = creditsField(sel.observations.map((o) => o.attribution));
     if (credit) fields.push(credit);
   }
-  const chart = trend ? await trendPng(trend, { timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
+  const chart = trend ? await trendPng(trend, { signals, timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
   return {
     ephemeral: true,
     embeds: [

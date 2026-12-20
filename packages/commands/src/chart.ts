@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import path from "node:path";
-import type { PriceTrend, TrendVerdict } from "@fgl/engine";
+import type { PriceSignals, PriceTrend, TrendVerdict } from "@fgl/engine";
 
 /**
  * Price trend chart for /price: hourly lowest buyout as a line, the normal range
@@ -81,15 +81,24 @@ function rollingMedian(pts: readonly { observedAt: Date; minUnitPrice: number }[
 }
 
 /** The chart as an SVG document (also used by tests). Null when there is nothing to draw. */
-export function trendSvg(trend: PriceTrend, opts: { timeZone?: string; credit?: string } = {}): string | null {
+export interface ChartOptions {
+  timeZone?: string;
+  credit?: string;
+  /** Draws the usual floor (support) and ceiling (resistance) as dotted lines. */
+  signals?: PriceSignals | null;
+}
+
+export function trendSvg(trend: PriceTrend, opts: ChartOptions = {}): string | null {
   const pts = trend.points;
   if (pts.length < 2 || trend.median === null) return null;
   const timeZone = opts.timeZone ?? "America/Chicago";
   const prices = pts.map((p) => p.minUnitPrice).sort((a, b) => a - b);
   // Clip rare spikes (one 1c or 999g listing) so the normal range stays readable.
   const q = (f: number) => prices[Math.min(prices.length - 1, Math.max(0, Math.floor(f * (prices.length - 1))))]!;
-  let lo = Math.min(q(0.02), trend.p25!, trend.current ?? Infinity);
-  let hi = Math.max(q(0.98), trend.p75!, trend.current ?? -Infinity);
+  const support = opts.signals?.levels.support ?? null;
+  const resistance = opts.signals?.levels.resistance ?? null;
+  let lo = Math.min(q(0.02), trend.p25!, trend.current ?? Infinity, support ?? Infinity);
+  let hi = Math.max(q(0.98), trend.p75!, trend.current ?? -Infinity, resistance ?? -Infinity);
   if (hi === lo) {
     lo = Math.max(0, lo * 0.9);
     hi = hi * 1.1 + 1;
@@ -133,6 +142,17 @@ export function trendSvg(trend: PriceTrend, opts: { timeZone?: string; credit?: 
   // Median reference line, named at its end.
   const my = y(trend.median);
   out.push(`<line x1="${PAD.left}" x2="${PAD.left + pw}" y1="${f(my)}" y2="${f(my)}" stroke="${C.muted}" stroke-width="1.5" stroke-dasharray="6 4"/>`);
+
+  // Usual floor and ceiling (support and resistance), labelled inside the plot on the left.
+  for (const [v, label, color, dy] of [
+    [support, "floor", C.good, 20],
+    [resistance, "ceiling", C.bad, -8],
+  ] as const) {
+    if (v === null) continue;
+    const ly = y(v);
+    out.push(`<line x1="${PAD.left}" x2="${PAD.left + pw}" y1="${f(ly)}" y2="${f(ly)}" stroke="${color}" stroke-opacity="0.8" stroke-width="1.5" stroke-dasharray="2 4"/>`);
+    out.push(`<text x="${PAD.left + 8}" y="${f(ly + dy)}" font-size="15" fill="${color}">${label}</text>`);
+  }
 
   // Hourly lowest price as a faint line, its rolling median (6h, or 12h over a week) bold
   // on top so one odd listing does not hide the trend. A gap over 3 hours breaks both.
@@ -200,7 +220,7 @@ function fonts(): string[] {
  * The chart as a PNG, or null when there is too little history or the renderer
  * is unavailable (the text trend line in the reply still works then).
  */
-export async function trendPng(trend: PriceTrend, opts: { timeZone?: string; credit?: string } = {}): Promise<Buffer | null> {
+export async function trendPng(trend: PriceTrend, opts: ChartOptions = {}): Promise<Buffer | null> {
   const svg = trendSvg(trend, opts);
   if (!svg) return null;
   try {

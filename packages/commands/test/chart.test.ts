@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { priceTrend } from "@fgl/engine";
+import { priceSignals, priceTrend } from "@fgl/engine";
 import { axisMoney, trendPng, trendSvg } from "../src/chart";
 
 const end = Date.UTC(2026, 11, 20, 12);
@@ -20,6 +20,16 @@ describe("price chart", () => {
     expect(svg).toContain("90s");
     expect(svg).toContain("Data: Blizzard");
     expect(svg).toContain("Dec 17");
+  });
+
+  it("draws the usual floor and ceiling when signals are given", () => {
+    const week = Array.from({ length: 24 * 7 }, (_, i) => ({ observedAt: new Date(end - (24 * 7 - 1 - i) * 3_600_000), minUnitPrice: 10_000 + (i % 24) * 100, totalQuantity: 10 }));
+    const signals = priceSignals(week, 9_000);
+    expect(signals.signal).toBe("buy-dip");
+    const svg = trendSvg(priceTrend(week, 9_000), { signals, timeZone: "UTC" })!;
+    expect(svg).toContain(">floor<");
+    expect(svg).toContain(">ceiling<");
+    expect(trendSvg(priceTrend(week, 9_000), { timeZone: "UTC" })).not.toContain(">floor<");
   });
 
   it("renders a PNG, and nothing without history", async () => {
