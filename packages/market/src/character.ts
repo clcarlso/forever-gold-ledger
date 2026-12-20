@@ -6,7 +6,7 @@ import { ProviderError } from "./types";
  * Checked 2026-12-20 with an app (client-credentials) token, no player login:
  * Forever characters have a first name and a surname, and the route has no
  * realm: /profile/wow/character/{first}-{surname}?namespace=profile-forever-us
- * (e.g. sigrid-sarkova). /professions lists each profession with skill points
+ * (e.g. aria-stonefield). /professions lists each profession with skill points
  * and known_recipes, whose ids are the catalog's recipe ids. Gold is not public.
  */
 export interface CharacterSnapshot {
@@ -28,7 +28,7 @@ export interface CharacterSource {
   fetchCharacter(slug: string): Promise<CharacterSnapshot>;
 }
 
-/** "Sigrid Sarkova", "sigrid-sarkova" or "SIGRID sarkova" → "sigrid-sarkova". */
+/** "Aria Stonefield", "aria-stonefield" or "ARIA stonefield" → "aria-stonefield". */
 export function characterSlug(input: string): string {
   return input
     .trim()
@@ -150,7 +150,7 @@ export class BlizzardProfileClient implements CharacterSource {
 
 export class CharacterNotFoundError extends Error {
   constructor(path: string) {
-    super(`No WoW: Forever character found${path ? ` at ${path}` : ""}. Use first name and surname, e.g. "Sigrid Sarkova".`);
+    super(`No WoW: Forever character found${path ? ` at ${path}` : ""}. Use first name and surname, e.g. "Aria Stonefield".`);
     this.name = "CharacterNotFoundError";
   }
 }

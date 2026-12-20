@@ -995,7 +995,7 @@ function editModal(u: UserCtx, cash: number): ModalSpec {
         label: "Character (first name and surname)",
         description: "Loads level, professions and recipes from Blizzard",
         value: u.character.blizzardSlug ? u.character.name : "",
-        placeholder: "Sigrid Sarkova",
+        placeholder: "Aria Stonefield",
         required: false,
       },
       { kind: "text", id: "cash", label: "Gold on hand", description: "What your wallet shows in game, e.g. 14g 20s", value: g(cash), required: false },

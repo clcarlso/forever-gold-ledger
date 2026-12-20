@@ -14,11 +14,11 @@ import {
   type CharacterSource,
 } from "@fgl/market";
 
-// Trimmed from the real answers for sigrid-sarkova on profile-forever-us (2026-12-20).
+// Trimmed from real profile-forever-us answers (2026-12-20), with the name changed.
 const SUMMARY = {
   id: 1,
-  name: "Sigrid",
-  surname: "Sarkova",
+  name: "Aria",
+  surname: "Stonefield",
   level: 42,
   faction: { type: "HORDE", name: "Horde" },
   race: { name: "Undead", id: 5 },
@@ -35,13 +35,13 @@ const PROFESSIONS = {
 
 describe("Blizzard character profile", () => {
   it("builds the Forever slug from first name and surname", () => {
-    expect(characterSlug("Sigrid Sarkova")).toBe("sigrid-sarkova");
-    expect(characterSlug("  KORVIK-sarkova ")).toBe("korvik-sarkova");
+    expect(characterSlug("Aria Stonefield")).toBe("aria-stonefield");
+    expect(characterSlug("  BRAM-stonefield ")).toBe("bram-stonefield");
   });
 
   it("reads level, class, faction, ruleset, skills and known recipes", () => {
-    const c = parseCharacter("sigrid-sarkova", SUMMARY, PROFESSIONS);
-    expect(c).toMatchObject({ name: "Sigrid", surname: "Sarkova", level: 42, className: "warrior", race: "Undead", faction: "horde", ruleset: "normal" });
+    const c = parseCharacter("aria-stonefield", SUMMARY, PROFESSIONS);
+    expect(c).toMatchObject({ name: "Aria", surname: "Stonefield", level: 42, className: "warrior", race: "Undead", faction: "horde", ruleset: "normal" });
     expect(c.professions).toEqual({ mining: 186, blacksmithing: 150, "first-aid": 225 });
     expect(c.knownRecipeIds).toEqual([1001, 1002, 1838, 2001]);
   });
@@ -65,9 +65,9 @@ describe("Blizzard character profile", () => {
       locale: "en_US",
       fetch: fake,
     });
-    const c = await client.fetchCharacter("Sigrid Sarkova");
+    const c = await client.fetchCharacter("Aria Stonefield");
     expect(c.level).toBe(42);
-    expect(urls).toContain("https://us.api.blizzard.com/profile/wow/character/sigrid-sarkova?namespace=profile-forever-us&locale=en_US");
+    expect(urls).toContain("https://us.api.blizzard.com/profile/wow/character/aria-stonefield?namespace=profile-forever-us&locale=en_US");
     expect(urls.filter((u) => u.includes("oauth"))).toHaveLength(1);
     await expect(client.fetchCharacter("Nobody Here")).rejects.toBeInstanceOf(CharacterNotFoundError);
   });
@@ -96,8 +96,8 @@ describe("/settings character", () => {
     h = await openMigratedDb("pglite://memory");
     const adapter = new FixtureAdapter();
     await seedFromFixture(h.db, adapter);
-    profiles["sigrid-sarkova"] = parseCharacter("sigrid-sarkova", SUMMARY, PROFESSIONS);
-    profiles["korvik-sarkova"] = parseCharacter("korvik-sarkova", { ...SUMMARY, name: "Korvik", level: 23, faction: { type: "ALLIANCE" }, ruleset: { name: "PvP" } }, {});
+    profiles["aria-stonefield"] = parseCharacter("aria-stonefield", SUMMARY, PROFESSIONS);
+    profiles["bram-stonefield"] = parseCharacter("bram-stonefield", { ...SUMMARY, name: "Bram", level: 23, faction: { type: "ALLIANCE" }, ruleset: { name: "PvP" } }, {});
     env = {
       db: h.db,
       market: new MarketService(h.db, { adapter }),
@@ -111,8 +111,8 @@ describe("/settings character", () => {
   afterAll(() => h.close());
 
   it("loads the character, skills and recipes from Blizzard", async () => {
-    const out = renderText(await execute(env, inv("character", { name: "Sigrid Sarkova" })));
-    expect(out).toMatch(/Sigrid Sarkova, level 42 Undead warrior/);
+    const out = renderText(await execute(env, inv("character", { name: "Aria Stonefield" })));
+    expect(out).toMatch(/Aria Stonefield, level 42 Undead warrior/);
     expect(out).toMatch(/From Blizzard, updated/);
     expect(out).toMatch(/mining 186/);
     expect(out).toMatch(/Smelt Tin/);
@@ -120,9 +120,9 @@ describe("/settings character", () => {
   });
 
   it("warns when the character trades on another auction house", async () => {
-    const out = renderText(await execute(env, inv("character", { name: "korvik sarkova" }, "korvik-user")));
+    const out = renderText(await execute(env, inv("character", { name: "bram stonefield" }, "bram-user")));
     expect(out).toMatch(/Different auction house/);
-    expect(out).toMatch(/Korvik Sarkova trades on \*\*PvP Alliance US\*\*/);
+    expect(out).toMatch(/Bram Stonefield trades on \*\*PvP Alliance US\*\*/);
   });
 
   it("explains an unknown name", async () => {
@@ -131,16 +131,16 @@ describe("/settings character", () => {
   });
 
   it("refreshes linked characters (hourly in the bot)", async () => {
-    profiles["sigrid-sarkova"] = { ...profiles["sigrid-sarkova"]!, level: 43, knownRecipeIds: [1001, 1002, 1003] };
+    profiles["aria-stonefield"] = { ...profiles["aria-stonefield"]!, level: 43, knownRecipeIds: [1001, 1002, 1003] };
     const results = await syncCharacters(env);
-    expect(results.filter((r) => r.ok).map((r) => r.slug).sort()).toEqual(["korvik-sarkova", "sigrid-sarkova"]);
+    expect(results.filter((r) => r.ok).map((r) => r.slug).sort()).toEqual(["aria-stonefield", "bram-stonefield"]);
     const out = renderText(await execute(env, inv("view", {})));
     expect(out).toMatch(/level 43/);
     expect(out).toMatch(/Smelt Bronze/);
   });
 
   it("says how to enable it without a Blizzard client", async () => {
-    const out = renderText(await execute({ ...env, characters: undefined }, inv("character", { name: "Sigrid Sarkova" })));
+    const out = renderText(await execute({ ...env, characters: undefined }, inv("character", { name: "Aria Stonefield" })));
     expect(out).toMatch(/BLIZZARD_CLIENT_ID/);
   });
 });
@@ -149,6 +149,6 @@ describe("marketMismatch", () => {
   const market = { key: "us-normal-horde", faction: "horde", ruleset: "normal", label: "Normal Horde US" };
   it("is quiet for hand-entered characters and matching ones", () => {
     expect(marketMismatch({ name: "Main", faction: null, ruleset: null }, market)).toBeNull();
-    expect(marketMismatch({ name: "Sigrid", faction: "horde", ruleset: "normal" }, market)).toBeNull();
+    expect(marketMismatch({ name: "Aria", faction: "horde", ruleset: "normal" }, market)).toBeNull();
   });
 });
