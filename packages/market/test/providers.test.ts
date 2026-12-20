@@ -19,6 +19,7 @@ import {
   parseAhledgerPrice,
   parseAhledgerPriceTable,
   parseAhpricePrices,
+  parseAhpriceCsv,
   parseFyiPrice,
   policyFor,
   retentionDays,
@@ -359,47 +360,61 @@ describe("Umbral Market", () => {
 });
 
 describe("AHPrice batch mode", () => {
-  const priceBody = (url: string) => {
-    const ids = new URL(url).searchParams.get("ids")!.split(",").map(Number);
-    return JSON.stringify({ items: ids.map((id) => ({ item_id: id, as_of: now.toISOString(), data_age_seconds: 600, true_value_copper: 100 + id, latest_floor_copper: 90 + id })) });
-  };
+  // Header and first row as returned by /api/v1/export/prices.csv on 2026-12-20; the quoted row checks commas in names.
+  const CSV = [
+    "item_id,name,market_avg_copper,latest_floor_copper,samples,last_seen_at,true_value_copper",
+    "2840,Copper Bar,174,164,711,2026-12-20T12:01:35Z,160",
+    '2589,"Linen Cloth, Bolt of ""Fine""",25,22,877,2026-12-20T12:01:35Z,20',
+    "9999,Never Seen,,,0,,",
+  ].join("\r\n");
 
-  it("fits each batch inside the hourly and daily limits", () => {
-    expect(new AhpriceProvider({ batchEveryMinutes: 15 }).callsPerBatch()).toBe(1); // 96 batches a day, 100/day and 10/hour free
-    expect(new AhpriceProvider({ batchEveryMinutes: 15, apiKey: "ahp_x" }).callsPerBatch()).toBe(260); // 25,000/day Pro
-    expect(new AhpriceProvider({ batchEveryMinutes: 5 }).callsPerBatch()).toBe(0); // 288 a day cannot fit in 100
-    expect(new AhpriceProvider().callsPerBatch()).toBe(0);
+  it("parses the export by column name, honours quotes and skips items never seen", () => {
+    const rows = parseAhpriceCsv(CSV, "us-normal-horde", now, null);
+    expect(rows.map((r) => r.itemId)).toEqual([2840, 2589]);
+    expect(rows[0]).toMatchObject({ minUnitPrice: 164, typicalPrice: 160, samples: 711, provider: "ahprice" });
+    expect(rows[1]).toMatchObject({ minUnitPrice: 22, typicalPrice: 20 });
+    expect(() => parseAhpriceCsv("nope", "k", now, null)).toThrow(/header/);
   });
 
-  it("refreshes once, answers every command from memory, and lets the table expire after an hour", async () => {
+  it("only batches at a pace that fits the hourly and daily limits", () => {
+    expect(new AhpriceProvider({ batchEveryMinutes: 15 }).batchFitsBudget()).toBe(true); // 96 a day of 100, 4 an hour of 10
+    expect(new AhpriceProvider({ batchEveryMinutes: 10 }).batchFitsBudget()).toBe(false); // 144 a day
+    expect(new AhpriceProvider({ batchEveryMinutes: 1, apiKey: "ahp_x" }).batchFitsBudget()).toBe(true); // 1,440 a day of 25,000
+    expect(new AhpriceProvider().batchFitsBudget()).toBe(false);
+  });
+
+  it("downloads the whole market once, answers commands from memory, and expires after an hour", async () => {
     let t = now.getTime();
     const log: string[] = [];
     const f = (async (url: string | URL) => {
       log.push(String(url));
-      return new Response(priceBody(String(url)), { headers: { "cache-control": "no-store" } });
+      return new Response(CSV, { headers: { "cache-control": "max-age=3600" } });
     }) as typeof fetch;
     const p = new AhpriceProvider({ batchEveryMinutes: 15, now: () => new Date(t), fetch: f });
-    const ids = Array.from({ length: 120 }, (_, i) => i + 1);
-    expect(await p.items(market, [1])).toEqual([]); // nothing until the first batch; no on-demand call
-    expect(await p.refreshBatch(market, ids)).toEqual({ requested: 120, priced: 50, dropped: 70, calls: 1 });
+    expect(await p.items(market, [2840])).toEqual([]); // nothing before the first download, and no on-demand call
+    expect(await p.refreshBatch(market)).toEqual({ priced: 2, calls: 1 });
+    expect(new URL(log[0]!).pathname + new URL(log[0]!).search).toBe("/api/v1/export/prices.csv?realm=us-normal-horde&faction=horde");
+    for (let i = 0; i < 20; i++) await p.items(market, [2840]);
     expect(log).toHaveLength(1);
-    for (let i = 0; i < 20; i++) await p.items(market, [2, 3]);
-    expect(log).toHaveLength(1);
-    expect((await p.items(market, [2, 99])).map((o) => o.itemId)).toEqual([2]);
-    expect(await p.marketSummary!(market)).toHaveLength(50);
-    expect((await p.health()).detail).toMatch(/batched every 15 min, last 0m ago: 50 of 120 items priced, 70 over the 50-item budget/);
+    expect((await p.items(market, [2840, 12345])).map((o) => o.itemId)).toEqual([2840]);
+    expect(await p.marketSummary!(market)).toHaveLength(2);
+    expect((await p.health()).detail).toBe("no key (free tier); whole market every 15 min; last 0m ago, 2 items");
+    // The next scheduled refresh really asks again, despite the hour-long Cache-Control.
+    t += 15 * 60_000;
+    await p.refreshBatch(market);
+    expect(log).toHaveLength(2);
     t += 61 * 60_000;
-    expect(await p.items(market, [2])).toEqual([]);
+    expect(await p.items(market, [2840])).toEqual([]);
   });
 
-  it("keeps the previous batch when a refresh fails", async () => {
+  it("keeps the previous download when a refresh fails", async () => {
     let fail = false;
-    const f = (async (url: string | URL) => (fail ? new Response("down", { status: 500 }) : new Response(priceBody(String(url))))) as typeof fetch;
+    const f = (async () => (fail ? new Response("down", { status: 500 }) : new Response(CSV))) as typeof fetch;
     const p = new AhpriceProvider({ batchEveryMinutes: 15, now: () => now, fetch: f });
-    await p.refreshBatch(market, [1, 2]);
+    await p.refreshBatch(market);
     fail = true;
-    await expect(p.refreshBatch(market, [1, 2])).rejects.toThrow(/500/);
-    expect(await p.items(market, [1])).toHaveLength(1);
-    expect((await p.health()).detail).toMatch(/error/);
+    await expect(p.refreshBatch(market)).rejects.toThrow(/500/);
+    expect(await p.items(market, [2840])).toHaveLength(1);
+    expect((await p.health()).detail).toMatch(/failed .*still answering from the previous 2 items/);
   });
 });

@@ -28,7 +28,7 @@ export interface LiveProvider {
   health(): Promise<ProviderHealth>;
   /** Batch mode: minutes between scheduled refreshes; commands read the last batch in between. */
   readonly batchEveryMinutes?: number;
-  refreshBatch?(market: LiveMarket, itemIds: number[]): Promise<{ requested: number; priced: number; dropped: number; calls: number }>;
+  refreshBatch?(market: LiveMarket): Promise<{ priced: number; calls: number }>;
 }
 
 export class RateLimitedError extends ProviderError {

@@ -35,7 +35,7 @@ function startLiveBatches(): void {
   if (!providers.length) return;
   const everyMs = Math.min(...providers.map((p) => p.batchEveryMinutes!)) * 60_000;
   const run = async () => {
-    const results = await commandEnv.market.refreshLiveBatches(new Date(), env.AHPRICE_BATCH_ITEMS);
+    const results = await commandEnv.market.refreshLiveBatches(new Date());
     for (const r of results) log(r.error ? "warn" : "info", "live batch", r);
   };
   void run().catch((err) => log("error", "live batch failed", { error: String(err) }));

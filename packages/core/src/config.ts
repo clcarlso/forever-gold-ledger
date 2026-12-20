@@ -45,10 +45,8 @@ export const envSchema = z.object({
   LIVE_PROVIDERS: csv.pipe(z.array(z.enum(["ahledger", "ahprice", "auctionhouse-fyi", "umbral-market"]))),
   AHLEDGER_API_KEY: z.string().optional(),
   AHPRICE_API_KEY: z.string().optional(),
-  /** Refresh AHPrice in one batch every N minutes and answer from it in between (0 = call per command). */
+  /** Download AHPrice's whole market every N minutes and answer from it in between (0 = call per command). */
   AHPRICE_BATCH_MINUTES: z.coerce.number().int().min(0).default(15),
-  /** Item ids the AHPrice batch prices (comma-separated). Empty = the item catalog, cut to the request budget. */
-  AHPRICE_BATCH_ITEMS: csv.transform((ids) => ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)),
   AUCTIONHOUSE_FYI_API_KEY: z.string().optional(),
 
   FOREVER_AH_BASE_URL: z.string().optional(),
