@@ -149,5 +149,6 @@ export function marketIdentity(row: MarketRow): import("./types").MarketIdentity
     ruleset: row.ruleset as import("@fgl/core").Ruleset,
     houseId: row.houseId,
     namespace: row.namespace,
+    rulesetId: row.rulesetId,
   };
 }

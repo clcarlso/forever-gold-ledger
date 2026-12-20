@@ -155,22 +155,32 @@ describe("Blizzard adapter (offline)", () => {
         expect((init?.headers as Record<string, string>).authorization).toMatch(/^Basic /);
         return new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }), { status: 200 });
       }
-      return new Response(JSON.stringify(payload), { status: 200, headers: { "last-modified": "Sun, 20 Dec 2026 06:03:00 GMT" } });
+      // Shapes as WoW: Forever answers them: gear on the house route (buyout), stackables on /commodities (unit_price).
+      if (String(url).includes("/commodities")) {
+        return new Response(JSON.stringify({ auctions: [payload.auctions[0], { id: 6, item: { id: 2840 }, quantity: 5, unit_price: 150, time_left: "LONG" }] }), { status: 200, headers: { "last-modified": "Sun, 20 Dec 2026 06:02:00 GMT" } });
+      }
+      return new Response(JSON.stringify({ auctions: payload.auctions.slice(1) }), { status: 200, headers: { "last-modified": "Sun, 20 Dec 2026 06:03:00 GMT" } });
     }) as typeof fetch;
     const adapter = new BlizzardAdapter({
       clientId: "id",
       clientSecret: "secret",
       apiHost: "https://us.api.blizzard.com",
       oauthUrl: "https://oauth.battle.net/token",
-      auctionsPath: "/data/wow/auctions/{houseId}",
+      auctionsPath: "/data/wow/ruleset/{rulesetId}/auctions/{houseId}",
       namespace: "dynamic-forever-us",
       locale: "en_US",
       fetch: fakeFetch,
     });
-    const snap = await adapter.fetchSnapshot({ region: "us", faction: "horde", ruleset: "normal", houseId: 114, namespace: "dynamic-forever-us" });
-    expect(calls[1]).toBe("https://us.api.blizzard.com/data/wow/auctions/114?namespace=dynamic-forever-us&locale=en_US");
-    expect(snap.observedAt.toISOString()).toBe("2026-12-20T06:03:00.000Z");
-    expect(snap.listings).toHaveLength(4);
+    const snap = await adapter.fetchSnapshot({ region: "us", faction: "horde", ruleset: "normal", rulesetId: 2, houseId: 114, namespace: "dynamic-forever-us" });
+    expect(calls.slice(1)).toEqual([
+      "https://us.api.blizzard.com/data/wow/ruleset/2/auctions/114?namespace=dynamic-forever-us&locale=en_US",
+      "https://us.api.blizzard.com/data/wow/ruleset/2/auctions/114/commodities?namespace=dynamic-forever-us&locale=en_US",
+    ]);
+    // Dated by the older of the two answers.
+    expect(snap.observedAt.toISOString()).toBe("2026-12-20T06:02:00.000Z");
+    // 3 house listings + 2 commodities, merged into one book.
+    expect(snap.listings).toHaveLength(5);
+    expect(snap.listings.filter((l) => l.itemId === 2840).map((l) => l.unitPrice)).toEqual([140, 150]);
     await expect(adapter.fetchSnapshot({ region: "us", faction: "horde", ruleset: "normal", houseId: 114, namespace: "dynamic-classic-us" })).rejects.toThrow(/Namespace/);
   });
 
@@ -184,5 +194,17 @@ describe("Blizzard adapter (offline)", () => {
     const adapter = new BlizzardAdapter({ clientId: "a", clientSecret: "b", apiHost: "https://x", oauthUrl: "https://x/oauth", auctionsPath: "/a/{houseId}", namespace: "dynamic-forever-us", locale: "en_US", fetch: fakeFetch });
     await expect(adapter.fetchSnapshot({ region: "us", faction: "horde", ruleset: "normal", houseId: 114, namespace: "dynamic-forever-us" })).rejects.toThrow(/404/);
     expect(n).toBe(1);
+  });
+
+  it("skips commodities when the path is set empty", async () => {
+    const urls: string[] = [];
+    const fakeFetch = (async (url: string | URL) => {
+      if (String(url).includes("oauth")) return new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }));
+      urls.push(String(url));
+      return new Response(JSON.stringify(payload));
+    }) as typeof fetch;
+    const adapter = new BlizzardAdapter({ clientId: "a", clientSecret: "b", apiHost: "https://x", oauthUrl: "https://x/oauth", auctionsPath: "/a/{houseId}", commoditiesPath: "", namespace: "dynamic-forever-us", locale: "en_US", fetch: fakeFetch });
+    await adapter.fetchSnapshot({ region: "us", faction: "horde", ruleset: "normal", houseId: 114, namespace: "dynamic-forever-us" });
+    expect(urls).toEqual(["https://x/a/114?namespace=dynamic-forever-us&locale=en_US"]);
   });
 });
