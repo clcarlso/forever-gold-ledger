@@ -277,8 +277,12 @@ export async function handleSetupComponent(env: CommandEnv, c: ComponentInvocati
     if (c.customId === SETUP_START) return { update: await setupCard(env, u, 1) };
     if (c.customId.startsWith(`${P}:step:`)) return { update: await setupCard(env, u, Number(c.customId.split(":")[3]) || 1) };
     switch (c.customId) {
-      case HOUSE_SELECT:
-        return { update: await setupCard(env, u, 2, `✅ ${await chooseHouse(env, u, c.values?.[0] ?? "")}`) };
+      case HOUSE_SELECT: {
+        const key = c.values?.[0] ?? "";
+        // Keeping the house they already have needs no "already looking at" note.
+        const note = key === u.market.descriptor.key ? `Using **${u.market.descriptor.label}**.` : await chooseHouse(env, u, key);
+        return { update: await setupCard(env, u, 2, `✅ ${note}`) };
+      }
       case CHARACTER_BUTTON:
         return { modal: characterForm(u) };
       case CHARACTER_FORM: {
