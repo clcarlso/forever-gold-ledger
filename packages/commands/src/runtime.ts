@@ -47,7 +47,7 @@ export function createLiveProviders(env: AppEnv, now: () => Date = () => new Dat
       case "ahledger":
         return new AhledgerProvider({ apiKey: env.AHLEDGER_API_KEY, now });
       case "ahprice":
-        return new AhpriceProvider({ apiKey: env.AHPRICE_API_KEY, now });
+        return new AhpriceProvider({ apiKey: env.AHPRICE_API_KEY, now, batchEveryMinutes: env.AHPRICE_BATCH_MINUTES });
       case "auctionhouse-fyi":
         return new AuctionhouseFyiProvider({ apiKey: env.AUCTIONHOUSE_FYI_API_KEY, now });
       case "umbral-market":

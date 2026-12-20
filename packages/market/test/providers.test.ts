@@ -357,3 +357,49 @@ describe("Umbral Market", () => {
     expect(cc.lineages).toBe(1);
   });
 });
+
+describe("AHPrice batch mode", () => {
+  const priceBody = (url: string) => {
+    const ids = new URL(url).searchParams.get("ids")!.split(",").map(Number);
+    return JSON.stringify({ items: ids.map((id) => ({ item_id: id, as_of: now.toISOString(), data_age_seconds: 600, true_value_copper: 100 + id, latest_floor_copper: 90 + id })) });
+  };
+
+  it("fits each batch inside the hourly and daily limits", () => {
+    expect(new AhpriceProvider({ batchEveryMinutes: 15 }).callsPerBatch()).toBe(1); // 96 batches a day, 100/day and 10/hour free
+    expect(new AhpriceProvider({ batchEveryMinutes: 15, apiKey: "ahp_x" }).callsPerBatch()).toBe(260); // 25,000/day Pro
+    expect(new AhpriceProvider({ batchEveryMinutes: 5 }).callsPerBatch()).toBe(0); // 288 a day cannot fit in 100
+    expect(new AhpriceProvider().callsPerBatch()).toBe(0);
+  });
+
+  it("refreshes once, answers every command from memory, and lets the table expire after an hour", async () => {
+    let t = now.getTime();
+    const log: string[] = [];
+    const f = (async (url: string | URL) => {
+      log.push(String(url));
+      return new Response(priceBody(String(url)), { headers: { "cache-control": "no-store" } });
+    }) as typeof fetch;
+    const p = new AhpriceProvider({ batchEveryMinutes: 15, now: () => new Date(t), fetch: f });
+    const ids = Array.from({ length: 120 }, (_, i) => i + 1);
+    expect(await p.items(market, [1])).toEqual([]); // nothing until the first batch; no on-demand call
+    expect(await p.refreshBatch(market, ids)).toEqual({ requested: 120, priced: 50, dropped: 70, calls: 1 });
+    expect(log).toHaveLength(1);
+    for (let i = 0; i < 20; i++) await p.items(market, [2, 3]);
+    expect(log).toHaveLength(1);
+    expect((await p.items(market, [2, 99])).map((o) => o.itemId)).toEqual([2]);
+    expect(await p.marketSummary!(market)).toHaveLength(50);
+    expect((await p.health()).detail).toMatch(/batched every 15 min, last 0m ago: 50 of 120 items priced, 70 over the 50-item budget/);
+    t += 61 * 60_000;
+    expect(await p.items(market, [2])).toEqual([]);
+  });
+
+  it("keeps the previous batch when a refresh fails", async () => {
+    let fail = false;
+    const f = (async (url: string | URL) => (fail ? new Response("down", { status: 500 }) : new Response(priceBody(String(url))))) as typeof fetch;
+    const p = new AhpriceProvider({ batchEveryMinutes: 15, now: () => now, fetch: f });
+    await p.refreshBatch(market, [1, 2]);
+    fail = true;
+    await expect(p.refreshBatch(market, [1, 2])).rejects.toThrow(/500/);
+    expect(await p.items(market, [1])).toHaveLength(1);
+    expect((await p.health()).detail).toMatch(/error/);
+  });
+});

@@ -20,7 +20,27 @@ if (env.NODE_ENV === "production" && env.DISCORD_ALLOWED_GUILD_IDS.length === 0)
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-client.once(Events.ClientReady, (c) => log("info", "ready", { user: c.user.tag, guilds: c.guilds.cache.size }));
+client.once(Events.ClientReady, (c) => {
+  log("info", "ready", { user: c.user.tag, guilds: c.guilds.cache.size });
+  startLiveBatches();
+});
+
+/**
+ * Batch providers (AHPrice) are refreshed here, inside the bot, because their
+ * answers live only in this process's memory: they are never written to the database.
+ */
+let batchTimer: NodeJS.Timeout | null = null;
+function startLiveBatches(): void {
+  const providers = commandEnv.market.batchProviders;
+  if (!providers.length) return;
+  const everyMs = Math.min(...providers.map((p) => p.batchEveryMinutes!)) * 60_000;
+  const run = async () => {
+    const results = await commandEnv.market.refreshLiveBatches(new Date(), env.AHPRICE_BATCH_ITEMS);
+    for (const r of results) log(r.error ? "warn" : "info", "live batch", r);
+  };
+  void run().catch((err) => log("error", "live batch failed", { error: String(err) }));
+  batchTimer = setInterval(() => void run().catch((err) => log("error", "live batch failed", { error: String(err) })), everyMs);
+}
 
 client.on(Events.InteractionCreate, async (interaction: Interaction) => {
   try {
@@ -57,6 +77,7 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
+    if (batchTimer) clearInterval(batchTimer);
     await client.destroy();
     await handle.close();
     process.exit(0);

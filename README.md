@@ -114,6 +114,8 @@ Each provider's limits are encoded in `packages/market/src/providers/policy.ts` 
 
 Enable a live provider by adding it to `LIVE_PROVIDERS` in `.env` (and its key if you have one), for example `LIVE_PROVIDERS=ahledger,umbral-market`. Nothing is called until you do.
 
+AHPrice runs in **batch mode** by default (`AHPRICE_BATCH_MINUTES=15`): the bot prices a watchlist every 15 minutes and answers `/price`, `/deals` and `/invest` from that batch until the next one, so commands never spend AHPrice's budget. Each batch is sized to stay under the limits: on the free tier (10 an hour, 100 a day) that is one call of up to 50 items, 96 calls a day; with a Pro key, up to 260 calls (13,000 items). The watchlist is `AHPRICE_BATCH_ITEMS`, or the item catalog cut to the budget. The batch lives only in the bot's memory and expires after an hour; it is never written to the database. `/ping` shows when the last batch ran and how many items it priced. Set `AHPRICE_BATCH_MINUTES=0` to call AHPrice per command instead.
+
 Umbral Market needs no key. It gives Blizzard's hourly prices for every item in one call (`/items`), which `/deals`, `/invest` and valuations use as a reference; `/price` asks for the single item. It has no per-listing data, so book walks still come from a stored snapshot. Its `/houses` answer maps Normal Horde US to house 114, matching the Blizzard house id this project expected.
 
 ## Discord setup (you do this)
