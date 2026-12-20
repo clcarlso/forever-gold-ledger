@@ -17,6 +17,7 @@ import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours
 import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
+import { withNextSteps } from "./next-steps";
 import { searchForm } from "./interactions";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 
@@ -431,7 +432,7 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   controls.push([
     { kind: "button", id: cid("dr", budgetArg), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("dB"), label: "Change budget", emoji: "💰", style: "secondary" },
-    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
   ]);
   return withDashboard(env, { ephemeral: true, embeds: [embed], controls });
 }
@@ -737,7 +738,7 @@ function portfolioComponents(
   rows.push([
     { kind: "button", id: cid("po"), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
-    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
   ]);
   return rows;
 }
@@ -1142,6 +1143,10 @@ export async function handleComponent(env: CommandEnv, c: ComponentInvocation): 
 // ---------------------------------------------------------------------------
 
 export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> {
+  return withNextSteps(inv.name, inv.subcommand ?? (inv.name === "settings" ? "view" : undefined), await executeCommand(env, inv));
+}
+
+async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> {
   const spec = findCommand(inv.name);
   if (!spec) return errorReply(`Unknown command /${inv.name}`);
   const auth = authorize(env, inv.caller);
