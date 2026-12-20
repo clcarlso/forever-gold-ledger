@@ -182,3 +182,57 @@ export async function pruneOldListings(db: DbOrTx, now: Date, keepHours = LISTIN
   }
   return ids.length;
 }
+
+/**
+ * Stored hourly prices for a backtest: only items that ever dipped well under
+ * their usual price in the window (or under the vendor price), since nothing
+ * else can become a /deals suggestion. Keeps memory small on a full market
+ * (~5k items × 720 hours). Each point carries its listing count.
+ */
+export async function getBacktestHistory(
+  db: DbOrTx,
+  marketId: number,
+  since: Date,
+  until: Date,
+  exclude?: string[],
+  opts: { minPoints?: number; dipShare?: number } = {},
+): Promise<Map<number, (PricePoint & { listingCount: number })[]>> {
+  const window = and(eq(sourceSnapshots.marketId, marketId), gte(sourceSnapshots.observedAt, since), lt(sourceSnapshots.observedAt, until), notFrom(exclude));
+  const minPrice = sql`min(${marketPrices.minUnitPriceCopper})`;
+  const candidates = await db
+    .select({ itemId: marketPrices.itemId })
+    .from(marketPrices)
+    .innerJoin(sourceSnapshots, eq(marketPrices.snapshotId, sourceSnapshots.id))
+    .leftJoin(items, eq(items.id, marketPrices.itemId))
+    .where(window)
+    .groupBy(marketPrices.itemId, items.vendorSellCopper, items.category)
+    .having(
+      and(
+        sql`coalesce(${items.category}, '') <> 'quest'`,
+        sql`count(*) >= ${opts.minPoints ?? 24}`,
+        sql`(${minPrice} < ${opts.dipShare ?? 0.85} * percentile_cont(0.9) within group (order by ${marketPrices.minUnitPriceCopper}) or ${minPrice} < coalesce(${items.vendorSellCopper}, 0))`,
+      ),
+    );
+  const ids = candidates.map((c) => c.itemId);
+  const out = new Map<number, (PricePoint & { listingCount: number })[]>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const rows = await db
+      .select({
+        itemId: marketPrices.itemId,
+        observedAt: sourceSnapshots.observedAt,
+        min: marketPrices.minUnitPriceCopper,
+        qty: marketPrices.totalQuantity,
+        listings: marketPrices.listingCount,
+      })
+      .from(marketPrices)
+      .innerJoin(sourceSnapshots, eq(marketPrices.snapshotId, sourceSnapshots.id))
+      .where(and(window, inArray(marketPrices.itemId, ids.slice(i, i + 500))))
+      .orderBy(asc(sourceSnapshots.observedAt));
+    for (const r of rows) {
+      const list = out.get(r.itemId) ?? [];
+      list.push({ observedAt: r.observedAt, minUnitPrice: r.min, totalQuantity: r.qty, listingCount: r.listings });
+      out.set(r.itemId, list);
+    }
+  }
+  return out;
+}

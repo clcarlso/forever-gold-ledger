@@ -2,6 +2,7 @@ import { FOREVER_US_MARKETS, MoneyError, formatAge, formatLocal, isValidTimeZone
 import type { Db } from "@fgl/db";
 import {
   ahCut,
+  backtestDeals,
   DEFAULT_TRADING_SETTINGS,
   findCraftOpportunities,
   findDeals,
@@ -10,6 +11,8 @@ import {
   priceTrend,
   sparkline,
   viewItemMarket,
+  type BacktestResult,
+  type BacktestTrade,
   type DealInput,
   type PriceTrend,
   type RecipeInfo,
@@ -478,9 +481,120 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   controls.push([
     { kind: "button", id: cid("dr", budgetArg), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("dB"), label: "Change budget", emoji: "💰", style: "secondary" },
+    { kind: "button", id: cid("m", "backtest"), label: "Track record", emoji: "🧪", style: "secondary" },
     { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
   ]);
   return withDashboard(env, { ephemeral: true, embeds: [embed], controls });
+}
+
+const BACKTEST_HOLD_DAYS = 3;
+/** Fewer finished trades than this is too few to judge the bot by. */
+const BACKTEST_MIN_TRADES = 5;
+/** Per-deal budget when the player tracks no cash yet. */
+const BACKTEST_DEFAULT_BUDGET = 100_00_00;
+const backtestCache = new Map<string, { at: number; result: BacktestResult }>();
+
+/** "5h", "1.5 days" */
+function hoursText(h: number): string {
+  return h < 36 ? `${Math.max(1, Math.round(h))}h` : `${(h / 24).toFixed(h < 240 ? 1 : 0)} days`;
+}
+
+function shortDay(d: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(d);
+}
+
+/** One-line verdict on whether to trust /deals, from the replay. */
+function backtestVerdict(r: BacktestResult): string {
+  const s = r.summary;
+  const done = s.sold + s.unsold;
+  if (done < BACKTEST_MIN_TRADES)
+    return `⏳ **Too early to judge**: only ${done} finished deal${done === 1 ? "" : "s"} to check so far. More history makes this sharper.`;
+  const rate = Math.round((s.hitRate ?? 0) * 100);
+  const sold = `${rate}% of deals sold within ${r.holdDays} days and they made **${signed(s.profit)}**`;
+  if ((s.hitRate ?? 0) >= 0.7 && s.profit > 0) return `🟢 **Worth following**: ${sold}.`;
+  if ((s.hitRate ?? 0) >= 0.5 && s.profit > 0) return `🟡 **Mixed**: ${sold}. Stick to the safer picks.`;
+  return `🔴 **Be careful**: ${sold}.`;
+}
+
+async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
+  const ctx = await u.market.context(env.now());
+  const days = Math.min(30, Math.max(2, int(inv, "days") ?? 30));
+  const account = await env.ledger.account(u.userId);
+  const caps = planCaps(account.cashCopper, u.settings, money(inv, "budget"));
+  const asked = money(inv, "budget");
+  const fromDeals = Math.min(caps.budget, caps.positionCap || caps.budget);
+  const budget = asked ?? (fromDeals > 0 ? fromDeals : BACKTEST_DEFAULT_BUDGET);
+  const key = [ctx.market.key, ctx.snapshot?.id ?? 0, days, budget, JSON.stringify(u.settings), u.market.historyDays].join("|");
+  let result = backtestCache.get(key)?.result;
+  if (!result) {
+    const series = await u.market.backtestSeries(ctx, days);
+    result = backtestDeals(series, { settings: u.settings, budget, historyDays: u.market.historyDays, holdDays: BACKTEST_HOLD_DAYS, everyHours: 24, limit: 5 });
+    backtestCache.set(key, { at: Date.now(), result });
+    // Keep only the newest few results (one per hourly snapshot and budget).
+    while (backtestCache.size > 20) backtestCache.delete(backtestCache.keys().next().value!);
+  }
+  const r = result;
+  const s = r.summary;
+  const tz = u.preferences.timezone;
+  const fields: EmbedField[] = [];
+  const done = s.sold + s.unsold;
+  if (r.note) {
+    // Nothing to replay yet.
+  } else if (!s.trades) {
+    fields.push({ name: "📊 Results", value: `/deals would have suggested nothing on any of the ${r.runs} days. It only suggests buys that clear your ${u.settings.targetRoiBps / 100}% target return.` });
+  } else {
+    fields.push({
+      name: "📊 Results",
+      value: [
+        dots(`✅ **${s.sold}** sold`, `❌ **${s.unsold}** didn't`, s.open > 0 && `⏳ ${s.open} still open`),
+        done ? `💰 **${signed(s.profit)}** on ${gs(s.invested)} spent (${roi(s.invested > 0 ? Math.floor((s.profit * 10_000) / s.invested) : null)})` : null,
+        done ? `🎯 The bot expected ${signed(s.expectedProfit)}` : null,
+        s.medianHoursToSell !== null ? `⏱️ Typical sale after ${hoursText(s.medianHoursToSell)}${s.medianExpectedHours !== null ? ` (bot guessed ${hoursText(s.medianExpectedHours)})` : ""}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    });
+    const groups = (["high", "medium", "low"] as const).filter((c) => r.byConfidence[c].sold + r.byConfidence[c].unsold > 0);
+    if (groups.length > 1)
+      fields.push({
+        name: "🎚️ By confidence",
+        value: groups
+          .map((c) => {
+            const gr = r.byConfidence[c];
+            return dots(confidence(c), `${Math.round((gr.hitRate ?? 0) * 100)}% sold`, signed(gr.profit));
+          })
+          .join("\n"),
+      });
+    const finished = r.trades.filter((t) => t.outcome !== "open").sort((a, b) => b.profit! - a.profit!);
+    const line = (t: BacktestTrade) =>
+      dots(`${t.outcome === "sold" ? "✅" : "❌"} ${t.itemName}`, shortDay(t.at, tz), `**${signed(t.profit!)}**`, t.outcome === "sold" ? `sold in ${hoursText(t.hoursToSell!)}` : "never hit the price");
+    if (finished.length) fields.push({ name: "🏆 Best", value: clip(finished.slice(0, 3).map(line).join("\n")) });
+    const worst = finished.slice(3).filter((t) => t.profit! < 0).slice(-3).reverse();
+    if (worst.length) fields.push({ name: "💸 Worst", value: clip(worst.map(line).join("\n")) });
+  }
+  fields.push({
+    name: "ℹ️ How this works",
+    value: `Replays /deals once a day (top 5, up to ${g(budget)} each) using only the prices known that day. A deal counts as sold if the lowest price later reached its listing price within ${BACKTEST_HOLD_DAYS} days; if not, it is sold off at the last price. Live sources can't be replayed, so this checks the stored Blizzard hourly prices.`,
+  });
+  const period = r.from && r.to ? `${shortDay(r.from, tz)} to ${shortDay(r.to, tz)} · ${r.runs} day${r.runs === 1 ? "" : "s"} replayed` : null;
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        title: `🧪 /deals track record · last ${days} days`,
+        description: [r.note ? `⏳ ${r.note}` : backtestVerdict(r), period].filter(Boolean).join("\n"),
+        color: r.note || done < BACKTEST_MIN_TRADES ? COLORS.info : (s.hitRate ?? 0) >= 0.7 && s.profit > 0 ? COLORS.ok : (s.hitRate ?? 0) >= 0.5 && s.profit > 0 ? COLORS.warn : COLORS.error,
+        fields,
+        footer: dots("Past results don't guarantee future ones", marketFooter(ctx, tz)),
+      },
+    ],
+    controls: [
+      [
+        { kind: "button", id: cid("m", "deals"), label: "Deals now", emoji: "💰", style: "success" },
+        { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+      ],
+    ],
+  };
 }
 
 async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
@@ -1205,6 +1319,8 @@ export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> 
         return await market(env, u);
       case "deals":
         return await deals(env, inv, u);
+      case "backtest":
+        return await backtest(env, inv, u);
       case "craft":
         return inv.subcommand === "record" ? await craftRecord(env, inv, u) : await craftOpportunities(env, inv, u);
       case "invest":

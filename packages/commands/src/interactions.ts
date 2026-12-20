@@ -15,7 +15,7 @@ export interface ComponentEvent {
   caller: Caller;
 }
 
-const MENU_COMMANDS = new Set(["menu", "deals", "craft opportunities", "invest", "portfolio", "profit", "market", "settings view"]);
+const MENU_COMMANDS = new Set(["menu", "deals", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "settings view"]);
 
 const n = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
 const money = (copper: string | undefined) => (copper && Number(copper) > 0 ? formatMoney(Number(copper)) : undefined);
