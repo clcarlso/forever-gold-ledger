@@ -1,0 +1,42 @@
+{
+  "name": "forever-gold-ledger",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Discord-first, read-only market intelligence and trading ledger for WoW Forever (Normal Horde US).",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "pnpm typecheck && pnpm --filter @fgl/web build",
+    "db:generate": "drizzle-kit generate --config packages/db/drizzle.config.ts",
+    "db:migrate": "tsx packages/db/src/migrate-cli.ts",
+    "db:seed": "tsx apps/bot/src/seed-cli.ts",
+    "cli": "tsx apps/bot/src/cli.ts",
+    "bot": "tsx apps/bot/src/index.ts",
+    "bot:register": "tsx apps/bot/src/register.ts",
+    "bot:invite-url": "tsx apps/bot/src/invite.ts",
+    "worker": "tsx apps/bot/src/worker.ts",
+    "web:dev": "pnpm --filter @fgl/web dev",
+    "market:probe": "tsx apps/bot/src/probe.ts",
+    "demo": "tsx apps/bot/src/cli.ts --script apps/bot/demo/cycle.txt"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "@fgl/core": "workspace:*",
+    "@fgl/db": "workspace:*",
+    "@fgl/market": "workspace:*",
+    "@fgl/engine": "workspace:*",
+    "@fgl/ledger": "workspace:*",
+    "@fgl/commands": "workspace:*",
+    "discord.js": "^14.28.1"
+  }
+}

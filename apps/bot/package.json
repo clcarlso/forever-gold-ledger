@@ -1,0 +1,15 @@
+{
+  "name": "@fgl/bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fgl/core": "workspace:*",
+    "@fgl/db": "workspace:*",
+    "@fgl/market": "workspace:*",
+    "@fgl/engine": "workspace:*",
+    "@fgl/ledger": "workspace:*",
+    "@fgl/commands": "workspace:*",
+    "discord.js": "^14.28.1"
+  }
+}

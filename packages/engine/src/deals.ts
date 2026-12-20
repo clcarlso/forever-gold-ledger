@@ -1,0 +1,247 @@
+import type { Freshness } from "./freshness";
+import { ahCut, expenseAllowance, maxBuyPrice, roiBps } from "./pricing";
+import { buyoutLevels, lowestAskAfter, quoteBuy, type Quote } from "./quote";
+import type { TradingSettings } from "./settings";
+import type { BookLevel, Confidence, ItemCategory, ItemInfo, PricePoint } from "./types";
+import { CONFIDENCE_WEIGHT, viewItemMarket, type MarketReference } from "./valuation";
+import { formatMoney, mulDivFloor } from "@fgl/core";
+
+export interface DealInput {
+  item: ItemInfo;
+  book: BookLevel[];
+  history: PricePoint[];
+  /** Units the player already holds (listed or not); reduces how many more to buy. */
+  heldQuantity?: number;
+  /** Optional provider summary (fresher typical price and sales estimate). */
+  reference?: MarketReference | null;
+}
+
+export interface Deal {
+  kind: "flip" | "vendor";
+  itemId: number;
+  itemName: string;
+  category: ItemCategory;
+  buyQuantity: number;
+  totalCost: number;
+  averageUnitCost: number;
+  /** Highest unit price worth paying (cap). */
+  maxUnitPrice: number;
+  /** Suggested listing price per unit (or vendor price for vendor flips). */
+  targetUnitPrice: number;
+  expectedNetProceeds: number;
+  expenseAllowance: number;
+  expectedProfit: number;
+  roiBps: number | null;
+  /** Heuristic days to sell, not a sale probability. */
+  expectedDays: number;
+  confidence: Confidence;
+  score: number;
+  reasons: string[];
+  fills: Quote["fills"];
+  evidence: { samples: number; typicalPrice: number | null; low: number | null; high: number | null; currentSupply: number; typicalSupply: number | null };
+}
+
+export interface DealsResult {
+  actionable: boolean;
+  explanation: string;
+  deals: Deal[];
+  rejected: { itemName: string; reason: string }[];
+}
+
+/**
+ * Heuristic days to sell `qty` units. Uses a provider's estimated sales per day
+ * when available, otherwise a quarter of typical listed supply. Not a probability.
+ */
+export function estimateDaysToSell(qty: number, typicalSupply: number | null, soldPerDay: number | null = null): number {
+  const perDay = soldPerDay !== null && soldPerDay > 0 ? soldPerDay : Math.max(1, Math.floor((typicalSupply ?? 0) / 4));
+  return Math.min(14, Math.max(0.25, qty / perDay));
+}
+
+function vendorDeal(input: DealInput, budget: number): Deal | null {
+  const { item, book } = input;
+  if (item.vendorSellPrice <= 0) return null;
+  const total = buyoutLevels(book).reduce((n, l) => n + l.quantity, 0);
+  if (total === 0) return null;
+  const q = quoteBuy(book, total, { maxUnitPrice: item.vendorSellPrice - 1 });
+  if (q.filled === 0) return null;
+  const qty = affordable(book, q.filled, item.vendorSellPrice - 1, budget);
+  if (qty === 0) return null;
+  const fill = quoteBuy(book, qty, { maxUnitPrice: item.vendorSellPrice - 1 });
+  const proceeds = fill.filled * item.vendorSellPrice;
+  const profit = proceeds - fill.totalCost;
+  return {
+    kind: "vendor",
+    itemId: item.id,
+    itemName: item.name,
+    category: item.category,
+    buyQuantity: fill.filled,
+    totalCost: fill.totalCost,
+    averageUnitCost: fill.averageUnitPrice!,
+    maxUnitPrice: item.vendorSellPrice - 1,
+    targetUnitPrice: item.vendorSellPrice,
+    expectedNetProceeds: proceeds,
+    expenseAllowance: 0,
+    expectedProfit: profit,
+    roiBps: roiBps(profit, fill.totalCost),
+    expectedDays: 0.25,
+    confidence: "high",
+    score: (profit / Math.max(1, fill.totalCost)) / 0.25,
+    reasons: [`Listed below the ${item.vendorSellPrice}c vendor price; selling to a vendor needs no auction or fee.`],
+    fills: fill.fills,
+    evidence: { samples: 0, typicalPrice: null, low: null, high: null, currentSupply: q.availableQuantity, typicalSupply: null },
+  };
+}
+
+/** Largest quantity ≤ maxQty whose book cost (at or below maxUnitPrice) fits the budget. */
+export function affordable(book: readonly BookLevel[], maxQty: number, maxUnitPrice: number, budget: number): number {
+  if (maxQty <= 0 || budget <= 0) return 0;
+  let lo = 0;
+  let hi = maxQty;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const q = quoteBuy(book, mid, { maxUnitPrice });
+    if (q.filled === mid && q.totalCost <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+function flipDeal(input: DealInput, settings: TradingSettings, budget: number): { deal: Deal | null; reason?: string } {
+  const { item, book, history } = input;
+  const view = viewItemMarket(book, history, input.reference);
+  if (view.typicalPrice === null) return { deal: null, reason: "no price history" };
+  if (book.length === 0) return { deal: null, reason: "no order book depth from any provider" };
+  if (view.currentSupply === 0) return { deal: null, reason: "nothing listed" };
+
+  // Choose how many units to buy. Candidates are whole price levels (a partial
+  // level leaves a competitor at the same price). For each candidate the listing
+  // target is the typical price, undercutting whatever would still be listed;
+  // every unit bought must be at or below the cap that target allows.
+  const typical = view.typicalPrice;
+  const levels = buyoutLevels(book);
+  // Demand: estimated sales over two days when a provider gives them, else a share of typical supply.
+  const demandCap =
+    view.soldPerDay !== null && view.soldPerDay > 0
+      ? Math.max(1, Math.floor(view.soldPerDay * 2))
+      : Math.max(1, mulDivFloor(view.typicalSupply ?? view.currentSupply, settings.demandShareBps, 10_000));
+  let maxQty = Math.min(view.currentSupply, demandCap) - (input.heldQuantity ?? 0);
+  if (view.confidence === "low") maxQty = Math.floor(maxQty / 2);
+  if (maxQty <= 0) return { deal: null, reason: "already holding enough for the estimated demand" };
+  const ks = new Set<number>([maxQty]);
+  let cum = 0;
+  for (const l of levels) {
+    cum += l.quantity;
+    if (cum <= maxQty) ks.add(cum);
+  }
+  type Eval = { k: number; fill: Quote; target: number; cap: number; net: number; allowance: number; profit: number };
+  let best: Eval | null = null;
+  let lastReason = "no listing is cheap enough for the target return";
+  for (const k of [...ks].sort((a, b) => a - b)) {
+    const fill = quoteBuy(book, k);
+    if (fill.filled < k) continue;
+    if (fill.totalCost > budget) {
+      lastReason = "not affordable within the budget";
+      continue;
+    }
+    const next = lowestAskAfter(book, k);
+    const target = Math.min(typical, next !== null ? next - 1 : typical);
+    if (target <= 0) continue;
+    const cap = maxBuyPrice({
+      netSalePerUnit: target - ahCut(target, settings.ahCutBps),
+      allowancePerUnit: expenseAllowance(target, settings.expenseAllowanceBps),
+      targetRoiBps: settings.targetRoiBps,
+    });
+    if ((fill.marginalUnitPrice ?? Infinity) > cap) continue;
+    const gross = k * target;
+    const net = gross - ahCut(gross, settings.ahCutBps);
+    const allowance = expenseAllowance(target, settings.expenseAllowanceBps) * k;
+    const profit = net - allowance - fill.totalCost;
+    if (profit <= 0) {
+      lastReason = "expected margin is not positive";
+      continue;
+    }
+    if (!best || profit > best.profit) best = { k, fill, target, cap, net, allowance, profit };
+  }
+  if (!best) return { deal: null, reason: lastReason };
+  const { fill, target, cap, net, allowance, profit } = best;
+  const qty = best.k;
+  const days = estimateDaysToSell(fill.filled, view.typicalSupply, view.soldPerDay);
+  const reasons = [
+    `Typical price ${view.typicalPrice}c (${view.typicalSource}); listing target ${target}c.`,
+    `Cap ${cap}c keeps a ${settings.targetRoiBps / 100}% target return after the ${settings.ahCutBps / 100}% AH cut and a ${settings.expenseAllowanceBps / 100}% expense allowance.`,
+    ...view.notes,
+  ];
+  if (qty < view.currentSupply && qty === maxQty) reasons.push(`Quantity limited to ${qty} by estimated demand, holdings or data confidence.`);
+  return {
+    deal: {
+      kind: "flip",
+      itemId: item.id,
+      itemName: item.name,
+      category: item.category,
+      buyQuantity: fill.filled,
+      totalCost: fill.totalCost,
+      averageUnitCost: fill.averageUnitPrice!,
+      maxUnitPrice: cap,
+      targetUnitPrice: target,
+      expectedNetProceeds: net,
+      expenseAllowance: allowance,
+      expectedProfit: profit,
+      roiBps: roiBps(profit, fill.totalCost),
+      expectedDays: days,
+      confidence: view.confidence,
+      score: ((profit / Math.max(1, fill.totalCost)) / days) * CONFIDENCE_WEIGHT[view.confidence],
+      reasons,
+      fills: fill.fills,
+      evidence: {
+        samples: view.history.samples,
+        typicalPrice: view.typicalPrice,
+        low: view.history.low,
+        high: view.history.high,
+        currentSupply: view.currentSupply,
+        typicalSupply: view.typicalSupply,
+      },
+    },
+  };
+}
+
+/**
+ * Rank executable flips (auction resale) and vendor flips within a budget.
+ * Stale or missing data returns no deals and an explanation.
+ */
+export function findDeals(args: {
+  inputs: DealInput[];
+  settings: TradingSettings;
+  budget: number;
+  freshness: Freshness;
+  limit?: number;
+}): DealsResult {
+  const { inputs, settings, budget, freshness } = args;
+  if (!freshness.actionable) {
+    return { actionable: false, explanation: freshness.explanation, deals: [], rejected: [] };
+  }
+  if (budget <= 0) {
+    return { actionable: true, explanation: "No budget available after the cash reserve.", deals: [], rejected: [] };
+  }
+  const deals: Deal[] = [];
+  const rejected: DealsResult["rejected"] = [];
+  for (const input of inputs) {
+    const v = vendorDeal(input, budget);
+    if (v) {
+      deals.push(v);
+      continue;
+    }
+    const { deal, reason } = flipDeal(input, settings, budget);
+    if (deal) deals.push(deal);
+    else if (reason) rejected.push({ itemName: input.item.name, reason });
+  }
+  deals.sort((a, b) => b.score - a.score || b.expectedProfit - a.expectedProfit);
+  const limited = deals.slice(0, args.limit ?? 10);
+  return {
+    actionable: true,
+    explanation: limited.length
+      ? `${limited.length} qualified deal(s); each fits within ${formatMoney(budget)}.`
+      : "No qualified deals right now. Holding cash is the recommendation.",
+    deals: limited,
+    rejected,
+  };
+}

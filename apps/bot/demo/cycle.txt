@@ -1,0 +1,22 @@
+# Full buy -> craft -> list -> sell cycle against fixture data.
+# Expected failures are marked; everything else should succeed.
+/ping
+/market
+/price item:Copper Bar quantity:55
+/price item:bar
+/deals
+/craft opportunities
+/invest
+/buy item:Copper Bar quantity:13 price:1s 35c
+/buy item:Tin Bar quantity:13 price:2s 30c
+/craft record recipe:Smelt Bronze crafts:13
+/list item:Bronze Bar quantity:20 price:2s 39c deposit:12c
+/sell item:Bronze Bar quantity:12 price:2s 39c
+/unlist listing:1 reason:expired
+/portfolio
+/profit
+# Expected to fail: not enough stock
+/sell item:Bronze Bar quantity:500 price:1g
+/undo
+/portfolio
+/settings view

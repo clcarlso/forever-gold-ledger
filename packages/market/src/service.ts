@@ -1,0 +1,282 @@
+import { eq } from "drizzle-orm";
+import { NORMAL_HORDE_US, type MarketDescriptor } from "@fgl/core";
+import { jobRuns, type Db } from "@fgl/db";
+import {
+  assessFreshness,
+  DEFAULT_STALE_AFTER_MS,
+  quoteBuy,
+  viewItemMarket,
+  type BookLevel,
+  type Freshness,
+  type MarketReference,
+  type ItemInfo,
+  type MarketLookup,
+  type PricePoint,
+  type Quote,
+} from "@fgl/engine";
+import { FixtureAdapter } from "./fixture";
+import { ingestAggregates, ingestSnapshot, upsertCatalog, type IngestResult } from "./ingest";
+import {
+  ensureMarket,
+  getBook,
+  getBooks,
+  getHistory,
+  getItems,
+  latestSnapshot,
+  marketIdentity,
+  toItemInfo,
+  type ItemRow,
+  type MarketRow,
+  type SnapshotRow,
+} from "./repository";
+import type { MarketAdapter, ProviderHealth } from "./types";
+import { ReliabilityTracker, selectObservation, type ItemObservation, type Selection } from "./observation";
+import { PROVIDER_POLICIES, policyFor, type ProviderId, type ProviderPolicy } from "./providers/policy";
+import { RateLimitedError, type LiveMarket, type LiveProvider } from "./providers/live";
+
+export const SOURCE_LABELS: Record<string, string> = {
+  fixture: "Fixture data (illustrative, not live)",
+  blizzard: "Blizzard Battle.net API",
+  "forever-ah": "Forever AH",
+};
+
+export interface MarketContext {
+  market: MarketRow;
+  snapshot: SnapshotRow | null;
+  freshness: Freshness;
+  sourceLabel: string;
+  health: ProviderHealth;
+  now: Date;
+}
+
+export interface MarketServiceOptions {
+  market?: MarketDescriptor;
+  /** Snapshot provider: stored order books (Blizzard, fixture). */
+  adapter?: MarketAdapter;
+  /** Live providers queried on demand and never stored (AHledger, AHPrice, AuctionHouse.fyi). */
+  liveProviders?: LiveProvider[];
+  staleAfterMs?: number;
+  historyDays?: number;
+}
+
+/** Read side of the market: freshness, quotes, history, and lookups for the engine. */
+export class MarketService {
+  readonly descriptor: MarketDescriptor;
+  readonly staleAfterMs: number;
+  readonly historyDays: number;
+
+  constructor(
+    private readonly db: Db,
+    private readonly opts: MarketServiceOptions = {},
+  ) {
+    this.descriptor = opts.market ?? NORMAL_HORDE_US;
+    this.staleAfterMs = opts.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+    this.historyDays = opts.historyDays ?? 7;
+  }
+
+  private healthCache: { at: number; value: ProviderHealth } | null = null;
+
+  /** Provider health, cached for 5 minutes so commands do not call the provider every time. */
+  async providerHealth(now: Date): Promise<ProviderHealth> {
+    if (!this.opts.adapter) return { ok: false, detail: "No provider configured" };
+    if (this.healthCache && now.getTime() - this.healthCache.at < 5 * 60_000 && now.getTime() >= this.healthCache.at) return this.healthCache.value;
+    const value = await this.opts.adapter.health();
+    this.healthCache = { at: now.getTime(), value };
+    return value;
+  }
+
+  get adapter(): MarketAdapter | undefined {
+    return this.opts.adapter;
+  }
+
+  async context(now: Date): Promise<MarketContext> {
+    const market = await ensureMarket(this.db, this.descriptor);
+    const snapshot = (await latestSnapshot(this.db, market.id)) ?? null;
+    const health = await this.providerHealth(now);
+    const freshness = assessFreshness({
+      observedAt: snapshot?.observedAt ?? null,
+      now,
+      staleAfterMs: this.staleAfterMs,
+      providerAvailable: health.ok,
+      providerError: health.ok ? undefined : health.detail,
+    });
+    const provider = snapshot?.provider ?? this.opts.adapter?.provider ?? "none";
+    return { market, snapshot, freshness, sourceLabel: SOURCE_LABELS[provider] ?? provider, health, now };
+  }
+
+  async book(ctx: MarketContext, itemId: number): Promise<BookLevel[]> {
+    if (!ctx.snapshot) return [];
+    return getBook(this.db, ctx.snapshot.id, itemId, ctx.market.key);
+  }
+
+  async history(ctx: MarketContext, itemIds: number[]): Promise<Map<number, PricePoint[]>> {
+    const until = ctx.snapshot ? new Date(ctx.snapshot.observedAt.getTime()) : ctx.now;
+    const since = new Date(until.getTime() - this.historyDays * 86_400_000);
+    return getHistory(this.db, ctx.market.id, itemIds, since, until);
+  }
+
+  async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {
+    const book = await this.book(ctx, itemId);
+    const history = (await this.history(ctx, [itemId])).get(itemId) ?? [];
+    return { quote: quoteBuy(book, quantity, { marketKey: ctx.market.key }), history, view: viewItemMarket(book, history) };
+  }
+
+  readonly reliability = new ReliabilityTracker();
+
+  get liveProviders(): LiveProvider[] {
+    return this.opts.liveProviders ?? [];
+  }
+
+  liveMarket(ctx: MarketContext): LiveMarket {
+    return { ...marketIdentity(ctx.market), key: ctx.market.key, rulesetId: ctx.market.rulesetId };
+  }
+
+  private async callLive<T>(p: LiveProvider, fn: () => Promise<T>, errors: string[]): Promise<T | null> {
+    try {
+      const r = await fn();
+      this.reliability.record(p.policy.id, true);
+      return r;
+    } catch (err) {
+      if (!(err instanceof RateLimitedError)) this.reliability.record(p.policy.id, false);
+      errors.push(`${p.policy.label}: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  /** The stored snapshot as an observation (order book plus stored history). */
+  snapshotObservation(ctx: MarketContext, itemId: number, book: BookLevel[], history: PricePoint[]): ItemObservation | null {
+    if (!ctx.snapshot) return null;
+    const policy = PROVIDER_POLICIES[ctx.snapshot.provider as ProviderId];
+    const view = viewItemMarket(book, history);
+    return {
+      provider: (policy?.id ?? "fixture") as ProviderId,
+      lineage: policy?.lineage ?? "fixture",
+      itemId,
+      marketKey: ctx.market.key,
+      observedAt: ctx.snapshot.observedAt,
+      fetchedAt: ctx.snapshot.fetchedAt,
+      minUnitPrice: view.currentLowest,
+      quantity: view.currentSupply,
+      typicalPrice: view.typicalPrice,
+      typicalLow: view.history.low,
+      typicalHigh: view.history.high,
+      soldPerDay: null,
+      samples: view.history.samples,
+      book,
+      history,
+      attribution: policy?.attribution.required || policy?.attribution.text ? { text: policy.attribution.text, url: policy.attribution.url, nofollow: policy.attribution.nofollow } : null,
+    };
+  }
+
+  /**
+   * Every source's view of one item, the selected observation and a cross-check.
+   * Live providers are called here (cached, rate limited); nothing is stored.
+   */
+  async observeItem(ctx: MarketContext, itemId: number): Promise<Selection & { observations: ItemObservation[]; errors: string[] }> {
+    const errors: string[] = [];
+    const observations: ItemObservation[] = [];
+    const book = await this.book(ctx, itemId);
+    const history = (await this.history(ctx, [itemId])).get(itemId) ?? [];
+    const snap = this.snapshotObservation(ctx, itemId, book, history);
+    if (snap) observations.push(snap);
+    const market = this.liveMarket(ctx);
+    for (const p of this.liveProviders.filter((x) => x.supports(market))) {
+      const r = await this.callLive(p, () => p.items(market, [itemId]), errors);
+      if (r) observations.push(...r.filter((o) => o.itemId === itemId));
+    }
+    const sel = selectObservation({ observations, policies: policyFor as (id: ProviderId) => ProviderPolicy, reliability: (pol) => this.reliability.reliability(pol), now: ctx.now, staleAfterMs: this.staleAfterMs });
+    return { ...sel, observations, errors };
+  }
+
+  /** Bulk per-item references from providers that offer a market summary (fresh ones only). */
+  async references(ctx: MarketContext): Promise<{ byItem: Map<number, ItemObservation>; providers: ProviderPolicy[]; errors: string[] }> {
+    const errors: string[] = [];
+    const byItem = new Map<number, ItemObservation>();
+    const providers: ProviderPolicy[] = [];
+    const market = this.liveMarket(ctx);
+    for (const p of this.liveProviders.filter((x) => x.marketSummary && x.supports(market))) {
+      const rows = await this.callLive(p, () => p.marketSummary!(market), errors);
+      if (!rows) continue;
+      providers.push(p.policy);
+      for (const o of rows) {
+        if (ctx.now.getTime() - o.observedAt.getTime() > this.staleAfterMs || o.typicalPrice === null) continue;
+        const prev = byItem.get(o.itemId);
+        if (!prev || o.observedAt > prev.observedAt) byItem.set(o.itemId, o);
+      }
+    }
+    return { byItem, providers, errors };
+  }
+
+  /** Status of every configured provider, for /ping and /market. */
+  async providerStatuses(now: Date): Promise<{ label: string; mode: string; ok: boolean; detail: string; reliability: number }[]> {
+    const out = [];
+    if (this.opts.adapter) {
+      const pol = PROVIDER_POLICIES[this.opts.adapter.provider as ProviderId];
+      const h = await this.providerHealth(now);
+      out.push({ label: this.opts.adapter.label, mode: "snapshot (stored)", ok: h.ok, detail: h.detail, reliability: pol ? this.reliability.reliability(pol) : 0 });
+    }
+    for (const p of this.liveProviders) {
+      const h = await p.health();
+      out.push({ label: p.policy.label, mode: "live (not stored)", ok: h.ok, detail: h.detail, reliability: this.reliability.reliability(p.policy) });
+    }
+    return out;
+  }
+
+  /** Preload every book and history for the engine (deals, crafts, invest). */
+  async lookup(ctx: MarketContext): Promise<MarketLookup & { items: ItemRow[]; infos: ItemInfo[]; referenceSources: ProviderPolicy[]; referenceErrors: string[] }> {
+    const rows = await getItems(this.db);
+    const infos = rows.map(toItemInfo);
+    const byId = new Map(infos.map((i) => [i.id, i]));
+    const books = ctx.snapshot ? await getBooks(this.db, ctx.snapshot.id, ctx.market.key) : new Map<number, BookLevel[]>();
+    const history = await this.history(
+      ctx,
+      rows.map((r) => r.id),
+    );
+    const refs = this.liveProviders.length ? await this.references(ctx) : { byItem: new Map<number, ItemObservation>(), providers: [], errors: [] };
+    const reference = (id: number): MarketReference | null => {
+      const o = refs.byItem.get(id);
+      if (!o || o.typicalPrice === null) return null;
+      return { typicalPrice: o.typicalPrice, typicalSupply: o.quantity, soldPerDay: o.soldPerDay, source: `${policyFor(o.provider).label} 7-day median` };
+    };
+    return {
+      items: rows,
+      infos,
+      item: (id) => byId.get(id),
+      book: (id) => books.get(id) ?? [],
+      history: (id) => history.get(id) ?? [],
+      reference,
+      referenceSources: refs.providers,
+      referenceErrors: refs.errors,
+    };
+  }
+
+  /** Fetch from the provider and ingest. Every attempt is recorded in job_runs. */
+  async refresh(now: Date): Promise<IngestResult & { error?: string }> {
+    const adapter = this.opts.adapter;
+    if (!adapter) throw new Error("No market adapter configured");
+    const market = await ensureMarket(this.db, this.descriptor);
+    const [run] = await this.db
+      .insert(jobRuns)
+      .values({ jobName: `ingest:${adapter.provider}`, dedupeKey: now.toISOString(), scheduledFor: now, details: {} })
+      .onConflictDoNothing()
+      .returning({ id: jobRuns.id });
+    try {
+      const snapshot = await adapter.fetchSnapshot(marketIdentity(market));
+      const result = await ingestSnapshot(this.db, market, snapshot, adapter.ttlDays);
+      if (run) await this.db.update(jobRuns).set({ status: "ok", finishedAt: new Date(), details: { ...result, observedAt: snapshot.observedAt.toISOString() } }).where(eq(jobRuns.id, run.id));
+      return result;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (run) await this.db.update(jobRuns).set({ status: "error", finishedAt: new Date(), details: { error: message } }).where(eq(jobRuns.id, run.id));
+      return { status: "duplicate", snapshotId: null, listings: 0, items: 0, skipped: 0, error: message };
+    }
+  }
+}
+
+/** Load the fixture catalog, its history and its current snapshot into the database. */
+export async function seedFromFixture(db: Db, adapter: FixtureAdapter, market: MarketDescriptor = NORMAL_HORDE_US): Promise<IngestResult> {
+  const row = await ensureMarket(db, market);
+  await upsertCatalog(db, adapter.data);
+  await ingestAggregates(db, row, adapter.provider, adapter.history(), adapter.ttlDays);
+  return ingestSnapshot(db, row, await adapter.fetchSnapshot(marketIdentity(row)), adapter.ttlDays);
+}

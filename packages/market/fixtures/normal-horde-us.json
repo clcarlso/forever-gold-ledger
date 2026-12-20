@@ -1,0 +1,1009 @@
+{
+ "meta": {
+  "description": "ILLUSTRATIVE fixture data for development and tests. Prices, supply, item IDs 900001+ and all recipe definitions are made up or approximate; they are not live quotes and are not verified game data.",
+  "provider": "fixture",
+  "schemaVersion": 1,
+  "observedAt": "2026-12-20T06:03:00Z",
+  "historyHours": 48,
+  "market": {
+   "region": "us",
+   "faction": "horde",
+   "ruleset": "normal",
+   "houseId": 114,
+   "namespace": "dynamic-forever-us"
+  }
+ },
+ "defaultCharacter": {
+  "name": "Main",
+  "level": 42,
+  "className": "warrior",
+  "professions": {
+   "mining": 150,
+   "blacksmithing": 150
+  },
+  "knownRecipeIds": [
+   1001,
+   1002,
+   1003,
+   1004,
+   1005,
+   2001,
+   2002,
+   2003
+  ]
+ },
+ "items": [
+  {
+   "id": 2770,
+   "name": "Copper Ore",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 5,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 160,
+    "volatility": 0.08,
+    "typicalSupply": 300
+   },
+   "book": [
+    [
+     20,
+     150
+    ],
+    [
+     40,
+     158
+    ],
+    [
+     100,
+     165
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2771,
+   "name": "Tin Ore",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 25,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 220,
+    "volatility": 0.08,
+    "typicalSupply": 150
+   },
+   "book": [
+    [
+     15,
+     210
+    ],
+    [
+     30,
+     225
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2772,
+   "name": "Iron Ore",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 150,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 520,
+    "volatility": 0.07,
+    "typicalSupply": 120
+   },
+   "book": [
+    [
+     10,
+     500
+    ],
+    [
+     25,
+     530
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2775,
+   "name": "Silver Ore",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 75,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 380,
+    "volatility": 0.1,
+    "typicalSupply": 40
+   },
+   "book": [
+    [
+     5,
+     360
+    ],
+    [
+     10,
+     395
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2840,
+   "name": "Copper Bar",
+   "aliases": [
+    "cu bar",
+    "copper bars"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 10,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 185,
+    "volatility": 0.08,
+    "typicalSupply": 400
+   },
+   "book": [
+    [
+     1,
+     90
+    ],
+    [
+     12,
+     135
+    ],
+    [
+     20,
+     140
+    ],
+    [
+     30,
+     148
+    ],
+    [
+     40,
+     160
+    ],
+    [
+     80,
+     175
+    ],
+    [
+     200,
+     189
+    ]
+   ],
+   "bidOnly": [
+    [
+     5,
+     50
+    ]
+   ]
+  },
+  {
+   "id": 3576,
+   "name": "Tin Bar",
+   "aliases": [
+    "tin bars"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 25,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 240,
+    "volatility": 0.08,
+    "typicalSupply": 120
+   },
+   "book": [
+    [
+     20,
+     230
+    ],
+    [
+     40,
+     250
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2841,
+   "name": "Bronze Bar",
+   "aliases": [
+    "bronze bars"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 50,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 230,
+    "volatility": 0.08,
+    "typicalSupply": 160
+   },
+   "book": [
+    [
+     12,
+     205
+    ],
+    [
+     20,
+     215
+    ],
+    [
+     50,
+     240
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 3575,
+   "name": "Iron Bar",
+   "aliases": [
+    "iron bars"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 50,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 420,
+    "volatility": 0.06,
+    "typicalSupply": 120
+   },
+   "book": [
+    [
+     8,
+     300
+    ],
+    [
+     6,
+     305
+    ],
+    [
+     30,
+     415
+    ],
+    [
+     50,
+     430
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2842,
+   "name": "Silver Bar",
+   "aliases": [
+    "silver bars"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 50,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 460,
+    "volatility": 0.08,
+    "typicalSupply": 60
+   },
+   "book": [
+    [
+     20,
+     425
+    ],
+    [
+     10,
+     455
+    ],
+    [
+     15,
+     470
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2835,
+   "name": "Rough Stone",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 2,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 12,
+    "volatility": 0.1,
+    "typicalSupply": 300
+   },
+   "book": [
+    [
+     60,
+     10
+    ],
+    [
+     100,
+     14
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2836,
+   "name": "Coarse Stone",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 6,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 90,
+    "volatility": 0.1,
+    "typicalSupply": 200
+   },
+   "book": [
+    [
+     40,
+     80
+    ],
+    [
+     60,
+     95
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2838,
+   "name": "Heavy Stone",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 15,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 250,
+    "volatility": 0.08,
+    "typicalSupply": 120
+   },
+   "book": [
+    [
+     30,
+     230
+    ],
+    [
+     40,
+     260
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 3470,
+   "name": "Rough Grinding Stone",
+   "aliases": [
+    "rough grinding"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 2,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 6,
+    "volatility": 0.1,
+    "typicalSupply": 80
+   },
+   "book": [
+    [
+     4,
+     5
+    ],
+    [
+     20,
+     7
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 3478,
+   "name": "Coarse Grinding Stone",
+   "aliases": [
+    "coarse grinding"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 7,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 470,
+    "volatility": 0.08,
+    "typicalSupply": 40
+   },
+   "book": [
+    [
+     6,
+     430
+    ],
+    [
+     10,
+     480
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 3486,
+   "name": "Heavy Grinding Stone",
+   "aliases": [
+    "heavy grinding"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 50,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 1100,
+    "volatility": 0.08,
+    "typicalSupply": 30
+   },
+   "book": [
+    [
+     6,
+     1000
+    ],
+    [
+     8,
+     1120
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2880,
+   "name": "Weak Flux",
+   "aliases": [
+    "flux"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 25,
+   "vendorBuyCopper": 120,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 135,
+    "volatility": 0.05,
+    "typicalSupply": 60
+   },
+   "book": [
+    [
+     20,
+     130
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 5498,
+   "name": "Small Lustrous Pearl",
+   "aliases": [
+    "pearl",
+    "lustrous pearl"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 100,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 210,
+    "volatility": 0.1,
+    "typicalSupply": 25
+   },
+   "book": [
+    [
+     2,
+     200
+    ],
+    [
+     5,
+     230
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 1210,
+   "name": "Shadowgem",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 100,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 270,
+    "volatility": 0.1,
+    "typicalSupply": 30
+   },
+   "book": [
+    [
+     4,
+     250
+    ],
+    [
+     6,
+     285
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2319,
+   "name": "Medium Leather",
+   "aliases": [],
+   "category": "trade-goods",
+   "vendorSellCopper": 25,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 90,
+    "volatility": 0.08,
+    "typicalSupply": 150
+   },
+   "book": [
+    [
+     2,
+     80
+    ],
+    [
+     30,
+     95
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 2589,
+   "name": "Linen Cloth",
+   "aliases": [
+    "linen"
+   ],
+   "category": "trade-goods",
+   "vendorSellCopper": 13,
+   "vendorBuyCopper": null,
+   "stackSize": 20,
+   "history": {
+    "basePrice": 35,
+    "volatility": 0.1,
+    "typicalSupply": 600
+   },
+   "book": [
+    [
+     40,
+     8
+    ],
+    [
+     200,
+     30
+    ],
+    [
+     300,
+     38
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 929,
+   "name": "Healing Potion",
+   "aliases": [
+    "heal pot"
+   ],
+   "category": "consumable",
+   "vendorSellCopper": 25,
+   "vendorBuyCopper": null,
+   "stackSize": 5,
+   "history": {
+    "basePrice": 160,
+    "volatility": 0.08,
+    "typicalSupply": 50
+   },
+   "book": [
+    [
+     5,
+     110
+    ],
+    [
+     10,
+     150
+    ],
+    [
+     20,
+     170
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 3385,
+   "name": "Lesser Mana Potion",
+   "aliases": [
+    "mana pot"
+   ],
+   "category": "consumable",
+   "vendorSellCopper": 30,
+   "vendorBuyCopper": null,
+   "stackSize": 5,
+   "history": {
+    "basePrice": 140,
+    "volatility": 0.08,
+    "typicalSupply": 40
+   },
+   "book": [
+    [
+     10,
+     135
+    ],
+    [
+     15,
+     150
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 900001,
+   "name": "Sterling Silver Leggings",
+   "aliases": [],
+   "category": "gear",
+   "vendorSellCopper": 2500,
+   "vendorBuyCopper": null,
+   "stackSize": 1,
+   "history": {
+    "basePrice": 35499,
+    "volatility": 0.1,
+    "typicalSupply": 6
+   },
+   "book": [
+    [
+     1,
+     37000
+    ],
+    [
+     1,
+     39000
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 900002,
+   "name": "Cloudy Skyforged Pauldrons",
+   "aliases": [],
+   "category": "gear",
+   "vendorSellCopper": 2800,
+   "vendorBuyCopper": null,
+   "stackSize": 1,
+   "history": {
+    "basePrice": 36900,
+    "volatility": 0.1,
+    "typicalSupply": 4
+   },
+   "book": [
+    [
+     1,
+     38500
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 900003,
+   "name": "Azure Skyforged Wristguards",
+   "aliases": [],
+   "category": "gear",
+   "vendorSellCopper": 600,
+   "vendorBuyCopper": null,
+   "stackSize": 1,
+   "history": {
+    "basePrice": 4967,
+    "volatility": 0.1,
+    "typicalSupply": 10
+   },
+   "book": [
+    [
+     1,
+     5200
+    ],
+    [
+     2,
+     5400
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 900004,
+   "name": "Cloudy Skyforged Chainmail",
+   "aliases": [],
+   "category": "gear",
+   "vendorSellCopper": 900,
+   "vendorBuyCopper": null,
+   "stackSize": 1,
+   "history": {
+    "basePrice": 8500,
+    "volatility": 0.1,
+    "typicalSupply": 6
+   },
+   "book": [
+    [
+     1,
+     8900
+    ]
+   ],
+   "bidOnly": []
+  },
+  {
+   "id": 900005,
+   "name": "Brass Knuckles",
+   "aliases": [],
+   "category": "gear",
+   "vendorSellCopper": 1000,
+   "vendorBuyCopper": null,
+   "stackSize": 1,
+   "history": {
+    "basePrice": 8900,
+    "volatility": 0.1,
+    "typicalSupply": 5
+   },
+   "book": [
+    [
+     1,
+     9200
+    ]
+   ],
+   "bidOnly": []
+  }
+ ],
+ "recipes": [
+  {
+   "id": 1001,
+   "name": "Smelt Copper",
+   "profession": "mining",
+   "skillRequired": 1,
+   "outputItemId": 2840,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2770,
+     "quantity": 1
+    }
+   ]
+  },
+  {
+   "id": 1002,
+   "name": "Smelt Tin",
+   "profession": "mining",
+   "skillRequired": 65,
+   "outputItemId": 3576,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2771,
+     "quantity": 1
+    }
+   ]
+  },
+  {
+   "id": 1003,
+   "name": "Smelt Bronze",
+   "profession": "mining",
+   "skillRequired": 65,
+   "outputItemId": 2841,
+   "outputQuantity": 2,
+   "materials": [
+    {
+     "itemId": 2840,
+     "quantity": 1
+    },
+    {
+     "itemId": 3576,
+     "quantity": 1
+    }
+   ]
+  },
+  {
+   "id": 1004,
+   "name": "Smelt Silver",
+   "profession": "mining",
+   "skillRequired": 75,
+   "outputItemId": 2842,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2775,
+     "quantity": 1
+    }
+   ]
+  },
+  {
+   "id": 1005,
+   "name": "Smelt Iron",
+   "profession": "mining",
+   "skillRequired": 125,
+   "outputItemId": 3575,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2772,
+     "quantity": 1
+    }
+   ]
+  },
+  {
+   "id": 2001,
+   "name": "Rough Grinding Stone",
+   "profession": "blacksmithing",
+   "skillRequired": 25,
+   "outputItemId": 3470,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2835,
+     "quantity": 2
+    }
+   ]
+  },
+  {
+   "id": 2002,
+   "name": "Coarse Grinding Stone",
+   "profession": "blacksmithing",
+   "skillRequired": 75,
+   "outputItemId": 3478,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2836,
+     "quantity": 2
+    }
+   ]
+  },
+  {
+   "id": 2003,
+   "name": "Heavy Grinding Stone",
+   "profession": "blacksmithing",
+   "skillRequired": 125,
+   "outputItemId": 3486,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2838,
+     "quantity": 3
+    }
+   ]
+  },
+  {
+   "id": 3001,
+   "name": "Sterling Silver Leggings",
+   "profession": "blacksmithing",
+   "skillRequired": 95,
+   "outputItemId": 900001,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2842,
+     "quantity": 8
+    },
+    {
+     "itemId": 1210,
+     "quantity": 2
+    },
+    {
+     "itemId": 5498,
+     "quantity": 1
+    },
+    {
+     "itemId": 3478,
+     "quantity": 1
+    }
+   ]
+  },
+  {
+   "id": 3002,
+   "name": "Cloudy Skyforged Pauldrons",
+   "profession": "blacksmithing",
+   "skillRequired": 145,
+   "outputItemId": 900002,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 3575,
+     "quantity": 14
+    },
+    {
+     "itemId": 3486,
+     "quantity": 3
+    },
+    {
+     "itemId": 2842,
+     "quantity": 2
+    },
+    {
+     "itemId": 2880,
+     "quantity": 2
+    }
+   ]
+  },
+  {
+   "id": 3003,
+   "name": "Azure Skyforged Wristguards",
+   "profession": "blacksmithing",
+   "skillRequired": 15,
+   "outputItemId": 900003,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2840,
+     "quantity": 5
+    },
+    {
+     "itemId": 2880,
+     "quantity": 1
+    }
+   ]
+  },
+  {
+   "id": 3004,
+   "name": "Cloudy Skyforged Chainmail",
+   "profession": "blacksmithing",
+   "skillRequired": 25,
+   "outputItemId": 900004,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2840,
+     "quantity": 10
+    },
+    {
+     "itemId": 3470,
+     "quantity": 1
+    },
+    {
+     "itemId": 2880,
+     "quantity": 1
+    }
+   ]
+  },
+  {
+   "id": 3005,
+   "name": "Brass Knuckles",
+   "profession": "blacksmithing",
+   "skillRequired": 70,
+   "outputItemId": 900005,
+   "outputQuantity": 1,
+   "materials": [
+    {
+     "itemId": 2841,
+     "quantity": 6
+    },
+    {
+     "itemId": 2319,
+     "quantity": 1
+    },
+    {
+     "itemId": 3478,
+     "quantity": 2
+    }
+   ]
+  }
+ ]
+}

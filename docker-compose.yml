@@ -1,0 +1,59 @@
+# Local stack: Postgres + migrations + Discord bot + market worker + dashboard.
+#   cp .env.example .env   (fill in Discord values; keep MARKET_PROVIDER=fixture until a provider is approved)
+#   docker compose up --build
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: fgl
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fgl-local-only}
+      POSTGRES_DB: fgl
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fgl"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    build: .
+    command: ["pnpm", "db:seed"]
+    env_file: .env
+    environment: &dburl
+      DATABASE_URL: postgres://fgl:${POSTGRES_PASSWORD:-fgl-local-only}@db:5432/fgl
+    depends_on:
+      db: { condition: service_healthy }
+
+  bot:
+    build: .
+    command: ["pnpm", "bot"]
+    env_file: .env
+    environment: *dburl
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    build: .
+    command: ["pnpm", "worker"]
+    env_file: .env
+    environment: *dburl
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    build: .
+    command: ["node", "apps/web/.next/standalone/apps/web/server.js"]
+    env_file: .env
+    environment:
+      <<: *dburl
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+    ports: ["127.0.0.1:3000:3000"]
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:
