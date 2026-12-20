@@ -1,4 +1,4 @@
-import { MoneyError, formatAge, isValidTimeZone, parseMoney } from "@fgl/core";
+import { FOREVER_US_MARKETS, MoneyError, formatAge, formatLocal, isValidTimeZone, marketByKey, marketFor, parseMoney, type MarketDescriptor } from "@fgl/core";
 import type { Db } from "@fgl/db";
 import {
   ahCut,
@@ -13,10 +13,10 @@ import {
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
+import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
-import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Embed, type EmbedField, type Reply } from "./render";
+import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 
 export interface Caller {
   discordUserId: string;
@@ -33,6 +33,10 @@ export interface CommandEnv {
   /** Empty list = no guild restriction (only sensible for local testing). */
   allowedGuildIds: string[];
   allowedUserIds: string[];
+  /** Called when a user switches to a house with no listings yet (the bot downloads it at once). */
+  onMarketSelected?: (market: MarketService) => void;
+  /** Blizzard character profiles for /settings character (needs a Blizzard client). */
+  characters?: CharacterSource;
   /** Defaults for a newly created character (e.g. recipes known in the fixture). */
   defaultCharacter?: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds">>;
 }
@@ -142,6 +146,8 @@ async function recipeOrExplain(env: CommandEnv, query: string): Promise<RecipeIn
 
 interface UserCtx {
   userId: number;
+  /** The auction house this user picked in /settings (default: the bot's market). */
+  market: MarketService;
   preferences: PreferencesRow;
   character: CharacterRow;
   settings: TradingSettings;
@@ -150,7 +156,13 @@ interface UserCtx {
 async function userCtx(env: CommandEnv, caller: Caller): Promise<UserCtx> {
   const user = await env.ledger.ensureUser(caller.discordUserId, { displayName: caller.displayName, character: env.defaultCharacter });
   const { preferences, character } = await env.ledger.profile(user.id);
-  return { userId: user.id, preferences, character, settings: settingsFromPreferences(preferences) };
+  return { userId: user.id, preferences, character, settings: settingsFromPreferences(preferences), market: userMarket(env, preferences) };
+}
+
+/** The market service for the house a user picked; unknown keys fall back to the bot's market. */
+export function userMarket(env: Pick<CommandEnv, "market">, preferences: Pick<PreferencesRow, "marketKey">): MarketService {
+  const m = marketByKey(preferences.marketKey);
+  return m ? env.market.forMarket(m) : env.market;
 }
 
 function writeMeta(inv: Invocation, notes?: string) {
@@ -210,8 +222,8 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const item = await itemOrExplain(env, reqStr(inv, "item"));
   const qty = int(inv, "quantity") ?? 1;
   if (qty <= 0) throw new UserError("quantity must be at least 1");
-  const ctx = await env.market.context(env.now());
-  const { quote, view } = await env.market.quote(ctx, item.id, qty);
+  const ctx = await u.market.context(env.now());
+  const { quote, view } = await u.market.quote(ctx, item.id, qty);
   // Without stored listings there is no book to walk: say so instead of showing an empty book.
   const listings = ctx.snapshot !== null;
   const lines: string[] = [];
@@ -228,7 +240,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     );
   if (listings || view.history.samples)
     fields.push({
-      name: `Last ${env.market.historyDays} days`,
+      name: `Last ${u.market.historyDays} days`,
       value: view.history.samples
         ? dots(`${g(view.history.low!)} to ${g(view.history.high!)}`, `${view.history.samples} observations`, confidence(view.confidence))
         : "No history yet.",
@@ -236,9 +248,9 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   if (quote.fills.length > 1) fields.push({ name: "What you'd buy", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join(" · ")) });
   // With live sources and no stored listings, the first line already says what is missing.
   const warnings: string[] = [];
-  if (!(ctx.freshness.actionable || (!listings && env.market.liveProviders.length))) warnings.push(`⚠️ ${ctx.freshness.explanation}`);
-  if (env.market.liveProviders.length) {
-    const sel = await env.market.observeItem(ctx, item.id);
+  if (!(ctx.freshness.actionable || (!listings && u.market.liveProviders.length))) warnings.push(`⚠️ ${ctx.freshness.explanation}`);
+  if (u.market.liveProviders.length) {
+    const sel = await u.market.observeItem(ctx, item.id);
     const srcLines = sel.assessed.map((a) => {
       const o = a.observation;
       const label = policyFor(o.provider as ProviderId).label;
@@ -283,8 +295,8 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
 }
 
 async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
-  const ctx = await env.market.context(env.now());
-  const lookup = await env.market.lookup(ctx);
+  const ctx = await u.market.context(env.now());
+  const lookup = await u.market.lookup(ctx);
   const movers = lookup.infos
     .map((i) => {
       const v = viewItemMarket(lookup.book(i.id), lookup.history(i.id));
@@ -294,7 +306,7 @@ async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
     .filter((x): x is NonNullable<typeof x> => x !== null)
     .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
     .slice(0, 5);
-  const missing = ctx.snapshot ? await findMissingHours(env.db, ctx.market.id, new Date(ctx.now.getTime() - 24 * 3600_000), ctx.now, env.market.ignoredProviders) : [];
+  const missing = ctx.snapshot ? await findMissingHours(env.db, ctx.market.id, new Date(ctx.now.getTime() - 24 * 3600_000), ctx.now, u.market.ignoredProviders) : [];
   return {
     ephemeral: true,
     embeds: [
@@ -324,7 +336,7 @@ async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
 }
 
 async function engineInputs(env: CommandEnv, u: UserCtx, ctx: MarketContext) {
-  const lookup = await env.market.lookup(ctx);
+  const lookup = await u.market.lookup(ctx);
   const positions = await env.ledger.positions(u.userId);
   const held = new Map(positions.map((p) => [p.itemId, p.quantity]));
   const listed = await env.ledger.listings(u.userId, "active");
@@ -341,7 +353,7 @@ async function engineInputs(env: CommandEnv, u: UserCtx, ctx: MarketContext) {
 }
 
 async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
-  const ctx = await env.market.context(env.now());
+  const ctx = await u.market.context(env.now());
   const { dealInputs, cash, lookup } = await engineInputs(env, u, ctx);
   const caps = planCaps(cash, u.settings, money(inv, "budget"));
   const result = findDeals({ inputs: dealInputs, settings: u.settings, budget: Math.min(caps.budget, caps.positionCap || caps.budget), freshness: ctx.freshness, limit: 5 });
@@ -376,7 +388,7 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
 }
 
 async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
-  const ctx = await env.market.context(env.now());
+  const ctx = await u.market.context(env.now());
   const { lookup, unlisted } = await engineInputs(env, u, ctx);
   const recipes = await getRecipes(env.db);
   const result = findCraftOpportunities({
@@ -419,7 +431,7 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
 }
 
 async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
-  const ctx = await env.market.context(env.now());
+  const ctx = await u.market.context(env.now());
   const { lookup, dealInputs, unlisted, cash } = await engineInputs(env, u, ctx);
   const caps = planCaps(cash, u.settings, money(inv, "budget"));
   const dealResult = findDeals({ inputs: dealInputs, settings: u.settings, budget: caps.budget, freshness: ctx.freshness, limit: 25 });
@@ -692,20 +704,42 @@ function dayBars(days: { day: string; pnl: number; sales: number }[]): string {
     .join("\n");
 }
 
-function settingsEmbed(u: UserCtx, cash: number, recipes: RecipeInfo[]): Embed {
+/** Which sources cover a house, for the settings panel ("✅ Blizzard · ✅ AHledger · ➖ AHPrice"). */
+function sourceCoverage(market: MarketService): string {
+  const d = market.descriptor;
+  const live = { ...d, key: d.key, rulesetId: d.rulesetId };
+  const parts: string[] = [];
+  if (market.adapter && market.adapter.provider !== "fixture") parts.push(`✅ ${market.adapter.label}`);
+  for (const p of market.liveProviders) parts.push(`${p.supports(live) ? "✅" : "➖"} ${p.policy.label}`);
+  return parts.join(" · ");
+}
+
+function settingsEmbed(u: UserCtx, cash: number, recipes: RecipeInfo[], extra: { notice?: string; houseListings?: string } = {}): Embed {
   const p = u.preferences;
+  const house = u.market.descriptor;
+  const mismatch = marketMismatch(u.character, house);
   const known = recipes.filter((r) => u.character.knownRecipeIds.includes(r.id)).map((r) => r.name);
+  const coverage = sourceCoverage(u.market);
   return {
     title: "⚙️ Settings",
+    description: extra.notice,
     color: COLORS.info,
     fields: [
-      { name: "Character", value: `${u.character.name}, level ${u.character.level} ${u.character.className}`, inline: true },
-      { name: "Professions", value: Object.entries(u.character.professions).map(([k, v]) => `${k} ${v}`).join("\n") || "none", inline: true },
-      { name: "Cash (tracked)", value: g(cash), inline: true },
-      { name: "Market", value: `${p.region.toUpperCase()} ${p.ruleset} ${p.faction}`, inline: true },
-      { name: "Time zone", value: p.timezone, inline: true },
       {
-        name: "Trading rules",
+        name: "🏛️ Auction house",
+        value: [`**${house.label}** (house ${house.houseId})`, extra.houseListings, coverage ? `Sources: ${coverage}` : undefined].filter(Boolean).join("\n"),
+      },
+      {
+        name: "🧙 Character",
+        value: `${u.character.name}, level ${u.character.level} ${[u.character.race, u.character.className].filter(Boolean).join(" ")}${
+          u.character.syncedAt ? `\nFrom Blizzard, updated ${formatLocal(u.character.syncedAt, p.timezone)}` : "\nEntered by hand. Tap ✏️ Edit to load it from Blizzard."
+        }`,
+        inline: true,
+      },
+      { name: "⛏️ Professions", value: Object.entries(u.character.professions).map(([k, v]) => `${k} ${v}`).join("\n") || "none", inline: true },
+      { name: "💰 Cash (tracked)", value: g(cash), inline: true },
+      {
+        name: "📐 Trading rules",
         value: [
           `🛡️ Reserve ${pct(p.reserveBps)} of cash`,
           `📦 Max ${pct(p.positionCapBps)} in one item`,
@@ -714,14 +748,152 @@ function settingsEmbed(u: UserCtx, cash: number, recipes: RecipeInfo[]): Embed {
           `🔨 Crafting budget: ${p.craftBudgetCopper === null ? "share of plan" : g(p.craftBudgetCopper)}`,
         ].join("\n"),
       },
-      { name: "Known recipes", value: clip(known.join(", ") || "None confirmed. Use /settings learn.") },
+      { name: "📜 Known recipes", value: clip(known.join(", ") || "None confirmed. Load your character (✏️ Edit) or use /settings learn.") },
+      ...(mismatch ? [{ name: "⚠️ Different auction house", value: mismatch.text }] : []),
+      { name: "🕒 Time zone", value: p.timezone, inline: true },
+    ],
+  };
+}
+
+/** A synced character whose own house is not the one the user is looking at, or null. */
+export function marketMismatch(
+  character: { faction: string | null; ruleset: string | null; name: string },
+  market: { key: string; faction: string; ruleset: string; label: string },
+): { text: string; theirs: MarketDescriptor } | null {
+  const theirs = marketFor(character.ruleset, character.faction);
+  if (!theirs || theirs.key === market.key) return null;
+  // The neutral (Blackwater) house of the same ruleset is open to both factions.
+  if (market.faction === "neutral" && market.ruleset === theirs.ruleset) return null;
+  return { text: `${character.name} trades on **${theirs.label}**, but you are looking at ${market.label}. Prices, deals and plans follow the house you pick.`, theirs };
+}
+
+const HOUSE_SELECT = "fgl:settings:house";
+const EDIT_BUTTON = "fgl:settings:edit";
+const RELOAD_BUTTON = "fgl:settings:reload";
+const USE_CHARACTER_HOUSE = "fgl:settings:use-character-house";
+const EDIT_MODAL = "fgl:settings:modal";
+
+const houseOptions = (current: string) =>
+  FOREVER_US_MARKETS.map((m) => ({ label: m.label.replace(/ US$/, ""), value: m.key, description: `House ${m.houseId}`, selected: m.key === current }));
+
+/** The settings panel: an embed plus a house menu and buttons (phone-friendly, one tap each). */
+async function settingsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promise<Reply> {
+  const recipes = await getRecipes(env.db);
+  const account = await env.ledger.account(u.userId);
+  const ctx = await u.market.context(env.now());
+  const houseListings = ctx.snapshot ? `Listings from ${formatAge(env.now().getTime() - ctx.snapshot.observedAt.getTime())} ago` : "No listings downloaded yet";
+  const mismatch = marketMismatch(u.character, u.market.descriptor);
+  const buttons: Control[] = [{ kind: "button", id: EDIT_BUTTON, label: "Edit", style: "primary", emoji: "✏️" }];
+  if (u.character.blizzardSlug && env.characters) buttons.push({ kind: "button", id: RELOAD_BUTTON, label: "Reload character", style: "secondary", emoji: "🔄" });
+  if (mismatch) buttons.push({ kind: "button", id: USE_CHARACTER_HOUSE, label: `Use ${mismatch.theirs.label.replace(/ US$/, "")}`.slice(0, 80), style: "success", emoji: "🏛️" });
+  return {
+    ephemeral: true,
+    embeds: [settingsEmbed(u, account.cashCopper, recipes, { notice, houseListings })],
+    controls: [[{ kind: "select", id: HOUSE_SELECT, placeholder: "Choose an auction house", options: houseOptions(u.market.descriptor.key) }], buttons],
+  };
+}
+
+/** Switch the user's house; start downloading its listings if there are none yet. */
+async function chooseHouse(env: CommandEnv, u: UserCtx, key: string): Promise<string> {
+  const m = marketByKey(key);
+  if (!m) throw new UserError(`Unknown auction house "${key}".`);
+  if (m.key === u.market.descriptor.key) return `Already looking at ${m.label}.`;
+  u.preferences = await env.ledger.updatePreferences(u.userId, { marketKey: m.key, region: m.region, faction: m.faction, ruleset: m.ruleset });
+  u.market = env.market.forMarket(m);
+  const ctx = await u.market.context(env.now());
+  let note = `Now looking at **${m.label}**. /price, /deals, /craft and /invest use this house.`;
+  if (!ctx.snapshot && u.market.adapter && u.market.adapter.provider !== "fixture") {
+    note += env.onMarketSelected
+      ? " Its listings are downloading now; they are ready in about 20 seconds."
+      : " Its listings arrive with the next hourly download (at :05).";
+    env.onMarketSelected?.(u.market);
+  }
+  return note;
+}
+
+/** Apply a Blizzard profile to the user's character row. */
+async function applyCharacter(env: CommandEnv, userId: number, c: CharacterSnapshot) {
+  return env.ledger.updateCharacter(userId, {
+    name: c.surname ? `${c.name} ${c.surname}` : c.name,
+    level: c.level,
+    className: c.className,
+    race: c.race,
+    faction: c.faction,
+    ruleset: c.ruleset,
+    professions: c.professions,
+    knownRecipeIds: c.knownRecipeIds,
+    blizzardSlug: c.slug,
+    syncedAt: env.now(),
+  });
+}
+
+async function loadCharacter(env: CommandEnv, u: UserCtx, name: string): Promise<void> {
+  if (!env.characters) throw new UserError("Loading a character needs the Blizzard client (BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET in .env).");
+  let c: CharacterSnapshot;
+  try {
+    c = await env.characters.fetchCharacter(name);
+  } catch (err) {
+    if (err instanceof CharacterNotFoundError) throw new UserError(err.message);
+    throw err;
+  }
+  u.character = await applyCharacter(env, u.userId, c);
+}
+
+/**
+ * Refresh every character linked to a Blizzard profile (hourly, from the bot).
+ * Profiles update when the player logs out, so new recipes appear after a logout.
+ */
+export async function syncCharacters(env: CommandEnv): Promise<{ slug: string; ok: boolean; error?: string }[]> {
+  if (!env.characters) return [];
+  const rows = await env.ledger.linkedCharacters();
+  const out = [];
+  for (const row of rows) {
+    try {
+      const c = await env.characters.fetchCharacter(row.blizzardSlug!);
+      await applyCharacter(env, row.userId, c);
+      out.push({ slug: c.slug, ok: true });
+    } catch (err) {
+      out.push({ slug: row.blizzardSlug!, ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return out;
+}
+
+/** Percent typed in a form ("20", "20%", "12.5") to basis points. */
+function percentToBps(raw: string, label: string): number {
+  const v = Number(raw.trim().replace(/%$/, ""));
+  if (!Number.isFinite(v) || v < 0 || v > 100) throw new UserError(`${label} must be a percentage between 0 and 100.`);
+  return Math.round(v * 100);
+}
+
+const pctText = (bps: number) => String(bps / 100);
+
+function editModal(u: UserCtx, cash: number): ModalSpec {
+  const p = u.preferences;
+  return {
+    id: EDIT_MODAL,
+    title: "Edit settings",
+    fields: [
+      { kind: "select", id: "house", label: "Auction house", options: houseOptions(u.market.descriptor.key) },
+      {
+        kind: "text",
+        id: "character",
+        label: "Character (first name and surname)",
+        description: "Loads level, professions and recipes from Blizzard",
+        value: u.character.blizzardSlug ? u.character.name : "",
+        placeholder: "Sigrid Sarkova",
+        required: false,
+      },
+      { kind: "text", id: "cash", label: "Gold on hand", description: "What your wallet shows in game, e.g. 14g 20s", value: g(cash), required: false },
+      { kind: "text", id: "reserve", label: "Reserve (% of cash kept aside)", value: pctText(p.reserveBps), required: false },
+      { kind: "text", id: "target_roi", label: "Target return (%)", value: pctText(p.targetRoiBps), required: false },
     ],
   };
 }
 
 async function settings(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
   const sub = inv.subcommand ?? "view";
-  const recipes = await getRecipes(env.db);
+  let notice: string | undefined;
   if (sub === "cash") {
     const amount = reqMoney(inv, "amount");
     const r = await env.ledger.setCash(u.userId, amount, writeMeta(inv));
@@ -730,6 +902,8 @@ async function settings(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
       embeds: [{ title: "Cash updated", description: `Tracked cash is now ${g(amount)} (adjustment ${g(r.transaction.cashDeltaCopper)}, recorded as #${r.transaction.id}; /undo reverses it).${duplicateNote(r)}`, color: COLORS.ok }],
     };
   }
+  if (sub === "house") notice = await chooseHouse(env, u, reqStr(inv, "house"));
+  if (sub === "character") await loadCharacter(env, u, reqStr(inv, "name"));
   if (sub === "learn") {
     const recipe = await recipeOrExplain(env, reqStr(inv, "recipe"));
     const set = new Set(u.character.knownRecipeIds);
@@ -773,8 +947,80 @@ async function settings(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
       u.character = await env.ledger.updateCharacter(u.userId, { professions, ...(level !== undefined ? { level } : {}) });
     }
   }
-  const account = await env.ledger.account(u.userId);
-  return { ephemeral: true, embeds: [settingsEmbed(u, account.cashCopper, recipes)] };
+  return settingsPanel(env, u, notice);
+}
+
+/** A click on a menu or button, or a submitted modal, under a bot reply. */
+export interface ComponentInvocation {
+  customId: string;
+  /** Chosen values of a select menu. */
+  values?: string[];
+  /** Submitted modal: text fields by id, and select fields as their first chosen value. */
+  fields?: Record<string, string>;
+  interactionId: string;
+  caller: Caller;
+}
+
+/** What to do with a component interaction: show a modal, or replace the panel it came from. */
+export type ComponentResult = { modal: ModalSpec } | { update: Reply };
+
+export async function handleComponent(env: CommandEnv, c: ComponentInvocation): Promise<ComponentResult> {
+  const auth = authorize(env, c.caller);
+  if (!auth.ok) return { update: errorReply(auth.reason) };
+  try {
+    const u = await userCtx(env, c.caller);
+    const meta = { interactionId: c.interactionId, source: "discord" as const, occurredAt: undefined, notes: "settings form" };
+    switch (c.customId) {
+      case HOUSE_SELECT:
+        return { update: await settingsPanel(env, u, await chooseHouse(env, u, c.values?.[0] ?? "")) };
+      case USE_CHARACTER_HOUSE: {
+        const theirs = marketFor(u.character.ruleset, u.character.faction);
+        if (!theirs) throw new UserError("Load your character first (✏️ Edit).");
+        return { update: await settingsPanel(env, u, await chooseHouse(env, u, theirs.key)) };
+      }
+      case RELOAD_BUTTON:
+        if (!u.character.blizzardSlug) throw new UserError("No character is linked yet. Tap ✏️ Edit and enter your character's name.");
+        await loadCharacter(env, u, u.character.blizzardSlug);
+        return { update: await settingsPanel(env, u, `Reloaded ${u.character.name} from Blizzard.`) };
+      case EDIT_BUTTON: {
+        const account = await env.ledger.account(u.userId);
+        return { modal: editModal(u, account.cashCopper) };
+      }
+      case EDIT_MODAL: {
+        const f = c.fields ?? {};
+        const done: string[] = [];
+        const name = f.character?.trim();
+        if (name && characterSlug(name) !== u.character.blizzardSlug) {
+          await loadCharacter(env, u, name);
+          done.push(`loaded ${u.character.name} from Blizzard`);
+        }
+        const patch: Partial<PreferencesRow> = {};
+        if (f.reserve?.trim() && percentToBps(f.reserve, "Reserve") !== u.preferences.reserveBps) patch.reserveBps = percentToBps(f.reserve, "Reserve");
+        if (f.target_roi?.trim() && percentToBps(f.target_roi, "Target return") !== u.preferences.targetRoiBps) patch.targetRoiBps = percentToBps(f.target_roi, "Target return");
+        if (Object.keys(patch).length) {
+          u.preferences = await env.ledger.updatePreferences(u.userId, patch);
+          done.push("updated trading rules");
+        }
+        if (f.cash?.trim()) {
+          const amount = parseMoney(f.cash);
+          const account = await env.ledger.account(u.userId);
+          if (amount !== account.cashCopper) {
+            const r = await env.ledger.setCash(u.userId, amount, meta);
+            done.push(`set cash to ${g(amount)} (#${r.transaction.id}; /undo reverses it)`);
+          }
+        }
+        let houseNote: string | undefined;
+        if (f.house && f.house !== u.market.descriptor.key) houseNote = await chooseHouse(env, u, f.house);
+        const summary = done.length ? `Saved: ${done.join(", ")}.` : houseNote ? undefined : "Nothing changed.";
+        return { update: await settingsPanel(env, u, [summary, houseNote].filter(Boolean).join("\n")) };
+      }
+    }
+    return { update: errorReply("That button is no longer supported. Run /settings again.") };
+  } catch (err) {
+    if (err instanceof UserError || err instanceof MoneyError) return { update: errorReply(err.message) };
+    if (err instanceof LedgerError) return { update: errorReply(ledgerMessage(err)) };
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------------

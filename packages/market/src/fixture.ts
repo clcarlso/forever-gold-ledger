@@ -16,7 +16,7 @@ export const fixtureSchema = z.object({
     market: z.object({
       region: z.enum(["us", "eu"]),
       faction: z.enum(["horde", "alliance", "neutral"]),
-      ruleset: z.enum(["normal", "hardcore"]),
+      ruleset: z.enum(["normal", "pvp", "rp", "rppvp"]),
       houseId: z.number().int(),
       namespace: z.string(),
     }),

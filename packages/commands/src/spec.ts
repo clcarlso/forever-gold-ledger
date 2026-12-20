@@ -1,3 +1,4 @@
+import { FOREVER_US_MARKETS } from "@fgl/core";
 /**
  * Slash command definitions, independent of discord.js so the bot, the CLI
  * harness and the tests share one source of truth.
@@ -161,7 +162,20 @@ export const COMMANDS: CommandSpec[] = [
     name: "settings",
     description: "View or change your profile and trading assumptions",
     subcommands: [
-      { name: "view", description: "Show your current settings", options: [] },
+      { name: "view", description: "Your settings panel: auction house, character, cash (with buttons)", options: [] },
+      {
+        name: "house",
+        description: "Choose the auction house prices, deals and plans use",
+        options: [
+          {
+            name: "house",
+            description: "Ruleset and faction",
+            type: "string",
+            required: true,
+            choices: FOREVER_US_MARKETS.map((m) => ({ name: m.label.replace(/ US$/, ""), value: m.key })),
+          },
+        ],
+      },
       {
         name: "set",
         description: "Change trading assumptions",
@@ -178,6 +192,11 @@ export const COMMANDS: CommandSpec[] = [
         ],
       },
       { name: "cash", description: "Set tracked cash to match your in-game wallet", options: [money("amount", "Current gold, e.g. 14g 20s")] },
+      {
+        name: "character",
+        description: "Load your character, professions and recipes from Blizzard",
+        options: [{ name: "name", description: "First name and surname, e.g. Sigrid Sarkova", type: "string", required: true }],
+      },
       {
         name: "learn",
         description: "Mark a recipe as learned (or forget it)",

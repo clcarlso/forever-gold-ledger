@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { assertCopper, localDayKey, mulDivFloor } from "@fgl/core";
 import {
   cashAccounts,
@@ -163,7 +163,15 @@ export class Ledger {
     return row;
   }
 
-  async updateCharacter(userId: number, patch: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds">>): Promise<CharacterRow> {
+  /** Characters linked to a Blizzard profile, for the hourly refresh. */
+  async linkedCharacters(): Promise<CharacterRow[]> {
+    return this.db.select().from(characters).where(isNotNull(characters.blizzardSlug));
+  }
+
+  async updateCharacter(
+    userId: number,
+    patch: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds" | "blizzardSlug" | "race" | "faction" | "ruleset" | "syncedAt">>,
+  ): Promise<CharacterRow> {
     const { character } = await this.profile(userId);
     const [row] = await this.db.update(characters).set(patch).where(eq(characters.id, character.id)).returning();
     return row!;

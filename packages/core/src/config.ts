@@ -44,6 +44,8 @@ export const envSchema = z.object({
   /** Commodities route (ore, bars, cloth...). Unset = the auction route + "/commodities"; "none" = skip. */
   BLIZZARD_COMMODITIES_PATH: z.string().optional(),
   BLIZZARD_NAMESPACE: z.string().default("dynamic-forever-us"),
+  /** Character profiles (/settings character): realmless first-surname routes on WoW: Forever. */
+  BLIZZARD_PROFILE_NAMESPACE: z.string().default("profile-forever-us"),
   BLIZZARD_LOCALE: z.string().default("en_US"),
 
   /**
