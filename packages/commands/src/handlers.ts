@@ -370,9 +370,10 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         { kind: "button", id: cid("pr", item.id, qty), label: "Refresh", emoji: "🔄", style: "secondary" },
         { kind: "button", id: cid("pq", item.id, qty), label: "Quantity", emoji: "🔢", style: "secondary" },
         { kind: "button", id: cid("b", item.id, qty, quote.averageUnitPrice ?? quote.lowestUnitPrice ?? undefined), label: "I bought it", emoji: "🛒", style: "success" },
-        { kind: "button", id: cid("tm", item.id, qty), label: "Best times", emoji: "⏰", style: "secondary" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
       ],
+      // Own row: Discord allows 5 buttons per row and the first row is full once Share is added.
+      [{ kind: "button", id: cid("tm", item.id, qty), label: "Best times to buy and list", emoji: "⏰", style: "secondary" }],
     ],
   };
 }
