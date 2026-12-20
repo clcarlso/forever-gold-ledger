@@ -30,7 +30,7 @@ export const pct = formatBps;
 export function marketFooter(ctx: MarketContext, timeZone: string): string {
   const snap = ctx.snapshot
     ? `snapshot ${formatLocal(ctx.snapshot.observedAt, timeZone)} (${formatAge(ctx.now.getTime() - ctx.snapshot.observedAt.getTime())} old, ${ctx.freshness.status})`
-    : "no snapshot yet";
+    : "no stored listings";
   return `${ctx.market.label} · ${ctx.sourceLabel} · ${snap}`;
 }
 

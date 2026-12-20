@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import type { MarketDescriptor } from "@fgl/core";
 import { items, markets, marketListings, marketPrices, recipeMaterials, recipes, sourceSnapshots, type DbOrTx } from "@fgl/db";
 import type { BookLevel, ItemInfo, PricePoint, RecipeInfo } from "@fgl/engine";
@@ -56,12 +56,15 @@ export async function getRecipes(db: DbOrTx): Promise<RecipeInfo[]> {
   }));
 }
 
+/** Providers whose stored rows are ignored (e.g. sample "fixture" data once real sources are in use). */
+const notFrom = (exclude: string[] | undefined) => (exclude?.length ? notInArray(sourceSnapshots.provider, exclude) : undefined);
+
 /** Latest full snapshot (with listings) for a market. */
-export async function latestSnapshot(db: DbOrTx, marketId: number): Promise<SnapshotRow | undefined> {
+export async function latestSnapshot(db: DbOrTx, marketId: number, exclude?: string[]): Promise<SnapshotRow | undefined> {
   const [row] = await db
     .select()
     .from(sourceSnapshots)
-    .where(and(eq(sourceSnapshots.marketId, marketId), eq(sourceSnapshots.kind, "full")))
+    .where(and(eq(sourceSnapshots.marketId, marketId), eq(sourceSnapshots.kind, "full"), notFrom(exclude)))
     .orderBy(desc(sourceSnapshots.observedAt))
     .limit(1);
   return row;
@@ -88,7 +91,7 @@ export async function getBooks(db: DbOrTx, snapshotId: number, marketKey?: strin
 }
 
 /** Price history points for an item from all snapshots observed in [since, until). */
-export async function getHistory(db: DbOrTx, marketId: number, itemIds: number[], since: Date, until: Date): Promise<Map<number, PricePoint[]>> {
+export async function getHistory(db: DbOrTx, marketId: number, itemIds: number[], since: Date, until: Date, exclude?: string[]): Promise<Map<number, PricePoint[]>> {
   const out = new Map<number, PricePoint[]>();
   if (itemIds.length === 0) return out;
   const rows = await db
@@ -101,6 +104,7 @@ export async function getHistory(db: DbOrTx, marketId: number, itemIds: number[]
         inArray(marketPrices.itemId, itemIds),
         gte(sourceSnapshots.observedAt, since),
         lt(sourceSnapshots.observedAt, until),
+        notFrom(exclude),
       ),
     )
     .orderBy(asc(sourceSnapshots.observedAt));
@@ -113,11 +117,11 @@ export async function getHistory(db: DbOrTx, marketId: number, itemIds: number[]
 }
 
 /** Hours (on the hour) in the window with no snapshot at all: flagged as missing data. */
-export async function findMissingHours(db: DbOrTx, marketId: number, since: Date, until: Date): Promise<Date[]> {
+export async function findMissingHours(db: DbOrTx, marketId: number, since: Date, until: Date, exclude?: string[]): Promise<Date[]> {
   const rows = await db
     .select({ observedAt: sourceSnapshots.observedAt })
     .from(sourceSnapshots)
-    .where(and(eq(sourceSnapshots.marketId, marketId), gte(sourceSnapshots.observedAt, since), lt(sourceSnapshots.observedAt, until)));
+    .where(and(eq(sourceSnapshots.marketId, marketId), gte(sourceSnapshots.observedAt, since), lt(sourceSnapshots.observedAt, until), notFrom(exclude)));
   const seen = new Set(rows.map((r) => Math.floor(r.observedAt.getTime() / 3600_000)));
   const missing: Date[] = [];
   for (let h = Math.ceil(since.getTime() / 3600_000); h < Math.floor(until.getTime() / 3600_000); h++) {
@@ -132,8 +136,8 @@ export async function purgeExpiredSnapshots(db: DbOrTx, now: Date): Promise<numb
   return deleted.length;
 }
 
-export async function countSnapshots(db: DbOrTx, marketId: number): Promise<number> {
-  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(sourceSnapshots).where(eq(sourceSnapshots.marketId, marketId));
+export async function countSnapshots(db: DbOrTx, marketId: number, exclude?: string[]): Promise<number> {
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(sourceSnapshots).where(and(eq(sourceSnapshots.marketId, marketId), notFrom(exclude)));
   return row?.n ?? 0;
 }
 

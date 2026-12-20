@@ -37,11 +37,22 @@ export class UmbralMarketProvider extends BaseLiveProvider {
     return h;
   }
 
-  /** /items: every price of our auction house in one call. Their terms ask for this over many single-item calls. */
-  async marketSummary(m: LiveMarket): Promise<ItemObservation[]> {
+  /** Raw /items answer for our house (cached, so the catalog sync and prices share one call). */
+  async houseItems(m: LiveMarket): Promise<unknown> {
     const h = await this.house(m);
     const { body } = await this.get(`/api/forever/v1/items?region=${m.region}&set=${encodeURIComponent(h.set)}&faction=${m.faction}`);
-    return parseUmbralItems(body, m.key, this.now(), this.attribution());
+    return body;
+  }
+
+  /** Raw /recipes answer: every profession recipe with product and reagents. */
+  async recipes(): Promise<unknown> {
+    const { body } = await this.get(`/api/forever/v1/recipes`);
+    return body;
+  }
+
+  /** /items: every price of our auction house in one call. Their terms ask for this over many single-item calls. */
+  async marketSummary(m: LiveMarket): Promise<ItemObservation[]> {
+    return parseUmbralItems(await this.houseItems(m), m.key, this.now(), this.attribution());
   }
 
   /** /item/{id}: one item in every house of the region; we keep ours. */
@@ -184,3 +195,6 @@ export function parseUmbralItem(body: unknown, itemId: number, house: UmbralHous
   const url = typeof b.url === "string" && b.url.startsWith("https://umbralmarket.com/") ? b.url : `https://umbralmarket.com/forever/item/${itemId}`;
   return { ...observation(p, itemId, marketKey, observedAt, fetchedAt, attribution), itemUrl: url };
 }
+
+/** Rows of an Umbral Market table answer as objects (for the catalog sync). */
+export const umbralRows = rowsOf;

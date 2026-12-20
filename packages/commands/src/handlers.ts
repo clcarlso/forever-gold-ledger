@@ -191,7 +191,7 @@ async function providerLines(env: CommandEnv, now: Date): Promise<string> {
 
 async function ping(env: CommandEnv): Promise<Reply> {
   const ctx = await env.market.context(env.now());
-  const snapshots = await countSnapshots(env.db, ctx.market.id);
+  const snapshots = await countSnapshots(env.db, ctx.market.id, env.market.ignoredProviders);
   return {
     ephemeral: true,
     embeds: [
@@ -215,8 +215,15 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   if (qty <= 0) throw new UserError("quantity must be at least 1");
   const ctx = await env.market.context(env.now());
   const { quote, view } = await env.market.quote(ctx, item.id, qty);
-  const fields = [
+  // Without stored listings there is no book to walk: say so instead of showing an empty book.
+  const listings = ctx.snapshot !== null;
+  const fields: EmbedField[] = [
     { name: "Item", value: `${item.name} (ID ${item.id})`, inline: true },
+    ...(listings
+      ? []
+      : [{ name: `Cost for ${qty}`, value: "Needs every auction listing (a Blizzard snapshot). The live lowest and typical prices are under Sources.", inline: false }]),
+  ];
+  if (listings) fields.push(
     {
       name: `Cost for ${qty}`,
       value:
@@ -229,15 +236,17 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     },
     { name: "Lowest buyout", value: quote.lowestUnitPrice !== null ? g(quote.lowestUnitPrice) : "none", inline: true },
     { name: "Listed supply", value: `${quote.availableQuantity} units in ${quote.listingCount} listing(s)`, inline: true },
-    {
+  );
+  if (listings || view.history.samples)
+    fields.push({
       name: `History (${env.market.historyDays}d)`,
       value: view.history.samples
         ? `median ${g(view.history.median!)}, range ${g(view.history.low!)}–${g(view.history.high!)}, ${view.history.samples} observations (${view.confidence} confidence)`
         : "No history yet (inconclusive).",
-    },
-  ];
+    });
   if (quote.fills.length > 1) fields.push({ name: "Book walk", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join("\n")), inline: false });
-  let description = ctx.freshness.actionable ? undefined : `⚠ ${ctx.freshness.explanation}`;
+  // With live sources and no stored listings, the Cost field already says what is missing.
+  let description = ctx.freshness.actionable || (!listings && env.market.liveProviders.length) ? undefined : `⚠ ${ctx.freshness.explanation}`;
   if (env.market.liveProviders.length) {
     const sel = await env.market.observeItem(ctx, item.id);
     const lines = sel.assessed.map((a) => {
@@ -290,7 +299,7 @@ async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
     .filter((x): x is NonNullable<typeof x> => x !== null)
     .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
     .slice(0, 5);
-  const missing = ctx.snapshot ? await findMissingHours(env.db, ctx.market.id, new Date(ctx.now.getTime() - 24 * 3600_000), ctx.now) : [];
+  const missing = ctx.snapshot ? await findMissingHours(env.db, ctx.market.id, new Date(ctx.now.getTime() - 24 * 3600_000), ctx.now, env.market.ignoredProviders) : [];
   return {
     ephemeral: true,
     embeds: [

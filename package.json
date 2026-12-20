@@ -16,6 +16,8 @@
     "db:generate": "drizzle-kit generate --config packages/db/drizzle.config.ts",
     "db:migrate": "tsx packages/db/src/migrate-cli.ts",
     "db:seed": "tsx apps/bot/src/seed-cli.ts",
+    "db:purge-fixture": "tsx apps/bot/src/purge-fixture.ts",
+    "catalog:sync": "tsx apps/bot/src/catalog-sync.ts",
     "cli": "tsx apps/bot/src/cli.ts",
     "bot": "tsx apps/bot/src/index.ts",
     "bot:register": "tsx apps/bot/src/register.ts",
@@ -23,7 +25,7 @@
     "worker": "tsx apps/bot/src/worker.ts",
     "web:dev": "pnpm --filter @fgl/web dev",
     "market:probe": "tsx apps/bot/src/probe.ts",
-    "demo": "tsx apps/bot/src/cli.ts --script apps/bot/demo/cycle.txt"
+    "demo": "tsx apps/bot/src/cli.ts --fixture --script apps/bot/demo/cycle.txt"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

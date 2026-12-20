@@ -14,7 +14,11 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   /** postgres://... for Postgres, or pglite://<dir> / pglite://memory for embedded PGlite. */
   DATABASE_URL: z.string().default("pglite://./.data/pglite"),
-  MARKET_PROVIDER: z.enum(["fixture", "blizzard", "forever-ah"]).default("fixture"),
+  /**
+   * Stored order books (snapshots). "none" (default): no stored snapshot, prices come from LIVE_PROVIDERS.
+   * "fixture": bundled sample data, for tests and demos only. "blizzard": hourly auction snapshots.
+   */
+  MARKET_PROVIDER: z.enum(["none", "fixture", "blizzard", "forever-ah"]).default("none"),
   MARKET_KEY: z.string().default("us-normal-horde"),
   STALE_AFTER_MINUTES: z.coerce.number().int().positive().default(120),
   FIXTURE_PATH: z.string().optional(),
