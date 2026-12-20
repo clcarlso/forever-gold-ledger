@@ -21,6 +21,8 @@ export const envSchema = z.object({
   MARKET_PROVIDER: z.enum(["none", "fixture", "blizzard", "forever-ah"]).default("none"),
   MARKET_KEY: z.string().default("us-normal-horde"),
   STALE_AFTER_MINUTES: z.coerce.number().int().positive().default(120),
+  /** Run the hourly snapshot ingest inside the bot. auto = on with PGlite (one process per data dir), off with Postgres (run `pnpm worker`). */
+  MARKET_INGEST_IN_BOT: z.enum(["auto", "on", "off"]).default("auto"),
   FIXTURE_PATH: z.string().optional(),
   FIXTURE_REBASE_TO_NOW: z
     .string()
