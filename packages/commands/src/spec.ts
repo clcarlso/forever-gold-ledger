@@ -245,7 +245,7 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "alerts",
-    description: "DM alerts: watchlist prices and good flips",
+    description: "DM alerts: watchlist prices, flips, stop-loss and a morning digest",
     subcommands: [
       { name: "view", description: "Your alerts, with buttons (flip alerts on/off, test DM)", options: [] },
       {
@@ -254,6 +254,14 @@ export const COMMANDS: CommandSpec[] = [
         options: [
           { name: "on", description: "Turn flip alerts on or off (default on)", type: "boolean" },
           money("min_profit", "Only flips worth at least this, e.g. 1g (default 50s)", false),
+        ],
+      },
+      {
+        name: "digest",
+        description: "A morning DM: portfolio value, watchlist moves and best flips",
+        options: [
+          { name: "on", description: "Turn the daily digest on or off (default on)", type: "boolean" },
+          { name: "hour", description: "Hour to send it, 0-23 in your time zone (default 8 = 8 AM)", type: "integer", min: 0, max: 23 },
         ],
       },
       {

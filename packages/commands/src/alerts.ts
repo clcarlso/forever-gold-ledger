@@ -29,6 +29,7 @@ import {
   type Invocation,
   type UserCtx,
 } from "./handlers";
+import { checkDigests, digestParams, setDigest, SIGNAL_DIGEST } from "./digest";
 import { COLORS, clip, confidence, errorReply, g, gs, marketFooter, roi, sellTime, signed, type Control, type Embed, type Reply } from "./render";
 
 export const SIGNAL_BELOW = "price_below";
@@ -60,6 +61,7 @@ type EventRow = typeof alertEvents.$inferSelect;
 const AL = "fgl:al";
 export const ALERT_IDS = {
   toggleFlips: `${AL}:flips`,
+  toggleDigest: `${AL}:digest`,
   toggleStopLoss: `${AL}:stoploss`,
   test: `${AL}:test`,
   remove: `${AL}:rm`,
@@ -185,6 +187,20 @@ export async function alertsCommand(env: CommandEnv, inv: Invocation, u: UserCtx
       const rule = await setFlipAlerts(env, u.userId, enabled, minProfit);
       return alertsPanel(env, u, enabled ? `💰 Flip alerts **on**: I'll DM you flips worth **${gs(minProfitOf(rule))}** or more.` : "💰 Flip alerts **off**.");
     }
+    case "digest": {
+      const on = inv.options.on;
+      const enabled = on === undefined ? true : on === true || on === "true";
+      const hour = inv.options.hour === undefined || inv.options.hour === null ? undefined : Number(inv.options.hour);
+      if (hour !== undefined && !(Number.isInteger(hour) && hour >= 0 && hour <= 23)) throw new UserError("The hour is a whole number from 0 (midnight) to 23 (11 PM).");
+      const rule = await setDigest(env, u.userId, enabled, hour);
+      return alertsPanel(
+        env,
+        u,
+        enabled
+          ? `☀️ Morning digest **on**: every day at about **${hourLabel(digestParams(rule).hour)}** (${u.preferences.timezone}) I'll DM your portfolio value, watchlist moves and best flips.`
+          : "☀️ Morning digest **off**.",
+      );
+    }
     case "stoploss": {
       const on = inv.options.on;
       const enabled = on === undefined ? true : on === true || on === "true";
@@ -247,6 +263,7 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
   const rules = await userRules(env, u.userId);
   const watches = rules.filter((r) => r.signal === SIGNAL_BELOW);
   const flip = rules.find((r) => r.signal === SIGNAL_FLIP);
+  const digest = rules.find((r) => r.signal === SIGNAL_DIGEST);
   const stop = rules.find((r) => r.signal === SIGNAL_STOP_LOSS);
   const names = await itemNames(env, watches.map((w) => w.itemId!).filter(Boolean));
   const ctx = await u.market.context(now);
@@ -302,6 +319,7 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
       { name: `👀 Watchlist (${watches.length})`, value: lines.length ? clip(lines.join("\n")) : "Nothing yet. Add one with `/watch add`." },
       { name: "💰 Flip alerts", value: flipLine },
       { name: "🔻 Stop-loss (what you hold)", value: stopLine },
+      { name: "☀️ Morning digest", value: digest?.enabled ? `🟢 Daily at ${hourLabel(digestParams(digest).hour)}` : "⚪ Off", inline: true },
       { name: "🌙 Quiet hours", value: quiet, inline: true },
     ],
     footer: marketFooter(ctx, u.preferences.timezone),
@@ -319,6 +337,7 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
   controls.push([
     { kind: "button", id: ALERT_IDS.toggleFlips, label: flip?.enabled ? "Flip alerts off" : "Flip alerts on", emoji: "💰", style: flip?.enabled ? "secondary" : "success" },
     { kind: "button", id: ALERT_IDS.toggleStopLoss, label: stop?.enabled ? "Stop-loss off" : "Stop-loss on", emoji: "🔻", style: stop?.enabled ? "secondary" : "success" },
+    { kind: "button", id: ALERT_IDS.toggleDigest, label: digest?.enabled ? "Digest off" : "Digest on", emoji: "☀️", style: digest?.enabled ? "secondary" : "success" },
     { kind: "button", id: ALERT_IDS.test, label: "Test DM", emoji: "📨", style: "secondary" },
     { kind: "button", id: ALERT_IDS.refresh, label: "Refresh", emoji: "🔄", style: "secondary" },
   ]);
@@ -346,18 +365,20 @@ export async function handleAlertComponent(env: CommandEnv, c: ComponentInvocati
       const user = await env.ledger.getUserByDiscordId(c.caller.discordUserId);
       const [rule] = user ? await env.db.select().from(alertRules).where(and(eq(alertRules.id, Number(arg)), eq(alertRules.userId, user.id))) : [];
       if (!rule) return { update: dmNote("This alert was already removed.") };
-      const name = rule.itemId ? ((await itemNames(env, [rule.itemId])).get(rule.itemId) ?? `item ${rule.itemId}`) : rule.signal === SIGNAL_STOP_LOSS ? "stop-loss" : "flips";
+      const name = rule.itemId ? ((await itemNames(env, [rule.itemId])).get(rule.itemId) ?? `item ${rule.itemId}`) : rule.signal === SIGNAL_DIGEST ? "the morning digest" : rule.signal === SIGNAL_STOP_LOSS ? "stop-loss" : "flips";
       if (action === "snooze") {
         const until = new Date(env.now().getTime() + 24 * 60 * 60_000);
         await env.db.update(alertRules).set({ snoozedUntil: until }).where(eq(alertRules.id, rule.id));
         return { update: dmNote(`💤 Snoozed alerts for **${name}** for 24 hours. /alerts shows them all.`) };
       }
-      if (rule.signal === SIGNAL_FLIP || rule.signal === SIGNAL_STOP_LOSS) await env.db.update(alertRules).set({ enabled: false }).where(eq(alertRules.id, rule.id));
+      if (rule.signal === SIGNAL_FLIP || rule.signal === SIGNAL_STOP_LOSS || rule.signal === SIGNAL_DIGEST) await env.db.update(alertRules).set({ enabled: false }).where(eq(alertRules.id, rule.id));
       else await env.db.delete(alertRules).where(eq(alertRules.id, rule.id));
       return {
         update: dmNote(
           rule.signal === SIGNAL_FLIP
             ? "🔕 Flip alerts are off. Turn them back on with /alerts."
+            : rule.signal === SIGNAL_DIGEST
+              ? "🔕 Morning digest is off. Turn it back on with `/alerts digest`."
             : rule.signal === SIGNAL_STOP_LOSS
               ? "🔕 Stop-loss alerts are off. Turn them back on with /alerts."
               : `🔕 Stopped watching **${name}**.`,
@@ -371,6 +392,14 @@ export async function handleAlertComponent(env: CommandEnv, c: ComponentInvocati
         const enabled = !existing?.enabled;
         const rule = await setFlipAlerts(env, u.userId, enabled);
         return { update: await alertsPanel(env, u, enabled ? `💰 Flip alerts **on** (profit ≥ ${gs(minProfitOf(rule))}). Change the minimum with \`/alerts flips\`.` : "💰 Flip alerts **off**.") };
+      }
+      case "digest": {
+        const [existing] = await env.db.select().from(alertRules).where(and(eq(alertRules.userId, u.userId), eq(alertRules.signal, SIGNAL_DIGEST)));
+        const enabled = !existing?.enabled;
+        const rule = await setDigest(env, u.userId, enabled);
+        return {
+          update: await alertsPanel(env, u, enabled ? `☀️ Morning digest **on**, daily at ${hourLabel(digestParams(rule).hour)}. Change the time with \`/alerts digest hour:\`.` : "☀️ Morning digest **off**."),
+        };
       }
       case "stoploss": {
         const [existing] = await env.db.select().from(alertRules).where(and(eq(alertRules.userId, u.userId), eq(alertRules.signal, SIGNAL_STOP_LOSS)));
@@ -417,7 +446,7 @@ function dmNote(text: string): Reply {
 // The hourly check
 // ---------------------------------------------------------------------------
 
-async function queueAlert(
+export async function queueAlert(
   env: Pick<CommandEnv, "db">,
   row: { createdAt: Date; userId: number; ruleId?: number; signal: string; itemId?: number; marketKey?: string; snapshotId?: number; dedupeKey: string; payload: Reply & { meta?: Record<string, unknown> } },
 ): Promise<boolean> {
@@ -441,7 +470,8 @@ export interface AlertCheckResult {
  * keyed by rule (or user) and snapshot, so a repeat queues nothing new.
  */
 export async function checkAlerts(env: CommandEnv, now: Date = env.now()): Promise<AlertCheckResult> {
-  const rules = await env.db.select().from(alertRules).where(eq(alertRules.enabled, true)).orderBy(asc(alertRules.id));
+  // The morning digest has its own schedule (digest.ts); it runs at the end.
+  const rules = (await env.db.select().from(alertRules).where(eq(alertRules.enabled, true)).orderBy(asc(alertRules.id))).filter((r) => r.signal !== SIGNAL_DIGEST);
   const byUser = new Map<number, RuleRow[]>();
   for (const r of rules) byUser.set(r.userId, [...(byUser.get(r.userId) ?? []), r]);
   const result: AlertCheckResult = { users: byUser.size, queued: 0, skipped: [] };
@@ -481,6 +511,9 @@ export async function checkAlerts(env: CommandEnv, now: Date = env.now()): Promi
     const stop = list.find((r) => r.signal === SIGNAL_STOP_LOSS);
     if (stop && active(stop)) result.queued += await checkStopLoss(env, u, ctx, stop, now);
   }
+  const digests = await checkDigests(env, now);
+  result.queued += digests.queued;
+  result.skipped.push(...digests.skipped);
   return result;
 }
 

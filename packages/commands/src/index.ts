@@ -6,3 +6,4 @@ export * from "./dashboard";
 export * from "./ids";
 export * from "./interactions";
 export * from "./alerts";
+export * from "./digest";
