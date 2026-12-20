@@ -64,6 +64,16 @@ export const COMMANDS: CommandSpec[] = [
     defer: true,
   },
   {
+    name: "backtest",
+    description: "How following /deals would have done over the stored price history",
+    options: [
+      money("budget", "Most to spend per deal, e.g. 100g (default: same as /deals)", false),
+      { name: "days", description: "Days of history to replay (default 30)", type: "integer", required: false, min: 2, max: 30 },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
+  {
     name: "craft",
     description: "Crafting opportunities and recording crafts",
     subcommands: [

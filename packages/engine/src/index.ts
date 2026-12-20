@@ -11,3 +11,4 @@ export * from "./invest";
 export * from "./trend";
 export * from "./signals";
 export * from "./timing";
+export * from "./backtest";

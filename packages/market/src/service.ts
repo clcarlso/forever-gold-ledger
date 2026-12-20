@@ -8,6 +8,7 @@ import {
   viewItemMarket,
   type BookLevel,
   type Freshness,
+  type BacktestSeries,
   type MarketReference,
   type ItemInfo,
   type MarketLookup,
@@ -20,6 +21,7 @@ import {
   ensureMarket,
   getBook,
   getBooks,
+  getBacktestHistory,
   getHistory,
   getItems,
   latestSnapshot,
@@ -168,6 +170,18 @@ export class MarketService {
     const until = new Date((ctx.snapshot?.observedAt ?? ctx.now).getTime() + 1);
     const since = new Date(until.getTime() - days * 86_400_000);
     return (await getHistory(this.db, ctx.market.id, [itemId], since, until, this.ignoredProviders)).get(itemId) ?? [];
+  }
+
+  /**
+   * Stored hourly prices of every item that could have been a deal in the last
+   * `days` (up to the newest snapshot), for replaying /deals in a backtest.
+   */
+  async backtestSeries(ctx: MarketContext, days = TREND_DAYS): Promise<BacktestSeries[]> {
+    const until = new Date((ctx.snapshot?.observedAt ?? ctx.now).getTime() + 1);
+    const since = new Date(until.getTime() - days * 86_400_000);
+    const history = await getBacktestHistory(this.db, ctx.market.id, since, until, this.ignoredProviders);
+    const rows = await getItems(this.db, [...history.keys()]);
+    return rows.map((r) => ({ item: toItemInfo(r), points: history.get(r.id)! }));
   }
 
   async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {

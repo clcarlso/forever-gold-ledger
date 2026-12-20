@@ -66,6 +66,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/timing item` | Best hours and weekdays to buy and to list the item, in your time zone, with a chart (also the ⏰ Best times button on `/price`) |
 | `/market` | House, data age, top movers, data gaps |
 | `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit and confidence |
+| `/backtest [budget] [days]` | Track record: replays /deals once a day over the stored hourly prices (only what was known that day) and reports how many suggestions sold within 3 days at the listing price, profit against what the bot expected, typical time to sell, and results by confidence |
 | `/craft opportunities [profession] [crafts]` | Crafts your skill allows; known vs. not-yet-confirmed recipes; owned stock used first |
 | `/craft record recipe [crafts] [output]` | Consumes materials and moves their cost to the output |
 | `/invest [budget] [horizon]` | Shopping plan: 20% reserve, 25% position cap, 4/3/3/2 bucket split, no-trade when nothing qualifies |
@@ -83,7 +84,7 @@ Replies carry buttons so most things need no typing (the settings panel has its 
 
 - **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
 - **Several items match**: a pick list instead of an error.
-- **/deals**: "Bought one? Record it…" menu opens a purchase form prefilled from the deal; 🔄 Refresh; 💰 Change budget (form).
+- **/deals**: "Bought one? Record it…" menu opens a purchase form prefilled from the deal; 🔄 Refresh; 💰 Change budget (form); 🧪 Track record (/backtest).
 - **/portfolio**: "Sold something?" and "Put something up?" menus open sale and listing forms; 🔄 Refresh; 📈 Profit.
 
 Every form submission is recorded once (the interaction id is the idempotency key), and buttons only open read-only views; anything that records a trade goes through a form you submit. Button ids carry everything they need (`packages/commands/src/ids.ts`), so old buttons keep working after a restart.
