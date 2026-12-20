@@ -1,10 +1,10 @@
 /**
- * Hourly snapshot ingest + TTL purge, shared by `pnpm worker` and the bot.
+ * Hourly snapshot ingest + TTL purge (and listings older than a day pruned to price points), shared by `pnpm worker` and the bot.
  * Runs once at start, then at :05 past every hour.
  */
 import { DEFAULT_TIMEZONE, formatLocal, nextLocalTime, type AppEnv } from "@fgl/core";
 import type { Db } from "@fgl/db";
-import { purgeExpiredSnapshots, selectedMarkets, type MarketService } from "@fgl/market";
+import { pruneOldListings, purgeExpiredSnapshots, selectedMarkets, type MarketService } from "@fgl/market";
 import { log } from "./log";
 
 /** Download every auction house someone has picked in /settings (plus the default), then purge expired rows. */
@@ -15,7 +15,8 @@ export async function ingestTick(market: MarketService, db: Db): Promise<void> {
     log(result.error ? "warn" : "info", "ingest", { market: m.key, ...result });
   }
   const purged = await purgeExpiredSnapshots(db, now);
-  log("info", "purge", { purged });
+  const pruned = await pruneOldListings(db, now);
+  log("info", "purge", { purged, listingsPruned: pruned });
 }
 
 /** Download one house now (a user just switched to a house with no listings yet). */

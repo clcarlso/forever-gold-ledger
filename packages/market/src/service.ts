@@ -75,6 +75,9 @@ export interface MarketServiceOptions {
   ignoreProviders?: string[];
 }
 
+/** Days of hourly history shown on /price charts (Blizzard's storage limit is 30). */
+export const TREND_DAYS = 30;
+
 /** Read side of the market: freshness, quotes, history, and lookups for the engine. */
 export class MarketService {
   readonly descriptor: MarketDescriptor;
@@ -155,6 +158,16 @@ export class MarketService {
     const until = ctx.snapshot ? new Date(ctx.snapshot.observedAt.getTime()) : ctx.now;
     const since = new Date(until.getTime() - this.historyDays * 86_400_000);
     return getHistory(this.db, ctx.market.id, itemIds, since, until, this.ignoredProviders);
+  }
+
+  /**
+   * Hourly price points for one item over the last `days` (Blizzard data may be kept
+   * 30 days), up to and including the newest snapshot, for charts and "cheap vs normal".
+   */
+  async trendHistory(ctx: MarketContext, itemId: number, days = TREND_DAYS): Promise<PricePoint[]> {
+    const until = new Date((ctx.snapshot?.observedAt ?? ctx.now).getTime() + 1);
+    const since = new Date(until.getTime() - days * 86_400_000);
+    return (await getHistory(this.db, ctx.market.id, [itemId], since, until, this.ignoredProviders)).get(itemId) ?? [];
   }
 
   async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {

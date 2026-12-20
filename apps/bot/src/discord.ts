@@ -1,4 +1,5 @@
 import {
+  AttachmentBuilder,
   ApplicationIntegrationType,
   EmbedBuilder,
   InteractionContextType,
@@ -101,13 +102,16 @@ export function toDiscordReply(reply: Reply): InteractionEditReplyOptions {
     if (e.color !== undefined) eb.setColor(e.color);
     if (e.fields?.length) eb.addFields(e.fields.slice(0, 25).map((f) => ({ name: f.name.slice(0, 256), value: (f.value || "—").slice(0, 1024), inline: f.inline })));
     if (e.footer) eb.setFooter({ text: e.footer.slice(0, 2048) });
+    if (e.image && reply.files?.some((f) => f.name === e.image)) eb.setImage(`attachment://${e.image}`);
     return eb;
   });
   const components: ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>[] = (reply.controls ?? []).slice(0, 4).map(controlRow);
   if (reply.links?.length) {
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...reply.links.slice(0, 5).map((l) => new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(l.label).setURL(l.url))));
   }
-  return { content: reply.content, embeds, components };
+  // attachments: [] drops a previous chart when a button replaces the message.
+  const files = (reply.files ?? []).map((f) => new AttachmentBuilder(f.data, { name: f.name }));
+  return { content: reply.content, embeds, components, files, attachments: [] };
 }
 
 const BUTTON_STYLE = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger } as const;

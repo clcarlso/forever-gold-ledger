@@ -76,6 +76,17 @@ describe("market commands", () => {
     expect(r.ephemeral).toBe(true);
   });
 
+  it("/price says whether the price is cheap against stored history and attaches a chart", async () => {
+    const r = await execute(env, inv("price", { item: "Copper Bar", quantity: 55 }));
+    const t = text(r);
+    expect(t).toMatch(/Very cheap right now\*\*: \d+% under the 2-day median/);
+    expect(t).toContain("Only 1 at 90c.");
+    expect(t).toMatch(/📈 Last 2 days\nNormal \*\*1s 86c\*\* · usual/);
+    expect(r.embeds[0]!.image).toBe("price-trend.png");
+    const png = r.files?.find((f) => f.name === "price-trend.png")?.data;
+    expect(png?.subarray(1, 4).toString()).toBe("PNG");
+  });
+
   it("/price asks for a choice on ambiguous names", async () => {
     expect(text(await execute(env, inv("price", { item: "bar" })))).toMatch(/items match "bar"[\s\S]*\[menu: Choose an item\] Bronze Bar/);
   });

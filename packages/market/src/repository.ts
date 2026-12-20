@@ -152,3 +152,33 @@ export function marketIdentity(row: MarketRow): import("./types").MarketIdentity
     rulesetId: row.rulesetId,
   };
 }
+
+/** Full order books are kept this long; older snapshots keep only their per-item price points (history). */
+export const LISTINGS_KEEP_HOURS = 24;
+
+/**
+ * Drop the individual listings of full snapshots older than `keepHours` (never a
+ * market's newest one) and mark them "aggregate". Their per-item lowest price and
+ * supply stay for the 30-day history, so charts keep working while the database
+ * holds about a day of listings instead of 30 days (~245k rows per hour).
+ * Returns the number of snapshots stripped.
+ */
+export async function pruneOldListings(db: DbOrTx, now: Date, keepHours = LISTINGS_KEEP_HOURS): Promise<number> {
+  const cutoff = new Date(now.getTime() - keepHours * 3_600_000);
+  const old = await db
+    .select({ id: sourceSnapshots.id, marketId: sourceSnapshots.marketId })
+    .from(sourceSnapshots)
+    .where(and(eq(sourceSnapshots.kind, "full"), lt(sourceSnapshots.observedAt, cutoff)));
+  if (!old.length) return 0;
+  const keep = new Set<number>();
+  for (const marketId of new Set(old.map((o) => o.marketId))) {
+    const newest = await latestSnapshot(db, marketId);
+    if (newest) keep.add(newest.id);
+  }
+  const ids = old.map((o) => o.id).filter((id) => !keep.has(id));
+  for (const id of ids) {
+    await db.delete(marketListings).where(eq(marketListings.snapshotId, id));
+    await db.update(sourceSnapshots).set({ kind: "aggregate" }).where(eq(sourceSnapshots.id, id));
+  }
+  return ids.length;
+}

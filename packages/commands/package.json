@@ -10,8 +10,10 @@
     "@fgl/core": "workspace:*",
     "@fgl/db": "workspace:*",
     "@fgl/engine": "workspace:*",
-    "@fgl/market": "workspace:*",
     "@fgl/ledger": "workspace:*",
+    "@fgl/market": "workspace:*",
+    "@resvg/resvg-js": "^2.6.2",
+    "dejavu-fonts-ttf": "^2.37.3",
     "zod": "^4.6.7"
   }
 }

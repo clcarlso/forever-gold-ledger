@@ -13,6 +13,8 @@ export interface Embed {
   fields?: EmbedField[];
   footer?: string;
   color?: number;
+  /** Name of a file in Reply.files shown as the embed's large image. */
+  image?: string;
 }
 /** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
 export type Control =
@@ -38,6 +40,8 @@ export interface Reply {
   controls?: Control[][];
   /** A pop-up form to show instead of a message (e.g. /search). */
   modal?: ModalSpec;
+  /** Files sent with the reply (e.g. a price chart PNG an embed shows by name). */
+  files?: { name: string; data: Buffer }[];
 }
 
 export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };
@@ -113,6 +117,7 @@ export function renderText(reply: Reply): string {
     out.push(`== ${e.title} ==`);
     if (e.description) out.push(e.description);
     for (const f of e.fields ?? []) out.push(`-- ${f.name}\n${f.value}`);
+    if (e.image) out.push(`[image: ${e.image}]`);
     if (e.footer) out.push(`[${e.footer}]`);
   }
   for (const row of reply.controls ?? []) {

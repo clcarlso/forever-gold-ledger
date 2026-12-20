@@ -7,8 +7,11 @@ import {
   findDeals,
   planCaps,
   planInvestment,
+  priceTrend,
+  sparkline,
   viewItemMarket,
   type DealInput,
+  type PriceTrend,
   type RecipeInfo,
   type TradingSettings,
 } from "@fgl/engine";
@@ -18,6 +21,7 @@ import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
 import { searchForm } from "./interactions";
+import { trendPng } from "./chart";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 
 export interface Caller {
@@ -233,6 +237,38 @@ async function itemPicker(env: CommandEnv, query: string, qty: number): Promise<
   };
 }
 
+const TREND_DAYS = 30;
+const PRICE_CHART = "price-trend.png";
+
+const VERDICT_LABEL: Record<PriceTrend["verdict"], string> = {
+  "very-cheap": "🟢 **Very cheap right now**",
+  cheap: "🟢 **Cheap right now**",
+  normal: "⚪ **Normal price**",
+  pricey: "🔴 **Pricey right now**",
+  "very-pricey": "🔴 **Very pricey right now**",
+  unknown: "⏳ **No verdict yet**",
+};
+
+/** "30 days", "3 days", "14 hours": how much history the trend covers. */
+function trendSpan(t: PriceTrend): string {
+  return t.spanHours >= 48 ? `${Math.round(t.spanHours / 24)} days` : `${Math.max(1, Math.round(t.spanHours))} hours`;
+}
+
+/** Daily text chart, normal price and range, and the week's change. */
+function trendText(t: PriceTrend): string {
+  const days = t.daily.slice(-Math.max(1, Math.ceil(t.spanHours / 24)));
+  const out: string[] = [];
+  if (days.length >= 3) out.push(`\`${sparkline(days)}\` daily`);
+  out.push(dots(`Normal **${g(t.median!)}**`, `usual ${g(t.p25!)} to ${g(t.p75!)}`));
+  out.push(
+    dots(
+      t.change7dBps !== null && `7 days ${t.change7dBps >= 0 ? "▲" : "▼"} ${Math.abs(t.change7dBps / 100).toFixed(0)}%`,
+      `${t.samples} hourly prices`,
+    ),
+  );
+  return out.join("\n");
+}
+
 async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
   const query = reqStr(inv, "item");
   const qty = int(inv, "quantity") ?? 1;
@@ -259,13 +295,21 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       { name: "Typical", value: view.history.median !== null ? g(view.history.median) : "unknown", inline: true },
       { name: "Listed", value: `${quote.availableQuantity.toLocaleString("en-US")} in ${quote.listingCount} listing${quote.listingCount === 1 ? "" : "s"}`, inline: true },
     );
-  if (listings || view.history.samples)
-    fields.push({
-      name: `Last ${u.market.historyDays} days`,
-      value: view.history.samples
-        ? dots(`${g(view.history.low!)} to ${g(view.history.high!)}`, `${view.history.samples} observations`, confidence(view.confidence))
-        : "No history yet.",
-    });
+  // 30 days of hourly lowest prices (Blizzard lets us keep 30 days): verdict, text trend and chart.
+  const trend = listings ? priceTrend(await u.market.trendHistory(ctx, item.id, TREND_DAYS), quote.lowestUnitPrice, { days: TREND_DAYS }) : null;
+  if (trend && trend.samples >= 2) {
+    if (trend.current !== null) {
+      // A cheap lowest price may be one stray listing: say how many units it covers.
+      const first = quote.fills[0];
+      const few = trend.verdict.endsWith("cheap") && first && first.quantity < qty ? ` Only ${first.quantity} at ${g(first.unitPrice)}.` : "";
+      lines.unshift(`${VERDICT_LABEL[trend.verdict]}: ${trend.reason}${few}`);
+    }
+    const typical = fields.find((f) => f.name === "Typical");
+    if (typical && trend.median !== null) typical.value = g(trend.median);
+    fields.push({ name: `📈 Last ${trendSpan(trend)}`, value: trendText(trend) });
+  } else if (listings || view.history.samples) {
+    fields.push({ name: `📈 Last ${TREND_DAYS} days`, value: "No history yet. A price is stored every hour; the chart appears after two." });
+  }
   if (quote.fills.length > 1) fields.push({ name: "What you'd buy", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join(" · ")) });
   // With live sources and no stored listings, the first line already says what is missing.
   const warnings: string[] = [];
@@ -301,6 +345,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     const credit = creditsField(sel.observations.map((o) => o.attribution));
     if (credit) fields.push(credit);
   }
+  const chart = trend ? await trendPng(trend, { timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
   return {
     ephemeral: true,
     embeds: [
@@ -310,8 +355,10 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         color: ctx.freshness.actionable ? COLORS.info : COLORS.warn,
         fields,
         footer: `Item ${item.id} · ${marketFooter(ctx, u.preferences.timezone)}`,
+        ...(chart ? { image: PRICE_CHART } : {}),
       },
     ],
+    ...(chart ? { files: [{ name: PRICE_CHART, data: chart }] } : {}),
     controls: [
       [
         { kind: "button", id: cid("pr", item.id, qty), label: "Refresh", emoji: "🔄", style: "secondary" },
