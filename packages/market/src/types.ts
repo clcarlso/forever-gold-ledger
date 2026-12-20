@@ -6,6 +6,8 @@ export interface MarketIdentity {
   ruleset: Ruleset;
   houseId: number;
   namespace: string;
+  /** Blizzard ruleset id (2 = Normal on WoW: Forever), used in the auction route. */
+  rulesetId?: number;
 }
 
 export interface NormalizedListing {

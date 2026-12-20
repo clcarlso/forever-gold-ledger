@@ -5,6 +5,7 @@
  *   pnpm cli "/price item:Copper Bar quantity:55"
  *   pnpm cli --script apps/bot/demo/cycle.txt
  *   pnpm cli            (interactive)
+ *   pnpm cli --fixture  (bundled sample data, in memory: demos)
  */
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
@@ -15,17 +16,21 @@ import { parseCommandLine } from "./parse";
 const args = process.argv.slice(2);
 let scriptFile: string | undefined;
 let user = "cli-user";
+let fixture = false;
 const lines: string[] = [];
 for (let i = 0; i < args.length; i++) {
   const a = args[i]!;
   if (a === "--script") scriptFile = args[++i];
   else if (a === "--user") user = args[++i]!;
+  else if (a === "--fixture") fixture = true;
   else lines.push(a);
 }
 
 loadDotEnv();
 const overrides: Record<string, string> = {};
 if (!process.env.DATABASE_URL) overrides.DATABASE_URL = "pglite://memory";
+// --fixture: the bundled sample data (demo script), always in memory so it never touches your database.
+if (fixture) Object.assign(overrides, { MARKET_PROVIDER: "fixture", DATABASE_URL: "pglite://memory" });
 const { commandEnv, handle } = await createRuntime(overrides);
 let seq = 0;
 const caller = { discordUserId: user, displayName: user, guildId: process.env.DISCORD_GUILD_ID ?? "cli-guild" };

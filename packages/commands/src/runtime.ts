@@ -7,6 +7,8 @@ import {
   ForeverAhAdapter,
   MarketService,
   getRecipes,
+  catalogLoaded,
+  syncCatalogFromUmbral,
   seedFromFixture,
   upsertCatalog,
   AhledgerProvider,
@@ -19,8 +21,10 @@ import {
 } from "@fgl/market";
 import type { CommandEnv } from "./handlers";
 
-export function createAdapter(env: AppEnv, now: () => Date = () => new Date()): MarketAdapter {
+export function createAdapter(env: AppEnv, now: () => Date = () => new Date()): MarketAdapter | undefined {
   switch (env.MARKET_PROVIDER) {
+    case "none":
+      return undefined;
     case "blizzard":
       if (!env.BLIZZARD_CLIENT_ID || !env.BLIZZARD_CLIENT_SECRET) {
         throw new Error("MARKET_PROVIDER=blizzard needs BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET");
@@ -31,12 +35,13 @@ export function createAdapter(env: AppEnv, now: () => Date = () => new Date()): 
         apiHost: env.BLIZZARD_API_HOST,
         oauthUrl: env.BLIZZARD_OAUTH_URL,
         auctionsPath: env.BLIZZARD_AUCTIONS_PATH,
+        commoditiesPath: env.BLIZZARD_COMMODITIES_PATH === "none" ? "" : env.BLIZZARD_COMMODITIES_PATH,
         namespace: env.BLIZZARD_NAMESPACE,
         locale: env.BLIZZARD_LOCALE,
       });
     case "forever-ah":
       return new ForeverAhAdapter({ baseUrl: env.FOREVER_AH_BASE_URL, apiKey: env.FOREVER_AH_API_KEY });
-    default:
+    case "fixture":
       return new FixtureAdapter({ file: env.FIXTURE_PATH, rebaseToNow: env.FIXTURE_REBASE_TO_NOW ? { now, ageMinutes: 20 } : undefined });
   }
 }
@@ -63,8 +68,9 @@ export interface Runtime {
 }
 
 /**
- * Open the database, run migrations, build services, and (for the fixture
- * provider) load the fixture catalog and snapshot if the database is empty.
+ * Open the database, run migrations and build services. The item and recipe
+ * catalog comes from Umbral Market on first start; the bundled sample data is
+ * used only when MARKET_PROVIDER=fixture (tests and demos).
  */
 export async function createRuntime(overrides: Partial<Record<string, string>> = {}, now: () => Date = () => new Date()): Promise<Runtime> {
   loadDotEnv();
@@ -75,22 +81,31 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
   const liveProviders = createLiveProviders(env, now);
   // Drop cached provider answers as soon as their cache time ends (AHledger terms), even if never read again.
   if (liveProviders.length) setInterval(() => liveProviders.forEach((p) => p instanceof BaseLiveProvider && p.purgeCache()), 15_000).unref();
+  const fixtureMode = adapter instanceof FixtureAdapter;
   const market = new MarketService(handle.db, {
     market: NORMAL_HORDE_US,
     adapter,
     liveProviders,
     staleAfterMs: env.STALE_AFTER_MINUTES * 60_000,
+    // Sample data left in the database from earlier runs is never shown next to real sources.
+    ignoreProviders: fixtureMode ? [] : ["fixture"],
   });
-  // The item/recipe catalog comes from the fixture file for now (reference data,
-  // not prices). Market snapshots come from the fixture only when it is the provider.
-  const catalog = adapter instanceof FixtureAdapter ? adapter : new FixtureAdapter({ file: env.FIXTURE_PATH });
-  const defaultCharacter: CommandEnv["defaultCharacter"] = catalog.data.defaultCharacter;
-  const empty = (await getRecipes(handle.db)).length === 0;
-  if (adapter instanceof FixtureAdapter) {
+  let defaultCharacter: CommandEnv["defaultCharacter"];
+  if (fixtureMode) {
+    // Tests and demos: the bundled sample catalog, snapshot and character.
+    defaultCharacter = adapter.data.defaultCharacter;
+    const empty = (await getRecipes(handle.db)).length === 0;
     if (empty) await seedFromFixture(handle.db, adapter, NORMAL_HORDE_US);
     else if (env.FIXTURE_REBASE_TO_NOW) await market.refresh(now());
-  } else if (empty) {
-    await upsertCatalog(handle.db, catalog.data);
+  } else if (!(await catalogLoaded(handle.db))) {
+    // The real item and recipe catalog comes from Umbral Market (free, no key). Refresh it with `pnpm catalog:sync`.
+    const umbral = liveProviders.find((p): p is UmbralMarketProvider => p instanceof UmbralMarketProvider) ?? new UmbralMarketProvider({ now });
+    try {
+      const r = await syncCatalogFromUmbral(handle.db, umbral, market.liveMarket(await market.context(now())));
+      console.error(`Item catalog loaded from Umbral Market: ${r.items} items, ${r.recipes} recipes.`);
+    } catch (err) {
+      console.error(`Could not load the item catalog from Umbral Market (${err instanceof Error ? err.message : String(err)}). Run \`pnpm catalog:sync\` later.`);
+    }
   }
   const commandEnv: CommandEnv = {
     db: handle.db,

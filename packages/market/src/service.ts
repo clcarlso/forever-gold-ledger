@@ -34,7 +34,12 @@ import { ReliabilityTracker, selectObservation, type ItemObservation, type Selec
 import { PROVIDER_POLICIES, policyFor, type ProviderId, type ProviderPolicy } from "./providers/policy";
 import { RateLimitedError, type LiveMarket, type LiveProvider } from "./providers/live";
 
+/** Shown when no snapshot provider is configured (MARKET_PROVIDER=none). */
+export const NO_LISTINGS_EXPLANATION =
+  "No auction listings are stored: prices come from the live sources only (lowest and typical price per item). A cost for a quantity, deals, crafting and investing need every listing, which only a Blizzard snapshot provides (MARKET_PROVIDER=blizzard).";
+
 export const SOURCE_LABELS: Record<string, string> = {
+  none: "Live sources only",
   fixture: "Fixture data (illustrative, not live)",
   blizzard: "Blizzard Battle.net API",
   "forever-ah": "Forever AH",
@@ -57,6 +62,8 @@ export interface MarketServiceOptions {
   liveProviders?: LiveProvider[];
   staleAfterMs?: number;
   historyDays?: number;
+  /** Stored data from these providers is ignored (e.g. ["fixture"] once real sources are in use). */
+  ignoreProviders?: string[];
 }
 
 /** Read side of the market: freshness, quotes, history, and lookups for the engine. */
@@ -85,13 +92,18 @@ export class MarketService {
     return value;
   }
 
+  /** Providers whose stored rows are left out of every read. */
+  get ignoredProviders(): string[] {
+    return this.opts.ignoreProviders ?? [];
+  }
+
   get adapter(): MarketAdapter | undefined {
     return this.opts.adapter;
   }
 
   async context(now: Date): Promise<MarketContext> {
     const market = await ensureMarket(this.db, this.descriptor);
-    const snapshot = (await latestSnapshot(this.db, market.id)) ?? null;
+    const snapshot = (await latestSnapshot(this.db, market.id, this.ignoredProviders)) ?? null;
     const health = await this.providerHealth(now);
     const freshness = assessFreshness({
       observedAt: snapshot?.observedAt ?? null,
@@ -100,6 +112,10 @@ export class MarketService {
       providerAvailable: health.ok,
       providerError: health.ok ? undefined : health.detail,
     });
+    if (!snapshot && !this.opts.adapter) {
+      freshness.status = "missing";
+      freshness.explanation = NO_LISTINGS_EXPLANATION;
+    }
     const provider = snapshot?.provider ?? this.opts.adapter?.provider ?? "none";
     return { market, snapshot, freshness, sourceLabel: SOURCE_LABELS[provider] ?? provider, health, now };
   }
@@ -112,7 +128,7 @@ export class MarketService {
   async history(ctx: MarketContext, itemIds: number[]): Promise<Map<number, PricePoint[]>> {
     const until = ctx.snapshot ? new Date(ctx.snapshot.observedAt.getTime()) : ctx.now;
     const since = new Date(until.getTime() - this.historyDays * 86_400_000);
-    return getHistory(this.db, ctx.market.id, itemIds, since, until);
+    return getHistory(this.db, ctx.market.id, itemIds, since, until, this.ignoredProviders);
   }
 
   async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {

@@ -6,6 +6,7 @@
 import { Client, Events, GatewayIntentBits, type Interaction } from "discord.js";
 import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand } from "@fgl/commands";
 import { EPHEMERAL, invocationFromInteraction, toDiscordReply } from "./discord";
+import { ingestInBot, startHourlyIngest } from "./ingest-schedule";
 import { log } from "./log";
 
 const { env, commandEnv, handle } = await createRuntime();
@@ -23,7 +24,14 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 client.once(Events.ClientReady, (c) => {
   log("info", "ready", { user: c.user.tag, guilds: c.guilds.cache.size });
   startLiveBatches();
+  if (ingestInBot(env, commandEnv.market)) {
+    log("info", "market ingest runs in the bot", { provider: commandEnv.market.adapter!.provider });
+    stopIngest = startHourlyIngest(commandEnv.market, handle.db);
+  }
 });
+
+/** Hourly snapshot ingest, when this process owns it (PGlite; see ingest-schedule.ts). */
+let stopIngest: (() => void) | null = null;
 
 /**
  * Batch providers (AHPrice) are refreshed here, inside the bot, because their
@@ -78,6 +86,7 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
     if (batchTimer) clearInterval(batchTimer);
+    stopIngest?.();
     await client.destroy();
     await handle.close();
     process.exit(0);

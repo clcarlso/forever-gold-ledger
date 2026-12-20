@@ -14,9 +14,15 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   /** postgres://... for Postgres, or pglite://<dir> / pglite://memory for embedded PGlite. */
   DATABASE_URL: z.string().default("pglite://./.data/pglite"),
-  MARKET_PROVIDER: z.enum(["fixture", "blizzard", "forever-ah"]).default("fixture"),
+  /**
+   * Stored order books (snapshots). "none" (default): no stored snapshot, prices come from LIVE_PROVIDERS.
+   * "fixture": bundled sample data, for tests and demos only. "blizzard": hourly auction snapshots.
+   */
+  MARKET_PROVIDER: z.enum(["none", "fixture", "blizzard", "forever-ah"]).default("none"),
   MARKET_KEY: z.string().default("us-normal-horde"),
   STALE_AFTER_MINUTES: z.coerce.number().int().positive().default(120),
+  /** Run the hourly snapshot ingest inside the bot. auto = on with PGlite (one process per data dir), off with Postgres (run `pnpm worker`). */
+  MARKET_INGEST_IN_BOT: z.enum(["auto", "on", "off"]).default("auto"),
   FIXTURE_PATH: z.string().optional(),
   FIXTURE_REBASE_TO_NOW: z
     .string()
@@ -33,8 +39,10 @@ export const envSchema = z.object({
   BLIZZARD_CLIENT_SECRET: z.string().optional(),
   BLIZZARD_API_HOST: z.string().default("https://us.api.blizzard.com"),
   BLIZZARD_OAUTH_URL: z.string().default("https://oauth.battle.net/token"),
-  /** Path template for the auction endpoint; {houseId} is substituted. Unverified for Forever. */
-  BLIZZARD_AUCTIONS_PATH: z.string().default("/data/wow/auctions/{houseId}"),
+  /** Auction route; {rulesetId} and {houseId} are substituted. Checked on WoW: Forever 2026-12-20. */
+  BLIZZARD_AUCTIONS_PATH: z.string().default("/data/wow/ruleset/{rulesetId}/auctions/{houseId}"),
+  /** Commodities route (ore, bars, cloth...). Unset = the auction route + "/commodities"; "none" = skip. */
+  BLIZZARD_COMMODITIES_PATH: z.string().optional(),
   BLIZZARD_NAMESPACE: z.string().default("dynamic-forever-us"),
   BLIZZARD_LOCALE: z.string().default("en_US"),
 

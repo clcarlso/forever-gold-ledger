@@ -12,6 +12,10 @@ import { quoteBuy } from "@fgl/engine";
 loadDotEnv();
 const env = loadEnv();
 const adapter = createAdapter(env);
+if (!adapter) {
+  console.error("MARKET_PROVIDER=none has no snapshot provider to probe. Run it as MARKET_PROVIDER=blizzard pnpm market:probe.");
+  process.exit(1);
+}
 const ids = process.argv.slice(2).map(Number).filter(Number.isInteger);
 const watch = ids.length ? ids : [2840, 2589];
 console.log(`Provider: ${adapter.label}`);

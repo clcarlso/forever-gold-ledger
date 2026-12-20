@@ -4,7 +4,7 @@ A private, Discord-first market companion and trading ledger for WoW Forever (No
 
 This repository is the P0 MVP (PRD milestones M1 and M2): market adapters, depth-aware quotes, deal and craft ranking, a constrained `/invest` planner, an integer-copper ledger with audit trail and undo, all P0 slash commands, and a minimal dashboard.
 
-> **Data note.** The bundled market data in `packages/market/fixtures/normal-horde-us.json` is **illustrative**. Prices, supply, recipe definitions and the item IDs 900001+ (the Appendix A Skyforged items) are made up or approximate. Nothing here is a live quote.
+> **Data note.** By default the bot uses real data: the item and recipe catalog comes from Umbral Market (loaded on first start, refreshed with `pnpm catalog:sync`) and prices from the live providers in `LIVE_PROVIDERS`. To remove sample data left in an older database, stop the bot and run `pnpm db:purge-fixture` (it backs up the database folder first and never deletes ledger records). The bundled sample data in `packages/market/fixtures/normal-horde-us.json` is used only with `MARKET_PROVIDER=fixture` (tests and `pnpm demo`) and is **illustrative**. Prices, supply, recipe definitions and the item IDs 900001+ (the Appendix A Skyforged items) are made up or approximate. Nothing here is a live quote.
 
 ## Quick start (no accounts needed)
 
@@ -90,13 +90,13 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 - Snapshots are rejected if region, faction, ruleset, house or namespace differ from the configured market.
 - Duplicate snapshots (same provider, market and observation time) are ignored. Duplicate auction ids and impossible quantities are dropped. Bid-only listings never count toward buyout quotes.
 - Data older than `STALE_AFTER_MINUTES` (default 120) is stale: quotes still show with a warning, but `/deals`, `/craft opportunities` and `/invest` return an explanation and no recommendations.
-- Provider data expires after its TTL (30 days for Blizzard) and is purged by the worker. Your ledger is never purged.
+- Provider data expires after its TTL (30 days for Blizzard) and is purged by the hourly ingest (the bot with PGlite, the worker with Postgres). Your ledger is never purged.
 
 ## Market data providers
 
 The app reads market data from several providers through two kinds of adapter, and never treats one provider as the only source of truth.
 
-- **Snapshot providers** (`MARKET_PROVIDER`): whole-market order books we may store and analyse, for at most 30 days. Blizzard, and the fixture for development. Order-book depth (needed to walk the book for a quote or a deal) only comes from here.
+- **Snapshot providers** (`MARKET_PROVIDER`): whole-market order books we may store and analyse, for at most 30 days. Blizzard, the fixture for tests and demos, or `none` (the default: live prices only). Order-book depth (needed to walk the book for a quote or a deal) only comes from here.
 - **Live providers** (`LIVE_PROVIDERS`): queried when a command needs them, cached in memory for no longer than the provider allows, and never written to the database. AHledger, AHPrice, AuctionHouse.fyi and Umbral Market.
 
 For each item, `/price` gathers every source, scores each observation on freshness (decays to zero at the stale threshold), provider reliability (drops after failures), completeness (book, lowest price, typical price, history, volume) and agreement with independent sources, picks the best one, and shows a cross-check. Blizzard, AuctionHouse TK and Umbral Market count as one source in cross-checks because TK and Umbral Market republish Blizzard's snapshots. `/deals`, `/craft opportunities`, `/invest` and portfolio valuations use AHledger's 7-day median and estimated sales per day when it is enabled; deals still need a stored order book.
@@ -135,7 +135,7 @@ Umbral Market needs no key. It gives Blizzard's hourly prices for every item in 
 1. Sign in at https://develop.battle.net, open **API Access** and create a client. No redirect URL is needed (the app uses the client-credentials flow). Review the Blizzard Developer API Terms of Use before using the data; the 30-day retention limit is already enforced.
 2. Put the client ID and secret in `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`. Keep them out of git.
 3. The WoW Forever route is **not verified**. The PRD's observation is namespace `dynamic-forever-us`, ruleset 2, Horde house 114. The path is configurable with `BLIZZARD_AUCTIONS_PATH` (default `/data/wow/auctions/{houseId}`; the Classic-style form is `/data/wow/connected-realm/<realmId>/auctions/{houseId}`).
-4. Run `MARKET_PROVIDER=blizzard pnpm market:probe 2840 2589 <a gear item id>`. It fetches one snapshot, prints counts and the cost of 20 Copper Bar and Linen Cloth, and stores nothing. Compare with in-game prices, then set `MARKET_PROVIDER=blizzard` and start the worker.
+4. Run `MARKET_PROVIDER=blizzard pnpm market:probe 2840 2589 <a gear item id>`. It fetches one snapshot, prints counts and the cost of 20 Copper Bar and Linen Cloth, and stores nothing. Compare with in-game prices, then set `MARKET_PROVIDER=blizzard`. With PGlite (the default) the bot ingests a snapshot at start and at :05 past every hour by itself, so `pnpm bot` is all you run; with Postgres run `pnpm worker` alongside it (`MARKET_INGEST_IN_BOT` overrides this).
 
 ## Testing
 
@@ -151,7 +151,7 @@ TEST_DATABASE_URL=postgres://fgl:fgl@localhost:5432/fgl_test pnpm vitest run pac
 
 - No live market data yet: every provider adapter is tested offline against its documented format only. Blizzard's route and house mapping need checking; AHledger's single-item JSON nesting and AuctionHouse.fyi's item key are inferred from the docs; AuctionHouse TK needs one look at a real response before its parser is written.
 - AuctionHouse.fyi says WoW Forever has no Blizzard auction API, while AuctionHouse TK says it reads Blizzard's hourly snapshots for house 114. `pnpm market:probe` with a Blizzard key settles it.
-- The item and recipe catalog is the small illustrative fixture. A real catalog (all items, verified recipes and yields) is still needed.
+- The catalog comes from Umbral Market: every item seen on the Normal Horde US auction house plus profession recipes. Reagents never listed there get a placeholder name (`Item <id>`), and vendor prices are not known, so vendor flips are off until a vendor price source is added.
 - Demand and time-to-sell are heuristics from listed supply, labelled as such. There is no sold-volume model yet (P1).
 - Alerts, scheduled reports, watchlists and backtests (P1/P2) are not built; the tables and the Central-time scheduler helpers exist.
 - Dashboard: no pagination, no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.

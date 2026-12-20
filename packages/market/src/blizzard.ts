@@ -5,19 +5,24 @@ import { ProviderError } from "./types";
 /**
  * Blizzard Battle.net read-only auction adapter.
  *
- * NOT VERIFIED against WoW Forever. The PRD records observations (namespace
- * dynamic-forever-us, ruleset 2, Horde house 114) and warns that undocumented
- * routing may not be stable, so the auctions path is configurable. Do not run
- * against the live API until the client is registered, the Developer API Terms
- * are reviewed, and the house mapping is checked against in-game listings.
+ * Checked against WoW: Forever on 2026-12-20 (namespace dynamic-forever-us):
+ * - /data/wow/ruleset/2/auctions/114 answers the Normal Horde house: every
+ *   non-commodity auction (gear etc.), `buyout` per auction, quantity 1.
+ * - /data/wow/ruleset/2/auctions/114/commodities answers the stackable goods
+ *   (ore, bars, cloth...), priced by `unit_price`.
+ * - The old /data/wow/auctions/114 route returns 404.
+ * A snapshot is both answers merged. Paths stay configurable because the
+ * routing is undocumented and may change.
  */
 export interface BlizzardConfig {
   clientId: string;
   clientSecret: string;
   apiHost: string; // https://us.api.blizzard.com
   oauthUrl: string; // https://oauth.battle.net/token
-  /** e.g. "/data/wow/auctions/{houseId}" or "/data/wow/connected-realm/{realmId}/auctions/{houseId}" */
+  /** e.g. "/data/wow/ruleset/{rulesetId}/auctions/{houseId}" */
   auctionsPath: string;
+  /** Commodities route; defaults to `${auctionsPath}/commodities`. "" = do not fetch commodities. */
+  commoditiesPath?: string;
   namespace: string;
   locale: string;
   fetch?: typeof fetch;
@@ -110,25 +115,43 @@ export class BlizzardAdapter implements MarketAdapter {
     return body.access_token;
   }
 
-  auctionsUrl(market: MarketIdentity): string {
-    const path = this.cfg.auctionsPath.replace("{houseId}", String(market.houseId));
+  private url(template: string, market: MarketIdentity): string {
+    const path = template.replace("{houseId}", String(market.houseId)).replace("{rulesetId}", String(market.rulesetId ?? 2));
     const url = new URL(path, this.cfg.apiHost);
     url.searchParams.set("namespace", market.namespace);
     url.searchParams.set("locale", this.cfg.locale);
     return url.toString();
   }
 
+  auctionsUrl(market: MarketIdentity): string {
+    return this.url(this.cfg.auctionsPath, market);
+  }
+
+  commoditiesUrl(market: MarketIdentity): string | null {
+    const template = this.cfg.commoditiesPath ?? `${this.cfg.auctionsPath.replace(/\/+$/, "")}/commodities`;
+    return template ? this.url(template, market) : null;
+  }
+
+  /** Auctions and commodities for the house, merged into one snapshot. */
   async fetchSnapshot(market: MarketIdentity): Promise<NormalizedSnapshot> {
     if (market.namespace !== this.cfg.namespace) {
       throw new ProviderError(`Namespace ${market.namespace} does not match the configured ${this.cfg.namespace}`, this.provider, false);
     }
     const token = await this.accessToken();
-    const res = await this.fetchWithBackoff(this.auctionsUrl(market), token);
-    const lastModified = res.headers.get("last-modified");
+    const urls = [this.auctionsUrl(market), this.commoditiesUrl(market)].filter((u): u is string => u !== null);
     const fetchedAt = this.now();
-    const observedAt = lastModified ? new Date(lastModified) : fetchedAt;
-    const { listings } = normalizeBlizzardAuctions(await res.json());
-    return { provider: this.provider, market, observedAt, fetchedAt, schemaVersion: 1, listings };
+    const listings: NormalizedListing[] = [];
+    let observedAt: Date | null = null;
+    for (const url of urls) {
+      const res = await this.fetchWithBackoff(url, token);
+      const lastModified = res.headers.get("last-modified");
+      const at = lastModified ? new Date(lastModified) : fetchedAt;
+      // The older of the two answers dates the snapshot, so it never looks fresher than its oldest part.
+      if (!observedAt || at < observedAt) observedAt = at;
+      // A loop, not push(...spread): one answer holds ~150k auctions, past the call-argument limit.
+      for (const l of normalizeBlizzardAuctions(await res.json()).listings) listings.push(l);
+    }
+    return { provider: this.provider, market, observedAt: observedAt ?? fetchedAt, fetchedAt, schemaVersion: 1, listings };
   }
 
   private async fetchWithBackoff(url: string, token: string, attempts = 3): Promise<Response> {
