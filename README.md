@@ -34,11 +34,11 @@ The root `.env` is read by the CLI, bot, worker and dashboard, and a relative `p
 ## Full stack with Docker
 
 ```bash
-cp .env.example .env   # fill in the Discord values (see below)
-docker compose up --build
+cp .env.example .env   # fill in the Discord values and POSTGRES_PASSWORD (see below)
+docker compose up -d --build
 ```
 
-This starts Postgres, runs migrations and loads the catalog, then starts the bot, the hourly market worker and the dashboard on http://localhost:3000.
+This starts Postgres, runs migrations and loads the catalog, then starts the bot, the hourly market worker and a nightly backup into `./backups`. Everything restarts by itself after a crash or reboot. Add `--profile dashboard` for the dashboard on http://localhost:3000. **[HOSTING.md](HOSTING.md)** covers running it 24/7 on a Windows PC or a small server, and `pnpm db:copy` moves an existing PGlite database into Postgres.
 
 ## Layout
 
@@ -168,4 +168,4 @@ TEST_DATABASE_URL=postgres://fgl:fgl@localhost:5432/fgl_test pnpm vitest run pac
 - Demand and time-to-sell are heuristics from listed supply, labelled as such. There is no sold-volume model yet (P1).
 - Alerts, scheduled reports, watchlists and backtests (P1/P2) are not built; the tables and the Central-time scheduler helpers exist.
 - Dashboard: no pagination, no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.
-- The Docker image and compose file have not been built in this environment.
+- The Docker stack (Postgres, migrations, worker, backups, `pnpm db:copy`) has been built and run, but the bot has not yet connected to Discord from inside Docker.

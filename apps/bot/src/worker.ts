@@ -12,6 +12,10 @@ const { commandEnv, handle } = await createRuntime();
 if (process.argv.includes("--once")) {
   await ingestTick(commandEnv.market, handle.db);
   await handle.close();
+} else if (!commandEnv.market.adapter) {
+  // MARKET_PROVIDER=none: nothing to download. Stay up quietly so Docker does not restart us in a loop.
+  console.log("MARKET_PROVIDER is none: the worker has nothing to download. Set MARKET_PROVIDER=blizzard to start hourly snapshots.");
+  setInterval(() => {}, 1 << 30);
 } else {
   startHourlyIngest(commandEnv.market, handle.db);
 }
