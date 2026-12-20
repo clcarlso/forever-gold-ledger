@@ -69,7 +69,7 @@ describe("market commands", () => {
   it("/price walks the book and labels market, time and source", async () => {
     const r = await execute(env, inv("price", { item: "Copper Bar", quantity: 55 }));
     const t = text(r);
-    expect(t).toContain("77s 66c total");
+    expect(t).toContain("**77s 66c** total");
     expect(t).toContain("Normal Horde US");
     expect(t).toContain("Fixture data");
     expect(t).toMatch(/snapshot Dec 20/);
@@ -83,7 +83,7 @@ describe("market commands", () => {
   it("/deals, /craft opportunities and /invest give recommendations on fresh data", async () => {
     const deals = text(await execute(env, inv("deals", { budget: "10g" })));
     expect(deals).toMatch(/Iron Bar/);
-    expect(deals).toMatch(/Buy at or below/);
+    expect(deals).toMatch(/Buy \*\*\d+\*\* at ≤/);
     const crafts = text(await execute(env, inv("craft", {}, { sub: "opportunities" })));
     expect(crafts).toMatch(/known|eligible/);
     const plan = text(await execute(env, inv("invest", {})));
@@ -97,7 +97,7 @@ describe("market commands", () => {
       for (const r of [await execute(env, inv("deals")), await execute(env, inv("invest")), await execute(env, inv("craft", {}, { sub: "opportunities" }))]) {
         const t = text(r);
         expect(t).toMatch(/stale|disabled/);
-        expect(t).not.toMatch(/Buy at or below/);
+        expect(t).not.toMatch(/Buy \*\*\d+\*\* at ≤/);
       }
       // Quotes still work, with a warning.
       expect(text(await execute(env, inv("price", { item: "2840", quantity: 1 })))).toMatch(/⚠/);
@@ -124,9 +124,9 @@ describe("buy → craft → list → sell cycle reconciles across Discord and th
     };
     await run("buy", { item: "Copper Bar", quantity: 13, price: "1s 35c" });
     await run("buy", { item: "Tin Bar", quantity: 13, price: "2s30c" });
-    expect(await run("craft", { recipe: "Smelt Bronze", crafts: 13 }, "record")).toMatch(/made 26 Bronze Bar with a cost basis of 47s 45c/);
+    expect(await run("craft", { recipe: "Smelt Bronze", crafts: 13 }, "record")).toMatch(/Made \*\*26 Bronze Bar\*\*: cost basis 47s 45c/);
     expect(await run("list", { item: "Bronze Bar", quantity: 20, price: "2s 39c", deposit: "12c" })).toMatch(/This is not a sale/);
-    expect(await run("sell", { item: "Bronze Bar", quantity: 12, price: "2s 39c" })).toMatch(/AH fee 1s 44c, net 27s 24c/);
+    expect(await run("sell", { item: "Bronze Bar", quantity: 12, price: "2s 39c" })).toMatch(/AH fee 1s 44c · net 27s 24c/);
     await run("unlist", { listing: (await env.ledger.listings((await env.ledger.getUserByDiscordId(user))!.id))[0]!.id, reason: "expired" });
 
     const discord = text(await execute(env, inv("portfolio", {}, { user })));
@@ -134,7 +134,7 @@ describe("buy → craft → list → sell cycle reconciles across Discord and th
     expect(view.reconciliation).toEqual({ ok: true, issues: [] });
     // The dashboard view and the Discord reply show the same balances.
     expect(discord).toContain(`Cash\n${formatMoney(view.portfolio.cash)}`);
-    expect(discord).toContain(`= **${formatMoney(view.portfolio.realized.pnl)}**`);
+    expect(discord).toContain(`Realized profit\n**${formatMoney(view.portfolio.realized.pnl)}**`);
     expect(view.portfolio.cash).toBe(150_000 - 1_755 - 2_990 - 12 + 2_724 + 7);
     expect(view.portfolio.realized.pnl).toBe(2_724 - 2_190 - 5);
     expect(view.portfolio.positions).toEqual([expect.objectContaining({ name: "Bronze Bar", quantity: 14, listedQuantity: 0 })]);
