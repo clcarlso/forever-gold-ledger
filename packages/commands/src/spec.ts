@@ -211,6 +211,47 @@ export const COMMANDS: CommandSpec[] = [
     ephemeral: true,
     defer: false,
   },
+  {
+    name: "watch",
+    description: "Watchlist: get a DM when an item drops to your price",
+    subcommands: [
+      {
+        name: "add",
+        description: "DM me when this item is at or below a price (or change the price)",
+        options: [item, money("price", "Alert at or below this price per unit, e.g. 1s 40c")],
+      },
+      { name: "remove", description: "Stop watching an item", options: [item] },
+      { name: "list", description: "Your watchlist and alert settings", options: [] },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
+  {
+    name: "alerts",
+    description: "DM alerts: watchlist prices and good flips",
+    subcommands: [
+      { name: "view", description: "Your alerts, with buttons (flip alerts on/off, test DM)", options: [] },
+      {
+        name: "flips",
+        description: "DM me when a good flip shows up",
+        options: [
+          { name: "on", description: "Turn flip alerts on or off (default on)", type: "boolean" },
+          money("min_profit", "Only flips worth at least this, e.g. 1g (default 50s)", false),
+        ],
+      },
+      {
+        name: "quiet",
+        description: "Hours with no alert DMs, in your time zone",
+        options: [
+          { name: "start", description: "Hour quiet time starts, 0-23 (e.g. 23 = 11 PM)", type: "integer", min: 0, max: 23 },
+          { name: "end", description: "Hour quiet time ends, 0-23 (e.g. 7 = 7 AM)", type: "integer", min: 0, max: 23 },
+          { name: "off", description: "Remove quiet hours", type: "boolean" },
+        ],
+      },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
 ];
 
 export function findCommand(name: string): CommandSpec | undefined {

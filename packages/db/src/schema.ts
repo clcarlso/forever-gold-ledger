@@ -163,6 +163,9 @@ export const userPreferences = pgTable("user_preferences", {
   ahCutBps: integer("ah_cut_bps").notNull().default(500),
   demandShareBps: integer("demand_share_bps").notNull().default(2500),
   reportChannelId: text("report_channel_id"),
+  /** Quiet hours for alert DMs, local hours 0-23 in `timezone` (both null = none). */
+  alertQuietStart: integer("alert_quiet_start"),
+  alertQuietEnd: integer("alert_quiet_end"),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
@@ -342,8 +345,41 @@ export const alertRules = pgTable("alert_rules", {
   params: jsonb("params").$type<Record<string, unknown>>().notNull().default({}),
   enabled: boolean("enabled").notNull().default(true),
   cooldownMinutes: integer("cooldown_minutes").notNull().default(180),
+  /** A price alert fires once per dip: it disarms when it fires and re-arms when the price goes back above target. */
+  armed: boolean("armed").notNull().default(true),
+  lastFiredAt: ts("last_fired_at"),
+  snoozedUntil: ts("snoozed_until"),
   createdAt: ts("created_at").notNull().defaultNow(),
-});
+}, (t) => [index("alert_rules_user_idx").on(t.userId, t.signal)]);
+
+/**
+ * Alerts waiting to be sent as a Discord DM (an outbox). The hourly check writes
+ * rows here, from the worker or the bot; only the bot, which is logged in to
+ * Discord, sends them. dedupe_key stops a repeated snapshot from alerting twice.
+ */
+export const alertEvents = pgTable(
+  "alert_events",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    ruleId: integer("rule_id").references(() => alertRules.id, { onDelete: "set null" }),
+    signal: text("signal").notNull(),
+    itemId: integer("item_id"),
+    marketKey: text("market_key"),
+    snapshotId: integer("snapshot_id"),
+    dedupeKey: text("dedupe_key").notNull(),
+    /** The rendered DM (a commands Reply). */
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: text("status").$type<"pending" | "sent" | "failed" | "expired">().notNull().default("pending"),
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    sentAt: ts("sent_at"),
+  },
+  (t) => [uniqueIndex("alert_events_dedupe").on(t.dedupeKey), index("alert_events_status_idx").on(t.status, t.createdAt), index("alert_events_user_idx").on(t.userId, t.signal, t.itemId, t.createdAt)],
+);
 
 export const jobRuns = pgTable(
   "job_runs",

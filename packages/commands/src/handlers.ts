@@ -15,6 +15,7 @@ import {
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
 import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
+import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
 import { searchForm } from "./interactions";
@@ -54,7 +55,7 @@ export interface Invocation {
   caller: Caller;
 }
 
-class UserError extends Error {}
+export class UserError extends Error {}
 
 export function authorize(env: Pick<CommandEnv, "allowedGuildIds" | "allowedUserIds">, caller: Caller): { ok: true } | { ok: false; reason: string } {
   if (env.allowedUserIds.length && !env.allowedUserIds.includes(caller.discordUserId)) {
@@ -126,7 +127,7 @@ export function settingsFromPreferences(p: PreferencesRow): TradingSettings {
   };
 }
 
-async function itemOrExplain(env: CommandEnv, query: string): Promise<ItemRow> {
+export async function itemOrExplain(env: CommandEnv, query: string): Promise<ItemRow> {
   const r = await resolveItem(env.db, query);
   if (r.kind === "found") return r.item;
   if (r.kind === "not-found") throw new UserError(`No item matches "${query}".`);
@@ -146,7 +147,7 @@ async function recipeOrExplain(env: CommandEnv, query: string): Promise<RecipeIn
   throw new UserError(`"${query}" matches several recipes:\n${partial.map((r) => `• ${r.name} (ID ${r.id})`).join("\n")}`);
 }
 
-interface UserCtx {
+export interface UserCtx {
   userId: number;
   /** The auction house this user picked in /settings (default: the bot's market). */
   market: MarketService;
@@ -155,7 +156,7 @@ interface UserCtx {
   settings: TradingSettings;
 }
 
-async function userCtx(env: CommandEnv, caller: Caller): Promise<UserCtx> {
+export async function userCtx(env: CommandEnv, caller: Caller): Promise<UserCtx> {
   const user = await env.ledger.ensureUser(caller.discordUserId, { displayName: caller.displayName, character: env.defaultCharacter });
   const { preferences, character } = await env.ledger.profile(user.id);
   return { userId: user.id, preferences, character, settings: settingsFromPreferences(preferences), market: userMarket(env, preferences) };
@@ -364,7 +365,7 @@ async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
   };
 }
 
-async function engineInputs(env: CommandEnv, u: UserCtx, ctx: MarketContext) {
+export async function engineInputs(env: CommandEnv, u: UserCtx, ctx: MarketContext) {
   const lookup = await u.market.lookup(ctx);
   const positions = await env.ledger.positions(u.userId);
   const held = new Map(positions.map((p) => [p.itemId, p.quantity]));
@@ -1079,6 +1080,8 @@ export interface ComponentInvocation {
 export type ComponentResult = { modal: ModalSpec } | { update: Reply };
 
 export async function handleComponent(env: CommandEnv, c: ComponentInvocation): Promise<ComponentResult> {
+  // Alert buttons also work under a DM, so they check access themselves.
+  if (isAlertComponent(c.customId)) return handleAlertComponent(env, c);
   const auth = authorize(env, c.caller);
   if (!auth.ok) return { update: errorReply(auth.reason) };
   try {
@@ -1178,6 +1181,10 @@ export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> 
         return await undo(env, inv, u);
       case "settings":
         return await settings(env, inv, u);
+      case "watch":
+        return await watchCommand(env, inv, u);
+      case "alerts":
+        return await alertsCommand(env, inv, u);
     }
     return errorReply(`/${inv.name} is not implemented`);
   } catch (err) {
