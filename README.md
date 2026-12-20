@@ -62,7 +62,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
 | `/search` | Pop-up form: type an item name (and quantity), pick from the matches, see its price |
 | `/ping` | Database, provider and data freshness |
-| `/price item quantity` | Walks the book for the exact quantity; says whether the price is cheap, normal or pricey against the last 30 days, with a trend chart; shows supply and data age |
+| `/price item quantity` | Walks the book for the exact quantity; says whether the price is cheap, normal or pricey against the last 30 days, with a trend chart; shows supply and data age, plus the order book (units per price, 🧱 walls), the spread between the cheapest listing and the typical price, and competition (listings near the cheapest, undercuts since the last scan) |
 | `/timing item` | Best hours and weekdays to buy and to list the item, in your time zone, with a chart (also the ⏰ Best times button on `/price`) |
 | `/market` | House, data age, top movers, data gaps |
 | `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit and confidence |

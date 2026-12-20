@@ -4,6 +4,7 @@ import { buyoutLevels, lowestAskAfter, quoteBuy, type Quote } from "./quote";
 import type { TradingSettings } from "./settings";
 import type { BookLevel, Confidence, ItemCategory, ItemInfo, PricePoint } from "./types";
 import { CONFIDENCE_WEIGHT, viewItemMarket, type MarketReference } from "./valuation";
+import { analyzeDepth, COMPETITION_WEIGHT, wallAfter, type CompetitionLevel } from "./depth";
 import { formatMoney, mulDivFloor } from "@fgl/core";
 
 export interface DealInput {
@@ -14,6 +15,8 @@ export interface DealInput {
   heldQuantity?: number;
   /** Optional provider summary (fresher typical price and sales estimate). */
   reference?: MarketReference | null;
+  /** The same item's book from the scan before, to count undercuts. Optional. */
+  previousBook?: BookLevel[] | null;
 }
 
 export interface Deal {
@@ -39,6 +42,8 @@ export interface Deal {
   reasons: string[];
   fills: Quote["fills"];
   evidence: { samples: number; typicalPrice: number | null; low: number | null; high: number | null; currentSupply: number; typicalSupply: number | null };
+  /** Order-book read for flips: spread vs typical, crowding, and any wall above the list price. */
+  market?: { spreadBps: number | null; competition: CompetitionLevel; wall: { unitPrice: number; quantity: number } | null };
 }
 
 export interface DealsResult {
@@ -213,11 +218,20 @@ function flipDeal(input: DealInput, settings: TradingSettings, budget: number): 
   const { fill, target, cap, net, allowance, profit } = best;
   const qty = best.k;
   const days = estimateDaysToSell(fill.filled, view.typicalSupply, view.soldPerDay);
+  const depth = analyzeDepth(book, typical, input.previousBook);
+  const crowd = depth.competition;
+  // A big stack within 10% above the list price is what you'd be selling against.
+  const wall = wallAfter(depth.depth, qty, Math.floor((target * 110) / 100));
   const reasons = [
     `Typical price ${formatMoney(view.typicalPrice)} (${view.typicalSource}); list at ${formatMoney(target)} each.`,
     `Paying at most ${formatMoney(cap)} each keeps a ${settings.targetRoiBps / 100}% target return after the ${settings.ahCutBps / 100}% AH cut and a ${settings.expenseAllowanceBps / 100}% expense allowance.`,
     ...view.notes,
   ];
+  if (crowd.level !== "low")
+    reasons.push(
+      `${crowd.level === "high" ? "Crowded" : "Busy"} market: ${crowd.nearFloorListings} listing(s) within 5% of the cheapest${crowd.undercuts ? `, ${crowd.undercuts} undercut(s) since the last scan` : ""}; expect to be undercut.`,
+    );
+  if (wall) reasons.push(`A wall of ${wall.quantity} sits at ${formatMoney(wall.unitPrice)}; you'd be selling against it.`);
   if (qty < view.currentSupply && qty === maxQty) reasons.push(`Quantity limited to ${qty} by estimated demand, holdings or data confidence.`);
   return {
     deal: {
@@ -236,7 +250,7 @@ function flipDeal(input: DealInput, settings: TradingSettings, budget: number): 
       roiBps: roiBps(profit, fill.totalCost),
       expectedDays: days,
       confidence: view.confidence,
-      score: ((profit / Math.max(1, fill.totalCost)) / days) * CONFIDENCE_WEIGHT[view.confidence],
+      score: ((profit / Math.max(1, fill.totalCost)) / days) * CONFIDENCE_WEIGHT[view.confidence] * COMPETITION_WEIGHT[crowd.level],
       reasons,
       fills: fill.fills,
       evidence: {
@@ -247,6 +261,7 @@ function flipDeal(input: DealInput, settings: TradingSettings, budget: number): 
         currentSupply: view.currentSupply,
         typicalSupply: view.typicalSupply,
       },
+      market: { spreadBps: depth.spread?.gapBps ?? null, competition: crowd.level, wall },
     },
   };
 }

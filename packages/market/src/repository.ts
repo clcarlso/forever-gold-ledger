@@ -70,6 +70,17 @@ export async function latestSnapshot(db: DbOrTx, marketId: number, exclude?: str
   return row;
 }
 
+/** The full snapshot just before `before` (to compare listings between scans). */
+export async function previousSnapshot(db: DbOrTx, marketId: number, before: Date, exclude?: string[]): Promise<SnapshotRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(sourceSnapshots)
+    .where(and(eq(sourceSnapshots.marketId, marketId), eq(sourceSnapshots.kind, "full"), lt(sourceSnapshots.observedAt, before), notFrom(exclude)))
+    .orderBy(desc(sourceSnapshots.observedAt))
+    .limit(1);
+  return row;
+}
+
 export async function getBook(db: DbOrTx, snapshotId: number, itemId: number, marketKey?: string): Promise<BookLevel[]> {
   const rows = await db
     .select()

@@ -3,6 +3,7 @@ import type { Db } from "@fgl/db";
 import {
   ahCut,
   backtestDeals,
+  analyzeDepth,
   DEFAULT_TRADING_SETTINGS,
   findCraftOpportunities,
   findDeals,
@@ -32,6 +33,7 @@ import { cid } from "./ids";
 import { searchForm } from "./interactions";
 import { trendPng } from "./chart";
 import { timingPng } from "./timing-chart";
+import { depthFields } from "./depth-render";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 
 export interface Caller {
@@ -319,7 +321,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   if (found.kind === "ambiguous") return itemPicker(env, query, qty);
   const item = found.item;
   const ctx = await u.market.context(env.now());
-  const { quote, view } = await u.market.quote(ctx, item.id, qty);
+  const { quote, view, book } = await u.market.quote(ctx, item.id, qty);
   // Without stored listings there is no book to walk: say so instead of showing an empty book.
   const listings = ctx.snapshot !== null;
   const lines: string[] = [];
@@ -353,12 +355,16 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   } else if (listings || view.history.samples) {
     fields.push({ name: `📈 Last ${TREND_DAYS} days`, value: "No history yet. A price is stored every hour; the chart appears after two." });
   }
+  // Order book, spread and competition go right after the price summary.
+  const depthAt = fields.length;
   if (quote.fills.length > 1) fields.push({ name: "What you'd buy", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join(" · ")) });
   // With live sources and no stored listings, the first line already says what is missing.
   const warnings: string[] = [];
   if (!(ctx.freshness.actionable || (!listings && u.market.liveProviders.length))) warnings.push(`⚠️ ${ctx.freshness.explanation}`);
+  let consensus: number | null = null;
   if (u.market.liveProviders.length) {
     const sel = await u.market.observeItem(ctx, item.id);
+    consensus = sel.crossCheck.consensus ?? sel.chosen?.observation.typicalPrice ?? null;
     const srcLines = sel.assessed.map((a) => {
       const o = a.observation;
       const label = policyFor(o.provider as ProviderId).label;
@@ -389,6 +395,10 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     if (credit) fields.push(credit);
   }
   const chart = trend ? await trendPng(trend, { signals, timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
+  if (listings && quote.availableQuantity > 0) {
+    const analysis = analyzeDepth(book, view.typicalPrice ?? consensus, await u.market.previousBook(ctx, item.id));
+    fields.splice(depthAt, 0, ...depthFields(analysis));
+  }
   return {
     ephemeral: true,
     embeds: [
