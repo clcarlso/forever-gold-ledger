@@ -8,6 +8,7 @@ import {
   findCraftOpportunities,
   findDeals,
   planCaps,
+  liquidity,
   planInvestment,
   priceSignals,
   hourRange,
@@ -15,6 +16,7 @@ import {
   priceTrend,
   sparkline,
   weekdayName,
+  salesBars,
   viewItemMarket,
   type BacktestResult,
   type BacktestTrade,
@@ -23,6 +25,7 @@ import {
   type PriceTiming,
   type PriceTrend,
   type RecipeInfo,
+  type SalesSummary,
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
@@ -311,6 +314,61 @@ function signalsText(s: PriceSignals): string {
   return out.join("\n");
 }
 
+/** "~0.4", "~12", "~1,240": units per day. */
+function perDay(n: number): string {
+  return `~${n < 10 ? (Math.round(n * 10) / 10).toString() : Math.round(n).toLocaleString("en-US")}`;
+}
+
+/** "▲ 25% busier" / "▼ 30% slower" for the last 24 hours against the days before. */
+function salesChange(bps: number | null): string | null {
+  if (bps === null) return null;
+  const p = Math.round(Math.abs(bps) / 100);
+  if (p < 5) return "steady";
+  return bps > 0 ? `▲ ${p}% busier today` : `▼ ${p}% slower today`;
+}
+
+/** "~3 hours", "~2 days", "~3 weeks", "over 2 months": a time to sell. */
+function sellIn(days: number): string {
+  const hours = days * 24;
+  if (hours < 1) return "under an hour";
+  if (hours < 36) return `~${Math.round(hours)} hour${Math.round(hours) === 1 ? "" : "s"}`;
+  if (days < 14) return `~${Math.round(days)} days`;
+  if (days < 60) return `~${Math.round(days / 7)} weeks`;
+  return "over 2 months";
+}
+
+const LIQUIDITY_DOT = { "Sells fast": "🟢", Steady: "🟡", Slow: "🟠", "Very slow": "🔴" } as const;
+
+/** Headline line for the description: sales are the first thing after the cost. */
+function salesHeadline(s: SalesSummary): string {
+  if (s.perDay === null) return "🛒 Sales per day: counting (needs a few hourly scans)";
+  return `🛒 ${dots(`**${perDay(s.perDay)} sold/day**`, salesChange(s.changeBps))}`;
+}
+
+/** The sales field: rate, trend, daily bars, sale price, days of supply. Always labelled an estimate. */
+function salesField(s: SalesSummary, listed: number, qty: number): EmbedField {
+  const lines: string[] = [];
+  if (s.perDay === null) {
+    lines.push(
+      s.coveredHours > 0
+        ? `⏳ ${Math.floor(s.coveredHours)} of 6 hours counted so far.`
+        : "⏳ Counting starts once two hourly scans in a row are stored.",
+    );
+  } else {
+    lines.push(dots(`**${perDay(s.perDay)}/day** over ${s.coveredHours >= 48 ? `${Math.round(s.coveredHours / 24)} days` : `${Math.round(s.coveredHours)} hours`}`, s.coveredHours > 30 && s.perDay24h !== null && `last 24h ${perDay(s.perDay24h)}`));
+    const withData = s.daily.filter((d) => d !== null).length;
+    lines.push(dots(withData >= 3 && `\`${salesBars(s.daily)}\` daily`, s.avgSalePrice !== null && `sold around ${g(s.avgSalePrice)}`));
+    // Liquidity: how fast this market turns over, and how long your units would take.
+    const liq = liquidity(s.perDay, listed, qty);
+    if (liq && liq.frontDays !== null) {
+      lines.push(dots(`${LIQUIDITY_DOT[liq.label]} **${liq.label}** (liquidity ${liq.score}/100)`, listed > 0 && `${listed.toLocaleString("en-US")} listed = ${sellIn(liq.supplyDays!)} of sales`));
+      lines.push(`Your ${qty.toLocaleString("en-US")} sell in **${sellIn(liq.frontDays)}** if cheapest${listed > 0 ? `, ${sellIn(liq.behindDays!)} behind everyone listed now` : ""}`);
+    } else if (liq) lines.push("🔴 **No sales seen yet**: may be slow to sell.");
+  }
+  lines.push("_Estimate: listings gone between hourly scans before they could expire. Cancels count too._");
+  return { name: "🛒 Sales (estimate)", value: lines.filter(Boolean).join("\n") };
+}
+
 async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply> {
   const query = reqStr(inv, "item");
   const qty = int(inv, "quantity") ?? 1;
@@ -337,6 +395,13 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       { name: "Typical", value: view.history.median !== null ? g(view.history.median) : "unknown", inline: true },
       { name: "Listed", value: `${quote.availableQuantity.toLocaleString("en-US")} in ${quote.listingCount} listing${quote.listingCount === 1 ? "" : "s"}`, inline: true },
     );
+  // Estimated sales from listings that vanished between stored snapshots.
+  const sales = listings ? await u.market.sales(ctx, item.id) : null;
+  const salesInfo = sales ? salesField(sales, quote.availableQuantity, qty) : null;
+  if (sales && salesInfo) {
+    lines.push(salesHeadline(sales));
+    fields.push(salesInfo);
+  }
   // 30 days of hourly lowest prices (Blizzard lets us keep 30 days): verdict, text trend and chart.
   const history = listings ? await u.market.trendHistory(ctx, item.id, TREND_DAYS) : [];
   const trend = listings ? priceTrend(history, quote.lowestUnitPrice, { days: TREND_DAYS }) : null;
@@ -394,6 +459,13 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     }
     const credit = creditsField(sel.observations.map((o) => o.attribution));
     if (credit) fields.push(credit);
+    // A live source's own sales figure (shown, never stored) as a cross-check on ours.
+    const other = sel.observations.find((o) => o.soldPerDay !== null && o.soldPerDay !== undefined && !o.book);
+    if (salesInfo && other) {
+      const note = salesInfo.value.lastIndexOf("\n_Estimate");
+      const check = `${policyFor(other.provider as ProviderId).label} says ${perDay(other.soldPerDay!)}/day`;
+      salesInfo.value = note >= 0 ? `${salesInfo.value.slice(0, note)}\n${check}${salesInfo.value.slice(note)}` : `${salesInfo.value}\n${check}`;
+    }
   }
   const chart = trend ? await trendPng(trend, { signals, timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
   if (listings && quote.availableQuantity > 0) {

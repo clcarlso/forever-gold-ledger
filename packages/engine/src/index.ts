@@ -13,3 +13,4 @@ export * from "./signals";
 export * from "./timing";
 export * from "./backtest";
 export * from "./depth";
+export * from "./sales";

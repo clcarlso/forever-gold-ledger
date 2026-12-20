@@ -5,6 +5,7 @@ import {
   assessFreshness,
   DEFAULT_STALE_AFTER_MS,
   quoteBuy,
+  summarizeSales,
   viewItemMarket,
   type BookLevel,
   type Freshness,
@@ -14,8 +15,10 @@ import {
   type MarketLookup,
   type PricePoint,
   type Quote,
+  type SalesSummary,
 } from "@fgl/engine";
 import { FixtureAdapter } from "./fixture";
+import { getSalesPoints } from "./sales";
 import { ingestAggregates, ingestSnapshot, upsertCatalog, type IngestResult } from "./ingest";
 import {
   ensureMarket,
@@ -80,6 +83,9 @@ export interface MarketServiceOptions {
 
 /** Days of hourly history shown on /price charts (Blizzard's storage limit is 30). */
 export const TREND_DAYS = 30;
+
+/** Days of estimated sales behind the sales-per-day figure on /price. */
+export const SALES_DAYS = 7;
 
 /** Read side of the market: freshness, quotes, history, and lookups for the engine. */
 export class MarketService {
@@ -194,6 +200,16 @@ export class MarketService {
     const history = await getBacktestHistory(this.db, ctx.market.id, since, until, this.ignoredProviders);
     const rows = await getItems(this.db, [...history.keys()]);
     return rows.map((r) => ({ item: toItemInfo(r), points: history.get(r.id)! }));
+  }
+
+  /**
+   * Estimated units sold per day (and its trend) from listings that vanished
+   * between stored snapshots. An estimate: cancellations look like sales.
+   */
+  async sales(ctx: MarketContext, itemId: number, days = SALES_DAYS): Promise<SalesSummary> {
+    const until = ctx.snapshot?.observedAt ?? ctx.now;
+    const since = new Date(until.getTime() - days * 86_400_000);
+    return summarizeSales(await getSalesPoints(this.db, ctx.market.id, itemId, since, until, this.ignoredProviders), until, days);
   }
 
   async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; book: BookLevel[]; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {

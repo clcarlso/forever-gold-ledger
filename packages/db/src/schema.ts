@@ -92,6 +92,12 @@ export const sourceSnapshots = pgTable(
     /** "full" has listings; "aggregate" has only per-item price points (history). */
     kind: text("kind").notNull().default("full"),
     listingCount: integer("listing_count").notNull().default(0),
+    /**
+     * Minutes since the previous full snapshot this one was compared with to
+     * estimate sales (market_sales). Null = not compared (first snapshot, a gap,
+     * or a source without order books). Sales per day = sold ÷ covered minutes.
+     */
+    salesIntervalMinutes: integer("sales_interval_minutes"),
     /** Provider TTL: rows are purged after this time (Blizzard: 30 days). */
     expiresAt: ts("expires_at").notNull(),
   },
@@ -132,6 +138,32 @@ export const marketPrices = pgTable(
     listingCount: integer("listing_count").notNull(),
   },
   (t) => [primaryKey({ columns: [t.snapshotId, t.itemId] }), index("market_prices_item_idx").on(t.itemId)],
+);
+
+/**
+ * Estimated sales per item between a snapshot and the one before it: listings
+ * that vanished before they could have run out, plus partly bought stacks.
+ * Derived from provider data, so it is purged with its snapshot (30 days).
+ * Only items with something gone have a row; a missing row means zero.
+ */
+export const marketSales = pgTable(
+  "market_sales",
+  {
+    snapshotId: integer("snapshot_id")
+      .notNull()
+      .references(() => sourceSnapshots.id, { onDelete: "cascade" }),
+    itemId: integer("item_id").notNull(),
+    /** Units that look bought (could not have expired yet). Cancellations count here too. */
+    soldQuantity: integer("sold_quantity").notNull().default(0),
+    soldListings: integer("sold_listings").notNull().default(0),
+    /** Gold value of those units at their listed price. */
+    soldCopper: copper("sold_copper").notNull().default(0),
+    /** Units that vanished but may have simply run out of time (not counted as sold). */
+    expiredQuantity: integer("expired_quantity").notNull().default(0),
+    /** Commodity units that vanished while a cheaper listing stayed up: pulled, not bought. */
+    pulledQuantity: integer("pulled_quantity").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.snapshotId, t.itemId] }), index("market_sales_item_idx").on(t.itemId)],
 );
 
 // ---------------------------------------------------------------------------
