@@ -39,7 +39,7 @@ export const envSchema = z.object({
   BLIZZARD_CLIENT_SECRET: z.string().optional(),
   BLIZZARD_API_HOST: z.string().default("https://us.api.blizzard.com"),
   BLIZZARD_OAUTH_URL: z.string().default("https://oauth.battle.net/token"),
-  /** Auction route; {rulesetId} and {houseId} are substituted. Checked on WoW: Forever 2026-12-20. */
+  /** Auction route; {rulesetId} and {houseId} are substituted. Checked on WoW: Forever 2026-12-20. The old /data/wow/auctions/{houseId} counts as unset. */
   BLIZZARD_AUCTIONS_PATH: z.string().default("/data/wow/ruleset/{rulesetId}/auctions/{houseId}"),
   /** Commodities route (ore, bars, cloth...). Unset = the auction route + "/commodities"; "none" = skip. */
   BLIZZARD_COMMODITIES_PATH: z.string().optional(),

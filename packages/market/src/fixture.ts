@@ -33,7 +33,7 @@ export const fixtureSchema = z.object({
       id: z.number().int().positive(),
       name: z.string().min(1),
       aliases: z.array(z.string()),
-      category: z.enum(["trade-goods", "consumable", "gear", "other"]),
+      category: z.enum(["trade-goods", "consumable", "gear", "quest", "other"]),
       vendorSellCopper: z.number().int().nonnegative(),
       vendorBuyCopper: z.number().int().positive().nullable(),
       stackSize: z.number().int().positive(),
