@@ -2,6 +2,7 @@ import { FOREVER_US_MARKETS, MoneyError, formatAge, formatLocal, isValidTimeZone
 import type { Db } from "@fgl/db";
 import {
   ahCut,
+  analyzeDepth,
   DEFAULT_TRADING_SETTINGS,
   findCraftOpportunities,
   findDeals,
@@ -18,6 +19,7 @@ import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
 import { searchForm } from "./interactions";
+import { depthFields } from "./depth-render";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 
 export interface Caller {
@@ -244,7 +246,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   if (found.kind === "ambiguous") return itemPicker(env, query, qty);
   const item = found.item;
   const ctx = await u.market.context(env.now());
-  const { quote, view } = await u.market.quote(ctx, item.id, qty);
+  const { quote, view, book } = await u.market.quote(ctx, item.id, qty);
   // Without stored listings there is no book to walk: say so instead of showing an empty book.
   const listings = ctx.snapshot !== null;
   const lines: string[] = [];
@@ -266,12 +268,16 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         ? dots(`${g(view.history.low!)} to ${g(view.history.high!)}`, `${view.history.samples} observations`, confidence(view.confidence))
         : "No history yet.",
     });
+  // Order book, spread and competition go right after the price summary.
+  const depthAt = fields.length;
   if (quote.fills.length > 1) fields.push({ name: "What you'd buy", value: clip(quote.fills.map((f) => `${f.quantity} × ${g(f.unitPrice)}`).join(" · ")) });
   // With live sources and no stored listings, the first line already says what is missing.
   const warnings: string[] = [];
   if (!(ctx.freshness.actionable || (!listings && u.market.liveProviders.length))) warnings.push(`⚠️ ${ctx.freshness.explanation}`);
+  let consensus: number | null = null;
   if (u.market.liveProviders.length) {
     const sel = await u.market.observeItem(ctx, item.id);
+    consensus = sel.crossCheck.consensus ?? sel.chosen?.observation.typicalPrice ?? null;
     const srcLines = sel.assessed.map((a) => {
       const o = a.observation;
       const label = policyFor(o.provider as ProviderId).label;
@@ -300,6 +306,10 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     }
     const credit = creditsField(sel.observations.map((o) => o.attribution));
     if (credit) fields.push(credit);
+  }
+  if (listings && quote.availableQuantity > 0) {
+    const analysis = analyzeDepth(book, view.typicalPrice ?? consensus, await u.market.previousBook(ctx, item.id));
+    fields.splice(depthAt, 0, ...depthFields(analysis));
   }
   return {
     ephemeral: true,

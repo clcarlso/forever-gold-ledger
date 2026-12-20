@@ -76,6 +76,14 @@ describe("market commands", () => {
     expect(r.ephemeral).toBe(true);
   });
 
+  it("/price shows order-book depth, spread and competition", async () => {
+    const t = text(await execute(env, inv("price", { item: "Copper Bar", quantity: 1 })));
+    expect(t).toMatch(/-- 📚 Order book\n` *90c` ▰/);
+    expect(t).toContain("🧱 Wall of 200 at 1s 89c");
+    expect(t).toMatch(/-- ↔️ Spread\n🟢 \*\*Wide\*\*: cheapest 90c is 52% under typical 1s 86c/);
+    expect(t).toMatch(/-- ⚔️ Competition\n🟢 \*\*Quiet\*\*/);
+  });
+
   it("/price asks for a choice on ambiguous names", async () => {
     expect(text(await execute(env, inv("price", { item: "bar" })))).toMatch(/items match "bar"[\s\S]*\[menu: Choose an item\] Bronze Bar/);
   });

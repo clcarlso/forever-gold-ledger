@@ -8,3 +8,4 @@ export * from "./valuation";
 export * from "./deals";
 export * from "./crafts";
 export * from "./invest";
+export * from "./depth";

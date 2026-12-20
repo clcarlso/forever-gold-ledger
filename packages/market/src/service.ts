@@ -19,6 +19,7 @@ import { ingestAggregates, ingestSnapshot, upsertCatalog, type IngestResult } fr
 import {
   ensureMarket,
   getBook,
+  previousSnapshot,
   getBooks,
   getHistory,
   getItems,
@@ -151,16 +152,27 @@ export class MarketService {
     return getBook(this.db, ctx.snapshot.id, itemId, ctx.market.key);
   }
 
+  /**
+   * The item's book from the previous full scan (within 3 hours of the latest),
+   * or null when there is none. Used to count undercuts between scans.
+   */
+  async previousBook(ctx: MarketContext, itemId: number): Promise<BookLevel[] | null> {
+    if (!ctx.snapshot) return null;
+    const prev = await previousSnapshot(this.db, ctx.market.id, ctx.snapshot.observedAt, this.ignoredProviders);
+    if (!prev || prev.provider !== ctx.snapshot.provider || ctx.snapshot.observedAt.getTime() - prev.observedAt.getTime() > 3 * 3600_000) return null;
+    return getBook(this.db, prev.id, itemId, ctx.market.key);
+  }
+
   async history(ctx: MarketContext, itemIds: number[]): Promise<Map<number, PricePoint[]>> {
     const until = ctx.snapshot ? new Date(ctx.snapshot.observedAt.getTime()) : ctx.now;
     const since = new Date(until.getTime() - this.historyDays * 86_400_000);
     return getHistory(this.db, ctx.market.id, itemIds, since, until, this.ignoredProviders);
   }
 
-  async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {
+  async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; book: BookLevel[]; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {
     const book = await this.book(ctx, itemId);
     const history = (await this.history(ctx, [itemId])).get(itemId) ?? [];
-    return { quote: quoteBuy(book, quantity, { marketKey: ctx.market.key }), history, view: viewItemMarket(book, history) };
+    return { quote: quoteBuy(book, quantity, { marketKey: ctx.market.key }), book, history, view: viewItemMarket(book, history) };
   }
 
   readonly reliability = new ReliabilityTracker();

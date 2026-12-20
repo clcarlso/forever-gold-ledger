@@ -62,7 +62,7 @@ All replies are ephemeral (only you see them). Money accepts `1g 20s`, `74s40c`,
 | `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
 | `/search` | Pop-up form: type an item name (and quantity), pick from the matches, see its price |
 | `/ping` | Database, provider and data freshness |
-| `/price item quantity` | Walks the book for the exact quantity; shows history, supply and data age |
+| `/price item quantity` | Walks the book for the exact quantity; shows history, supply and data age, plus the order book (units per price, 🧱 walls), the spread between the cheapest listing and the typical price, and competition (listings near the cheapest, undercuts since the last scan) |
 | `/market` | House, data age, top movers, data gaps |
 | `/deals [budget]` | Ranked flips and vendor flips with cap price, units, cost, target listing price, profit and confidence |
 | `/craft opportunities [profession] [crafts]` | Crafts your skill allows; known vs. not-yet-confirmed recipes; owned stock used first |
