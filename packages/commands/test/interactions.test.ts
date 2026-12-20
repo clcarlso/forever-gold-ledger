@@ -124,3 +124,60 @@ describe("deals and portfolio", () => {
     expect(r.embeds[0]?.title).toBe("Couldn't do that");
   });
 });
+
+describe("share to channel", () => {
+  const text = (r: Reply) => renderText(r);
+
+  it("price, deals and portfolio replies each have a Share button", async () => {
+    expect(ids(await interact(env, ev(cid("pr", 2840, 5))))).toContain(cid("sh", "p", 2840, 5));
+    expect(ids(await interact(env, ev(cid("dBF"), { fields: { budget: "1g" } })))).toContain(cid("sh", "d", 10_000));
+    expect(ids(await interact(env, ev(cid("po"))))).toContain(cid("shO"));
+    expect(responseMode("sh")).toBe("share");
+  });
+
+  it("a shared price is public, has no buttons and says who shared it", async () => {
+    const r = await interact(env, ev(cid("sh", "p", 2840, 5)));
+    expect(r.ephemeral).toBe(false);
+    expect(r.controls).toBeUndefined();
+    expect(r.links).toBeUndefined();
+    expect(r.embeds[0]?.title).toMatch(/5 × Copper Bar/);
+    expect(r.embeds[0]?.footer).toMatch(/^📣 Shared by Clicker · Item 2840/);
+  });
+
+  it("shared deals leave out the player's budget and reserve", async () => {
+    const mine = await interact(env, ev(cid("dBF"), { fields: { budget: "1g" } }));
+    expect(text(mine)).toMatch(/kept in reserve/);
+    const shared = await interact(env, ev(cid("sh", "d", 10_000)));
+    expect(shared.ephemeral).toBe(false);
+    expect(text(shared)).not.toMatch(/to spend|kept in reserve|fits within/);
+    expect(shared.embeds[0]?.fields?.length).toBe(mine.embeds[0]?.fields?.length);
+  });
+
+  it("portfolio asks first, and hides gold unless the player picks Show everything", async () => {
+    const owner = { ...caller, discordUserId: "sharer", displayName: "Sharer" };
+    const as = (id: string, extra: Partial<ComponentEvent> = {}) => interact(env, { ...ev(id, extra), caller: owner });
+    await as(formFor(cid("b", 2840, 10, 140))!.id, { fields: { quantity: "10", price: "1s 40c", notes: "" } });
+
+    const choice = await as(cid("shO"));
+    expect(choice.ephemeral).toBe(true);
+    expect(ids(choice)).toEqual([cid("sh", "o", "h"), cid("sh", "o", "f")]);
+
+    const hidden = await as(cid("sh", "o", "h"));
+    expect(hidden.ephemeral).toBe(false);
+    expect(text(hidden)).toContain("Copper Bar");
+    expect(text(hidden)).not.toMatch(/\d+[gsc]\b/); // no gold, silver or copper amounts anywhere
+    expect(text(hidden)).not.toMatch(/Cash/);
+
+    const full = await as(cid("sh", "o", "f"));
+    expect(full.ephemeral).toBe(false);
+    expect(text(full)).toMatch(/💵 Cash/);
+    expect(full.controls).toBeUndefined();
+  });
+
+  it("a share that fails stays private", async () => {
+    const r = await interact(env, ev(cid("sh", "p", 999_999_999, 1)));
+    expect(r.ephemeral).toBe(true);
+    const outsider = await interact(env, { ...ev(cid("sh", "p", 2840, 1)), caller: { ...caller, guildId: "elsewhere" } });
+    expect(outsider.ephemeral).toBe(true);
+  });
+});
