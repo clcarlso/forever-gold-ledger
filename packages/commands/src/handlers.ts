@@ -18,6 +18,7 @@ import { findCommand } from "./spec";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
 import { searchForm } from "./interactions";
+import { helpCard, helpOverview } from "./help";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 
 export interface Caller {
@@ -764,6 +765,7 @@ function menu(): Reply {
         { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
         { kind: "button", id: cid("m", "market"), label: "Market", emoji: "📊", style: "secondary" },
         { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
+        { kind: "button", id: cid("h"), label: "Help", emoji: "❓", style: "secondary" },
       ],
     ],
   };
@@ -1149,6 +1151,7 @@ export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> 
   try {
     if (inv.name === "ping") return await ping(env);
     if (inv.name === "menu") return menu();
+    if (inv.name === "help") return typeof inv.options.command === "string" && inv.options.command ? helpCard(inv.options.command) : helpOverview();
     if (inv.name === "search") return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
     switch (inv.name) {

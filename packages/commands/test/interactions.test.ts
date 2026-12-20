@@ -124,3 +124,46 @@ describe("deals and portfolio", () => {
     expect(r.embeds[0]?.title).toBe("Couldn't do that");
   });
 });
+
+describe("help card", () => {
+  it("has an entry, example and card for every command", async () => {
+    const { COMMANDS, HELP, helpEntry } = await import("@fgl/commands");
+    for (const c of COMMANDS) {
+      const keys = c.name === "craft" ? (c.subcommands ?? []).map((s) => `craft ${s.name}`) : [c.name];
+      for (const k of keys) {
+        const e = helpEntry(k);
+        expect(e?.key, k).toBe(k);
+        expect(e!.example.startsWith(`/${k}`), k).toBe(true);
+      }
+    }
+    expect(HELP.length).toBe(COMMANDS.length + 1);
+  });
+
+  it("/help lists one example per command, and a picked command shows its card with Try it", async () => {
+    const overview = await execute(env, { name: "help", options: {}, interactionId: "h1", caller });
+    const text = renderText(overview);
+    expect(text).toContain("/deals budget:5g");
+    expect(text).toContain("/buy item:Copper Bar quantity:20 price:1s 40c");
+    const picker = overview.controls?.[0]?.[0];
+    expect(picker).toMatchObject({ kind: "select", id: cid("h") });
+
+    const card = await interact(env, ev(cid("h"), { values: ["deals"] }));
+    expect(renderText(card)).toMatch(/\/deals/);
+    expect(ids(card)).toContain(cid("m", "deals"));
+    expect(renderText(await interact(env, ev(cid("m", "deals"))))).toMatch(/deals/);
+
+    expect(ids(await execute(env, { name: "help", options: { command: "search" }, interactionId: "h2", caller }))).toContain(cid("s"));
+    expect(renderText(await interact(env, ev(cid("h"))))).toMatch(/How to use/);
+    expect(responseMode("h")).toBe("update");
+  });
+
+  it("Try it never records a trade directly", async () => {
+    const { HELP } = await import("@fgl/commands");
+    for (const e of HELP) {
+      if (!e.tryIt) continue;
+      const p = parseCid(e.tryIt.id)!;
+      expect(["m", "s"]).toContain(p.action);
+    }
+    expect(renderText(await interact(env, ev(cid("m", "ping"))))).toMatch(/Pong/);
+  });
+});

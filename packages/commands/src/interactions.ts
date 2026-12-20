@@ -1,6 +1,7 @@
 import { formatMoney } from "@fgl/core";
 import { authorize, execute, type Caller, type Invocation, type OptionValue } from "./handlers";
 import { cid, parseCid, responseMode, type Action } from "./ids";
+import { helpCard, helpOverview } from "./help";
 import { errorReply, type ModalSpec, type Reply } from "./render";
 
 /** A click, menu choice or form submission, independent of discord.js. */
@@ -15,7 +16,7 @@ export interface ComponentEvent {
   caller: Caller;
 }
 
-const MENU_COMMANDS = new Set(["menu", "deals", "craft opportunities", "invest", "portfolio", "profit", "market", "settings view"]);
+const MENU_COMMANDS = new Set(["menu", "ping", "help", "deals", "craft opportunities", "invest", "portfolio", "profit", "market", "settings view"]);
 
 const n = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
 const money = (copper: string | undefined) => (copper && Number(copper) > 0 ? formatMoney(Number(copper)) : undefined);
@@ -120,6 +121,8 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return run("list", { item: args[0], quantity: wholeNumber(f.quantity), price: f.price, deposit: f.deposit || undefined });
     case "po":
       return run("portfolio", {});
+    case "h":
+      return ev.values?.[0] ? helpCard(ev.values[0]) : helpOverview();
   }
   return errorReply("This button is from an older version of the bot. Run the command again.");
 }

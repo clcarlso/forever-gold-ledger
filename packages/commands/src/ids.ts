@@ -43,13 +43,15 @@ export type Action =
   /** List form submitted: lF:<itemId> */
   | "lF"
   /** Refresh portfolio: po */
-  | "po";
+  | "po"
+  /** Help: button = overview, select (value = command key) = that command's card: h */
+  | "h";
 
 export function cid(action: Action, ...args: (string | number | undefined)[]): string {
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -79,6 +81,7 @@ export function responseMode(action: Action): "form" | "update" | "new" {
     case "dr":
     case "dBF":
     case "po":
+    case "h":
       return "update";
     default:
       return "new";

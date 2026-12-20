@@ -213,6 +213,22 @@ export const COMMANDS: CommandSpec[] = [
   },
 ];
 
+// /help lists every command; craft's two subcommands get their own cards.
+COMMANDS.splice(2, 0, {
+  name: "help",
+  description: "Examples for every command, with a Try it button",
+  options: [
+    {
+      name: "command",
+      description: "Jump to one command's card",
+      type: "string",
+      choices: COMMANDS.flatMap((c) => (c.name === "craft" ? (c.subcommands ?? []).map((s) => `craft ${s.name}`) : [c.name])).map((k) => ({ name: `/${k}`, value: k })),
+    },
+  ],
+  ephemeral: true,
+  defer: false,
+});
+
 export function findCommand(name: string): CommandSpec | undefined {
   return COMMANDS.find((c) => c.name === name);
 }
