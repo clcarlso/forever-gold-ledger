@@ -25,6 +25,7 @@ const NEXT: Record<string, Step[]> = {
   ping: ["market", "deals"],
   market: ["deals", "search", "plan"],
   price: ["deals", "portfolio"],
+  search: ["deals", "portfolio"],
   deals: ["plan", "crafts", "portfolio"],
   "craft opportunities": ["deals", "plan", "portfolio"],
   "craft record": ["portfolio", "crafts"],

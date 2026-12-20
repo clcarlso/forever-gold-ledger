@@ -30,7 +30,7 @@ import {
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
+import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
@@ -269,7 +269,6 @@ async function ping(env: CommandEnv): Promise<Reply> {
   };
 }
 
-/** Several items match: let the player pick one from a menu instead of retyping. */
 async function itemPicker(env: CommandEnv, query: string, qty: number): Promise<Reply> {
   const rows = await searchItems(env.db, query, 25);
   return {
@@ -402,12 +401,14 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const query = reqStr(inv, "item");
   const qty = int(inv, "quantity") ?? 1;
   if (qty <= 0) throw new UserError("quantity must be at least 1");
-  const found = await resolveItem(env.db, query);
-  if (found.kind === "not-found") {
-    return { ...errorReply(`No item matches "${query}".`), controls: [[{ kind: "button", id: cid("s"), label: "Search again", emoji: "🔎", style: "secondary" }]] };
+  // One step: show the best match right away; other close matches become buttons.
+  const ranked = await rankItems(env.db, query, 5);
+  if (!ranked.length) {
+    return { ...errorReply(`No item matches "${query}". Try fewer words, e.g. "copper" instead of "copper bar x20".`), controls: [[{ kind: "button", id: cid("s"), label: "Search again", emoji: "🔎", style: "secondary" }]] };
   }
-  if (found.kind === "ambiguous") return itemPicker(env, query, qty);
-  const item = found.item;
+  const item = ranked[0]!.item;
+  const others = ranked.slice(1).filter((r) => r.score >= 50);
+  const guessed = ranked[0]!.score < 100 && (others.length > 0 || ranked[0]!.score < 90);
   const ctx = await u.market.context(env.now());
   const { quote, view, book } = await u.market.quote(ctx, item.id, qty);
   // Without stored listings there is no book to walk: say so instead of showing an empty book.
@@ -506,7 +507,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     embeds: [
       {
         title: `💰 ${qty} × ${item.name}`,
-        description: [...lines, ...warnings].join("\n"),
+        description: [...(guessed ? [`_Closest match for "${clip(query, 60)}"${others.length ? "; others below" : ""}._`] : []), ...lines, ...warnings].join("\n"),
         color: ctx.freshness.actionable ? COLORS.info : COLORS.warn,
         fields,
         footer: `Item ${item.id} · ${marketFooter(ctx, u.preferences.timezone)}`,
@@ -515,6 +516,8 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     ],
     ...(chart ? { files: [{ name: PRICE_CHART, data: chart }] } : {}),
     controls: [
+      // Other close matches, one tap away (no menu to open).
+      ...(others.length ? [others.slice(0, 4).map((o): Control => ({ kind: "button", id: cid("pr", o.item.id, qty), label: clip(o.item.name, 80), emoji: "↪️", style: "secondary" }))] : []),
       [
         { kind: "button", id: cid("pr", item.id, qty), label: "Refresh", emoji: "🔄", style: "secondary" },
         { kind: "button", id: cid("pq", item.id, qty), label: "Quantity", emoji: "🔢", style: "secondary" },
@@ -1614,11 +1617,12 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
     if (inv.name === "ping") return await ping(env);
     if (inv.name === "menu") return menu();
     if (inv.name === "help") return typeof inv.options.command === "string" && inv.options.command ? helpCard(inv.options.command) : helpOverview();
-    if (inv.name === "search") return { ephemeral: true, embeds: [], modal: searchForm() };
+    if (inv.name === "search" && !str(inv, "item")) return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
     if (inv.name === "setup") return await setupStart(env, u);
     switch (inv.name) {
       case "price":
+      case "search":
         return await price(env, inv, u);
       case "market":
         return await market(env, u);
