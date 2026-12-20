@@ -1147,10 +1147,10 @@ export async function handleComponent(env: CommandEnv, c: ComponentInvocation): 
 export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> {
   // Someone's very first command also offers the guided setup.
   const firstRun = authorize(env, inv.caller).ok && !(await env.ledger.getUserByDiscordId(inv.caller.discordUserId));
-  return withWelcome(await runCommand(env, inv), firstRun);
+  return withWelcome(await executeCommand(env, inv), firstRun);
 }
 
-async function runCommand(env: CommandEnv, inv: Invocation): Promise<Reply> {
+async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> {
   const spec = findCommand(inv.name);
   if (!spec) return errorReply(`Unknown command /${inv.name}`);
   const auth = authorize(env, inv.caller);
