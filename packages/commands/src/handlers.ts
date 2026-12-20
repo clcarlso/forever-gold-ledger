@@ -395,7 +395,8 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const perDeal = Math.min(caps.budget, caps.positionCap || caps.budget);
   const total = result.deals.reduce((n, d) => n + d.expectedProfit, 0);
   const embed: Embed = {
-    title: result.deals.length ? `💰 ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"} · ${signed(total)} est. profit` : "💰 Deals",
+    // A shared copy shows prices only: quantities, totals and gold profit are sized to the player's budget.
+    title: result.deals.length ? `💰 ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"}${inv.share ? "" : ` · ${signed(total)} est. profit`}` : "💰 Deals",
     description: result.actionable
       ? [
           // A shared copy leaves out how much gold the player has to spend.
@@ -408,8 +409,8 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       name: `${i + 1}. ${d.itemName}`,
       value: clip(
         [
-          `📈 **${signed(d.expectedProfit)}** (${roi(d.roiBps)}) · ${confidence(d.confidence)}`,
-          `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
+          inv.share ? `📈 **${roi(d.roiBps)}** return · ${confidence(d.confidence)}` : `📈 **${signed(d.expectedProfit)}** (${roi(d.roiBps)}) · ${confidence(d.confidence)}`,
+          inv.share ? `🛒 Buy at ≤ **${g(d.maxUnitPrice)}** each` : `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
           d.kind === "vendor"
             ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each`
             : `🏷️ List at **${g(d.targetUnitPrice)}** each · sells in ${sellTime(d.expectedDays)}`,

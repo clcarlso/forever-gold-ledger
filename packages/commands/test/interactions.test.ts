@@ -151,6 +151,10 @@ describe("share to channel", () => {
     expect(shared.ephemeral).toBe(false);
     expect(text(shared)).not.toMatch(/to spend|kept in reserve|fits within/);
     expect(shared.embeds[0]?.fields?.length).toBe(mine.embeds[0]?.fields?.length);
+    // Prices only: no quantities, totals or gold profit.
+    expect(shared.embeds[0]?.title).toMatch(/^💰 \d+ deals?$/);
+    expect(text(shared)).not.toMatch(/Buy \*\*\d|total\)|est\. profit|📈 \*\*[+-]/);
+    expect(text(shared)).toMatch(/🛒 Buy at ≤ \*\*/);
   });
 
   it("portfolio asks first, and hides gold unless the player picks Show everything", async () => {
