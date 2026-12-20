@@ -34,6 +34,7 @@ import { findCommand } from "./spec";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
+import { withNextSteps } from "./next-steps";
 import { searchForm } from "./interactions";
 import { trendPng } from "./chart";
 import { timingPng } from "./timing-chart";
@@ -688,7 +689,7 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     { kind: "button", id: cid("dr", budgetArg), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("dB"), label: "Change budget", emoji: "💰", style: "secondary" },
     { kind: "button", id: cid("m", "backtest"), label: "Track record", emoji: "🧪", style: "secondary" },
-    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
   ]);
   return withDashboard(env, { ephemeral: true, embeds: [embed], controls });
 }
@@ -1104,7 +1105,7 @@ function portfolioComponents(
   rows.push([
     { kind: "button", id: cid("po"), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
-    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
   ]);
   return rows;
 }
@@ -1511,6 +1512,10 @@ export async function handleComponent(env: CommandEnv, c: ComponentInvocation): 
 // ---------------------------------------------------------------------------
 
 export async function execute(env: CommandEnv, inv: Invocation): Promise<Reply> {
+  return withNextSteps(inv.name, inv.subcommand ?? (inv.name === "settings" ? "view" : undefined), await executeCommand(env, inv));
+}
+
+async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> {
   const spec = findCommand(inv.name);
   if (!spec) return errorReply(`Unknown command /${inv.name}`);
   const auth = authorize(env, inv.caller);
