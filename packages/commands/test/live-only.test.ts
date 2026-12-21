@@ -96,7 +96,7 @@ describe("live sources only (MARKET_PROVIDER=none)", () => {
   afterAll(() => h.close());
 
   const run = (name: string, options = {}) =>
-    execute(env, { name, options, interactionId: `i-${Math.random()}`, caller: { discordUserId: "u1", guildId: "g" } }).then(renderText);
+    execute(env, { name, options, view: "full", interactionId: `i-${Math.random()}`, caller: { discordUserId: "u1", guildId: "g" } }).then(renderText);
 
   it("stores the real catalog and makes any item findable", async () => {
     expect(await catalogLoaded(h.db)).toBe(true);

@@ -34,7 +34,7 @@ export async function handleQuickAction(env: CommandEnv, i: ComponentInteraction
     await (i as ButtonInteraction).deferUpdate();
     const reply = await interact(env, { customId: i.customId, values, interactionId: i.id, caller: callerOf(i) });
     const payload = toDiscordReply(reply);
-    await i.followUp({ content: payload.content ?? undefined, embeds: payload.embeds, components: payload.components, allowedMentions: { parse: [] }, flags: reply.ephemeral ? EPHEMERAL : undefined });
+    await i.followUp({ content: payload.content ?? undefined, embeds: payload.embeds, components: payload.components, files: payload.files, allowedMentions: { parse: [] }, flags: reply.ephemeral ? EPHEMERAL : undefined });
     return;
   }
 

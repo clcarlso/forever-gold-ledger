@@ -10,7 +10,7 @@ let h: DbHandle;
 let env: CommandEnv;
 let clock: Date;
 let n = 0;
-const inv = (name: string, options: Invocation["options"]): Invocation => ({ name, options, interactionId: `s-${++n}`, caller: { discordUserId: "seller", guildId: "guild-1" } });
+const inv = (name: string, options: Invocation["options"]): Invocation => ({ name, options, view: "full", interactionId: `s-${++n}`, caller: { discordUserId: "seller", guildId: "guild-1" } });
 
 beforeAll(async () => {
   h = await openMigratedDb("pglite://memory");

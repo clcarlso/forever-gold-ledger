@@ -21,7 +21,8 @@ export interface Embed {
 /** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
 export type Control =
   | { kind: "select"; id: string; placeholder: string; options: { label: string; value: string; description?: string; selected?: boolean; emoji?: string }[] }
-  | { kind: "button"; id: string; label: string; style: "primary" | "secondary" | "success" | "danger"; emoji?: string };
+  /** A button with an empty or missing label shows only its emoji (picture-first replies). */
+  | { kind: "button"; id: string; label?: string; style: "primary" | "secondary" | "success" | "danger"; emoji?: string };
 
 /** A pop-up form. Selects inside a modal need Discord's label component (discord.js 14.23+). */
 export interface ModalSpec {
@@ -139,7 +140,7 @@ export function renderText(reply: Reply): string {
     if (e.footer) out.push(`[${e.footer}]`);
   }
   for (const row of reply.controls ?? []) {
-    out.push(row.map((c) => (c.kind === "select" ? `[menu: ${c.placeholder}] ${c.options.map((o) => o.label).join(" | ")}` : `[${c.emoji ? `${c.emoji} ` : ""}${c.label}]`)).join(" "));
+    out.push(row.map((c) => (c.kind === "select" ? `[menu: ${c.placeholder}] ${c.options.map((o) => o.label).join(" | ")}` : `[${[c.emoji, c.label].filter(Boolean).join(" ")}]`)).join(" "));
   }
   for (const l of reply.links ?? []) out.push(`${l.label}: ${l.url}`);
   out.push(reply.ephemeral ? "(only visible to you)" : "(visible to the channel)");

@@ -40,6 +40,7 @@ describe("per-user auction house and the settings panel", () => {
     name,
     subcommand: sub,
     options,
+    view: "full",
     interactionId: `int-${++seq}`,
     caller: caller(user),
   });

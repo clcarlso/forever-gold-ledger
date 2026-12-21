@@ -83,7 +83,7 @@ describe("price card", () => {
     const form = formFor(cid("pq", 2840, 5));
     expect(form?.fields[0]).toMatchObject({ id: "quantity", value: "5" });
     const r = await interact(env, ev(form!.id, { fields: { quantity: "55" } }));
-    expect(renderText(r)).toContain("**77s 66c** total");
+    expect(renderText(r)).toContain("55 for **77s 66c**");
     const buyId = ids(r).find((i) => i.startsWith("fgl:b:"))!;
     const buyForm = formFor(buyId)!;
     expect(buyForm.fields.map((i) => (i.kind === "text" ? i.value : undefined))).toEqual(["55", "1s 42c", undefined]);
@@ -111,7 +111,7 @@ describe("deals and portfolio", () => {
 
   it("changes the deals budget through a form", async () => {
     const r = await interact(env, ev(cid("dBF"), { fields: { budget: "1g" } }));
-    expect(renderText(r)).toMatch(/from \*\*1g\*\* to spend/);
+    expect(renderText(r)).toMatch(/from \*\*1g\*\*/);
     expect(ids(r)).toContain(cid("dr", 10_000));
   });
 
@@ -192,20 +192,26 @@ describe("share to channel", () => {
     expect(r.controls).toBeUndefined();
     expect(r.links).toBeUndefined();
     expect(r.embeds[0]?.title).toMatch(/5 × Copper Bar/);
-    expect(r.embeds[0]?.footer).toMatch(/^📣 Shared by Clicker · Item 2840/);
+    expect(r.embeds[0]?.footer).toMatch(/^📣 Shared by Clicker/);
+    // The picture card goes with the copy.
+    expect(r.files?.map((f) => f.name)).toEqual(["price.png"]);
+    expect(r.embeds[0]?.image).toBe("price.png");
   });
 
   it("shared deals leave out the player's budget and reserve", async () => {
     const mine = await interact(env, ev(cid("dBF"), { fields: { budget: "1g" } }));
-    expect(text(mine)).toMatch(/kept in reserve/);
+    expect(text(mine)).toMatch(/from \*\*1g\*\*/);
     const shared = await interact(env, ev(cid("sh", "d", 10_000)));
     expect(shared.ephemeral).toBe(false);
-    expect(text(shared)).not.toMatch(/to spend|kept in reserve|fits within/);
-    expect(shared.embeds[0]?.fields?.length).toBe(mine.embeds[0]?.fields?.length);
-    // Prices only: no quantities, totals or gold profit.
+    expect(text(shared)).not.toMatch(/to spend|kept in reserve|fits within|from \*\*/);
+    // Prices only: no quantities, totals or gold profit (the card drops them too, see card.test.ts).
     expect(shared.embeds[0]?.title).toMatch(/^💰 \d+ deals?$/);
-    expect(text(shared)).not.toMatch(/Buy \*\*\d|total\)|est\. profit|📈 \*\*[+-]/);
-    expect(text(shared)).toMatch(/🛒 Buy at ≤ \*\*/);
+    expect(shared.files?.map((f) => f.name)).toEqual(["deals.png"]);
+
+    // The full text view (📋) still has every number, and its shared copy still hides the budget.
+    const full = await execute(env, { name: "deals", options: { budget: "1g" }, view: "full", share: "safe", interactionId: "full-share", caller });
+    expect(renderText(full)).not.toMatch(/Buy \*\*\d|total\)|est\. profit|📈 \*\*[+-]/);
+    expect(renderText(full)).toMatch(/🛒 Buy at ≤ \*\*/);
   });
 
   it("portfolio asks first, and hides gold unless the player picks Show everything", async () => {
@@ -219,13 +225,14 @@ describe("share to channel", () => {
 
     const hidden = await as(cid("sh", "o", "h"));
     expect(hidden.ephemeral).toBe(false);
-    expect(text(hidden)).toContain("Copper Bar");
+    expect(text(hidden)).toContain("Gold amounts are hidden");
     expect(text(hidden)).not.toMatch(/\d+[gsc]\b/); // no gold, silver or copper amounts anywhere
-    expect(text(hidden)).not.toMatch(/Cash/);
+    expect(text(hidden)).not.toMatch(/[Cc]ash/);
+    expect(hidden.files?.map((f) => f.name)).toEqual(["portfolio.png"]);
 
     const full = await as(cid("sh", "o", "f"));
     expect(full.ephemeral).toBe(false);
-    expect(text(full)).toMatch(/💵 Cash/);
+    expect(text(full)).toMatch(/cash \*\*/);
     expect(full.controls).toBeUndefined();
   });
 

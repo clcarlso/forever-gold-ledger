@@ -55,13 +55,18 @@ export type Action =
    */
   | "sh"
   /** Ask what to share from the portfolio: shO */
-  | "shO";
+  | "shO"
+  /**
+   * Swap a picture card for the full text view (every number and source):
+   * v:p:<itemId>:<qty> (price), v:d[:<budgetCopper>] (deals), v:o (portfolio).
+   */
+  | "v";
 
 export function cid(action: Action, ...args: (string | number | undefined)[]): string {
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "v"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -96,6 +101,7 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "dBF":
     case "po":
     case "h":
+    case "v":
       return "update";
     default:
       return "new";

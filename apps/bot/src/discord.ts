@@ -132,7 +132,10 @@ function controlRow(row: Control[]): ActionRowBuilder<ButtonBuilder | StringSele
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     ...row.slice(0, 5).flatMap((c) => {
       if (c.kind !== "button") return [];
-      const b = new ButtonBuilder().setCustomId(c.id).setLabel(c.label.slice(0, 80)).setStyle(BUTTON_STYLE[c.style]);
+      const b = new ButtonBuilder().setCustomId(c.id).setStyle(BUTTON_STYLE[c.style]);
+      // Icon-only buttons have no label; Discord needs a label or an emoji.
+      if (c.label) b.setLabel(c.label.slice(0, 80));
+      else if (!c.emoji) b.setLabel("•");
       if (c.emoji) b.setEmoji(c.emoji);
       return [b];
     }),
