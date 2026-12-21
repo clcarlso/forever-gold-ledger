@@ -1,4 +1,4 @@
-import { CARD, CARD_W, TONE_COLOR, change, chipRow, coinText, fit, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, type Tone } from "./card";
+import { CARD, CARD_W, type ChipItem, TONE_COLOR, change, chipRow, coinText, fit, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, type Tone } from "./card";
 
 /**
  * The image cards at the top of /price, /deals and /portfolio. Each takes
@@ -69,7 +69,7 @@ export function priceCardSvg(d: PriceCardData): string {
   }
 
   // Chips: sales, listed, 7-day change, and the total when buying several.
-  const chips: Parameters<typeof chipRow>[3] = [];
+  const chips: ChipItem[] = [];
   if (d.quantity > 1 && d.total !== null) chips.push({ caption: `total ${d.quantity}`, moneyCopper: d.total });
   chips.push({ caption: "sold / day", value: d.soldPerDay === null ? "…" : perDay(d.soldPerDay) });
   if (d.listed !== null) chips.push({ caption: "listed", value: compact(d.listed) });
@@ -105,6 +105,8 @@ export interface DealsCardData {
   rows: DealCardRow[];
   /** Total estimated profit; null in shared copies. */
   total: number | null;
+  /** Most to spend on one deal; null in shared copies. */
+  perDeal?: number | null;
   footer: string;
 }
 
@@ -112,7 +114,9 @@ const ROW_H = 112;
 
 export function dealsCardSvg(d: DealsCardData): string {
   const body: string[] = [];
-  body.push(text(L, 64, `${d.rows.length} deal${d.rows.length === 1 ? "" : "s"}`, { size: 36, bold: true }));
+  const one = d.perDeal !== undefined && d.perDeal !== null;
+  body.push(text(L, one ? 54 : 64, `${d.rows.length} deal${d.rows.length === 1 ? "" : "s"}`, { size: 36, bold: true }));
+  if (one) body.push(line(L, 84, 20, span("up to ", { fill: CARD.muted }) + moneySpans(d.perDeal!, 20, { numberFill: CARD.muted }) + span(" each", { fill: CARD.muted })));
   if (d.total !== null) {
     body.push(text(R, 34, "est. profit", { size: 18, fill: CARD.muted, anchor: "end" }));
     body.push(money(R, 70, d.total, { size: 36, bold: true, sign: true, numberFill: CARD.green, anchor: "end" }));
@@ -190,7 +194,7 @@ export function portfolioCardSvg(d: PortfolioCardData): string {
   }
   const signedPct = (bps: number | null) => (bps === null ? "—" : `${bps > 0 ? "+" : ""}${Math.round(bps / 100).toLocaleString("en-US")}%`);
   const pctFill = (bps: number | null) => (bps === null || Math.round(bps / 100) === 0 ? CARD.muted : bps > 0 ? CARD.green : CARD.red);
-  const chips: Parameters<typeof chipRow>[3] = hidden
+  const chips: ChipItem[] = hidden
     ? [
         { caption: "return on sales", value: signedPct(d.realizedBps), valueFill: pctFill(d.realizedBps) },
         { caption: "holdings if sold", value: signedPct(d.unrealizedBps), valueFill: pctFill(d.unrealizedBps) },
@@ -198,8 +202,8 @@ export function portfolioCardSvg(d: PortfolioCardData): string {
     : [
         { caption: "cash", moneyCopper: d.cash ?? 0 },
         { caption: "in items", moneyCopper: d.inItems ?? 0 },
-        { caption: "profit made", value: `${d.realized! > 0 ? "+" : ""}${coinText(d.realized ?? 0)}`, valueFill: pctFill(d.realized) },
-        { caption: "if sold", value: coinText(d.unrealized ?? 0, true), valueFill: pctFill(d.unrealized) },
+        { caption: "profit made", moneyCopper: d.realized ?? 0, sign: true, valueFill: pctFill(d.realized) },
+        { caption: "if sold", moneyCopper: d.unrealized ?? 0, sign: true, valueFill: pctFill(d.unrealized) },
       ];
   body.push(chipRow(L, y, R - L, chips));
   y += 78 + 18;

@@ -627,13 +627,16 @@ async function priceCard(
     footer: d.footer,
   });
   const { files, ...image } = await cardImage(PRICE_CARD, svg);
-  const line = dots(`${TONE_DOT[verdict.tone]} ${verdict.label}`, d.lowest !== null && `lowest **${g(d.lowest)}**`, d.qty > 1 && d.total !== null && `${d.qty} for **${gs(d.total)}**`);
+  // The card has it all; the line keeps the exact prices (the card rounds) for typing into the game.
+  const what = `${TONE_DOT[verdict.tone]} ${d.qty > 1 ? `${d.qty} × ` : ""}${d.item.name}`;
+  const line = d.lowest === null ? `${what}: ${verdict.label.toLowerCase()}` : d.qty > 1 && d.total !== null ? `${what}: from **${g(d.lowest)}**, **${g(d.total)}** total` : `${what}: **${g(d.lowest)}** each`;
   const id = d.item.id;
   return {
     ephemeral: true,
     embeds: [
       {
-        title: d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name,
+        // No title: the card shows the name. Without the image the title comes back.
+        title: image.image ? "" : d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name,
         description: [line, ...d.warnings, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
         color: COLORS[verdict.tone === "good" ? "ok" : verdict.tone === "bad" ? "error" : verdict.tone === "watch" ? "warn" : "info"],
         ...image,
@@ -911,6 +914,7 @@ async function dealsCard(
   const icons = await iconImages(env.icons, deals.map((x) => x.itemId), CARD_ICON_WAIT_MS, env.fetchIcon);
   const svg = dealsCardSvg({
     total: d.share ? null : d.total,
+    perDeal: d.share ? null : d.perDeal,
     footer: d.footer,
     rows: deals.map((x) => ({
       name: x.itemName,
@@ -926,18 +930,14 @@ async function dealsCard(
     })),
   });
   const { files, ...image } = await cardImage(DEALS_CARD, svg);
-  const line = d.result.actionable
-    ? d.share
-      ? "🟢 buy now · 🟡 worth a look · 🔴 risky"
-      : `Up to **${gs(d.perDeal)}** each from **${gs(d.budget)}** · 🟢 buy now · 🟡 worth a look · 🔴 risky`
-    : `⚠️ ${d.result.explanation}`;
+  const line = d.result.actionable ? "🟢 buy now · 🟡 worth a look · 🔴 risky" : `⚠️ ${d.result.explanation}`;
   // Without the image, the deals still have to be readable: one short line each.
   const fallback = image.image ? [] : deals.map((x, i) => `${i + 1}. **${x.itemName}**: buy ≤ ${g(x.maxUnitPrice)}, list ${g(x.targetUnitPrice)}${d.share ? "" : `, ${signed(x.expectedProfit)}`}`);
   return withDashboard(env, {
     ephemeral: true,
     embeds: [
       {
-        title: d.share ? `💰 ${deals.length} deal${deals.length === 1 ? "" : "s"}` : `💰 ${deals.length} deal${deals.length === 1 ? "" : "s"} · ${signed(d.total)}`,
+        title: image.image ? "" : d.share ? `💰 ${deals.length} deal${deals.length === 1 ? "" : "s"}` : `💰 ${deals.length} deal${deals.length === 1 ? "" : "s"} · ${signed(d.total)}`,
         description: [line, ...fallback, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
         color: d.result.actionable ? COLORS.ok : COLORS.warn,
         ...image,
@@ -1367,13 +1367,13 @@ async function portfolioCard(env: CommandEnv, view: Awaited<ReturnType<typeof ge
   const credits = creditsField(view.credits)?.value;
   const line = hide
     ? "Gold amounts are hidden."
-    : dots(`Worth **${gs(p.projected.netLiquidationValue)}** if sold now`, `cash **${gs(p.cash)}**`);
+    : dots(`💵 Cash **${g(p.cash)}**`, `worth **${gs(p.projected.netLiquidationValue)}**`);
   const fallback = image.image ? [] : top.map((x) => `**${x.quantity}** ${x.name}${!hide && x.projectedValue !== null ? ` · ≈ ${gs(x.projectedValue)}` : ""}`);
   return withDashboard(env, {
     ephemeral: true,
     embeds: [
       {
-        title: "📒 Portfolio",
+        title: image.image ? "" : "📒 Portfolio",
         description: [view.reconciliation.ok || hide ? "" : `⚠️ ${warning}`, line, ...fallback, credits && `-# ${credits}`].filter(Boolean).join("\n"),
         color: view.reconciliation.ok ? COLORS.info : COLORS.error,
         ...image,

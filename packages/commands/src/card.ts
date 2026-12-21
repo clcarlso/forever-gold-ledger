@@ -149,30 +149,40 @@ export function iconTile(x: number, y: number, size: number, dataUri: string | n
   return out.join("");
 }
 
-/** A small labelled number: caption above, value below, on a raised pill. Returns the svg and its width. */
-export function chip(x: number, y: number, caption: string, value: string, o: { width?: number; valueFill?: string; moneyCopper?: number } = {}): { svg: string; width: number } {
-  const valueText = o.moneyCopper !== undefined ? coinText(o.moneyCopper) : value;
-  const width = o.width ?? Math.max(textWidth(caption, 18) , textWidth(valueText, 28, true)) + 32;
+export interface ChipItem {
+  caption: string;
+  value?: string;
+  /** Money drawn as coins instead of `value`. */
+  moneyCopper?: number;
+  /** With moneyCopper: "+" on gains. */
+  sign?: boolean;
+  valueFill?: string;
+}
+
+/** A small labelled number: caption above, value below, on a raised pill. The value shrinks to fit. */
+export function chip(x: number, y: number, it: ChipItem, width?: number): { svg: string; width: number } {
+  const valueText = it.moneyCopper !== undefined ? coinText(it.moneyCopper, it.sign) : (it.value ?? "");
+  const w = width ?? Math.max(textWidth(it.caption, 17), textWidth(valueText, 28, true)) + 32;
+  const room = w - 30;
+  let size = 28;
+  while (size > 18 && textWidth(valueText, size, true) > room) size -= 1;
   const h = 78;
-  const out = [`<rect x="${f(x)}" y="${f(y)}" width="${f(width)}" height="${h}" rx="14" fill="${CARD.raised}"/>`];
-  out.push(text(x + 16, y + 28, caption.toUpperCase(), { size: 17, fill: CARD.muted }));
-  out.push(o.moneyCopper !== undefined ? money(x + 16, y + 62, o.moneyCopper, { size: 28, bold: true }) : text(x + 16, y + 62, value, { size: 28, bold: true, fill: o.valueFill ?? CARD.text }));
-  return { svg: out.join(""), width };
+  const out = [`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${h}" rx="14" fill="${CARD.raised}"/>`];
+  out.push(text(x + 16, y + 28, fit(it.caption.toUpperCase(), room, 17), { size: 17, fill: CARD.muted }));
+  out.push(
+    it.moneyCopper !== undefined
+      ? money(x + 16, y + 62, it.moneyCopper, { size, bold: true, sign: it.sign, numberFill: it.valueFill })
+      : text(x + 16, y + 62, fit(valueText, room, size, true), { size, bold: true, fill: it.valueFill ?? CARD.text }),
+  );
+  return { svg: out.join(""), width: w };
 }
 
 /** Lay chips out left to right with a gap; they shrink to share the width evenly. */
-export function chipRow(x: number, y: number, width: number, items: { caption: string; value?: string; moneyCopper?: number; valueFill?: string }[]): string {
+export function chipRow(x: number, y: number, width: number, items: ChipItem[]): string {
   if (!items.length) return "";
   const gap = 12;
   const w = (width - gap * (items.length - 1)) / items.length;
-  return items
-    .map((it, i) => {
-      const value = it.moneyCopper !== undefined ? coinText(it.moneyCopper) : (it.value ?? "");
-      const tooWide = textWidth(value, 28, true) > w - 28;
-      if (tooWide && it.moneyCopper === undefined) return chip(x + i * (w + gap), y, it.caption, fit(value, w - 28, 28, true), { width: w, valueFill: it.valueFill }).svg;
-      return chip(x + i * (w + gap), y, it.caption, value, { width: w, valueFill: it.valueFill, moneyCopper: it.moneyCopper }).svg;
-    })
-    .join("");
+  return items.map((it, i) => chip(x + i * (w + gap), y, it, w).svg).join("");
 }
 
 /**

@@ -97,7 +97,9 @@ export function invocationFromInteraction(i: ChatInputCommandInteraction): Invoc
 
 export function toDiscordReply(reply: Reply): InteractionEditReplyOptions {
   const embeds = reply.embeds.slice(0, 10).map((e) => {
-    const eb = new EmbedBuilder().setTitle(e.title.slice(0, 256));
+    const eb = new EmbedBuilder();
+    // Picture cards leave the title empty: the image already names the item.
+    if (e.title) eb.setTitle(e.title.slice(0, 256));
     if (e.description) eb.setDescription(e.description.slice(0, 4000));
     if (e.color !== undefined) eb.setColor(e.color);
     if (e.fields?.length) eb.addFields(e.fields.slice(0, 25).map((f) => ({ name: f.name.slice(0, 256), value: (f.value || "—").slice(0, 1024), inline: f.inline })));

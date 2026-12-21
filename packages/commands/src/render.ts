@@ -8,6 +8,7 @@ export interface EmbedField {
   inline?: boolean;
 }
 export interface Embed {
+  /** Empty for picture cards, whose image carries the name. */
   title: string;
   description?: string;
   fields?: EmbedField[];
@@ -133,7 +134,7 @@ export function renderText(reply: Reply): string {
   }
   if (reply.content) out.push(reply.content);
   for (const e of reply.embeds) {
-    out.push(`== ${e.title} ==`);
+    if (e.title) out.push(`== ${e.title} ==`);
     if (e.description) out.push(e.description);
     for (const f of e.fields ?? []) out.push(`-- ${f.name}\n${f.value}`);
     if (e.image) out.push(`[image: ${e.image}]`);
