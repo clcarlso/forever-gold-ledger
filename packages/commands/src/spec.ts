@@ -52,6 +52,13 @@ export const COMMANDS: CommandSpec[] = [
     defer: true,
   },
   {
+    name: "panel",
+    description: "Pin a picture panel with tap buttons in this channel (no typing needed)",
+    options: [{ name: "gold", description: "Show your gold on it? Everyone in the channel will see it (default: no)", type: "boolean" }],
+    ephemeral: true,
+    defer: true,
+  },
+  {
     name: "price",
     description: "Quantity-aware quote that walks the auction book",
     options: [item, { ...quantity, required: false, description: "Units to price (default 1)" }],

@@ -55,13 +55,19 @@ export type Action =
    */
   | "sh"
   /** Ask what to share from the portfolio: shO */
-  | "shO";
+  | "shO"
+  /** Pinned panel: open the price-check form (its answer is a new private message): pS */
+  | "pS"
+  /** Pinned panel price-check form submitted: pSF */
+  | "pSF"
+  /** Pinned panel: redraw it in place: pR:<panelId> */
+  | "pR";
 
 export function cid(action: Action, ...args: (string | number | undefined)[]): string {
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -81,6 +87,7 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "sh":
       return "share";
     case "s":
+    case "pS":
     case "pq":
     case "b":
     case "db":
@@ -96,6 +103,7 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "dBF":
     case "po":
     case "h":
+    case "pR":
       return "update";
     default:
       return "new";

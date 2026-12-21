@@ -21,6 +21,7 @@ export interface Embed {
 /** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
 export type Control =
   | { kind: "select"; id: string; placeholder: string; options: { label: string; value: string; description?: string; selected?: boolean; emoji?: string }[] }
+  /** An empty label makes an icon-only button (the emoji alone). */
   | { kind: "button"; id: string; label: string; style: "primary" | "secondary" | "success" | "danger"; emoji?: string };
 
 /** A pop-up form. Selects inside a modal need Discord's label component (discord.js 14.23+). */
@@ -44,6 +45,12 @@ export interface Reply {
   modal?: ModalSpec;
   /** Files sent with the reply (e.g. a price chart PNG an embed shows by name). */
   files?: { name: string; data: Buffer }[];
+  /**
+   * A second message for the whole channel, sent after this (private) one:
+   * /panel's picture panel. The bot records where it landed with setPanelMessage
+   * and deletes the channel's previous panel message.
+   */
+  post?: { reply: Reply; panelId: number; replacesMessageId: string | null };
 }
 
 export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };

@@ -11,6 +11,7 @@ import { EPHEMERAL, invocationFromInteraction, modalFields, toDiscordModal, toDi
 import { alertCheck, startAlertDelivery } from "./alerts";
 import { ingestInBot, ingestOne, startHourlyIngest } from "./ingest-schedule";
 import { log } from "./log";
+import { postPanel, startPanelRefresh } from "./panel";
 
 const { env, commandEnv, handle } = await createRuntime();
 if (!env.DISCORD_TOKEN) {
@@ -30,6 +31,7 @@ client.once(Events.ClientReady, (c) => {
   startCharacterSync();
   // Alert DMs are queued by the hourly check (here or in the worker) and sent from here.
   stopAlerts = startAlertDelivery(c, commandEnv);
+  stopPanels = startPanelRefresh(c, commandEnv);
   if (ingestInBot(env, commandEnv.market)) {
     log("info", "market ingest runs in the bot", { provider: commandEnv.market.adapter!.provider });
     stopIngest = startHourlyIngest(commandEnv.market, handle.db, alertCheck(commandEnv));
@@ -41,6 +43,7 @@ client.once(Events.ClientReady, (c) => {
 /** Hourly snapshot ingest, when this process owns it (PGlite; see ingest-schedule.ts). */
 let stopIngest: (() => void) | null = null;
 let stopAlerts: (() => void) | null = null;
+let stopPanels: (() => void) | null = null;
 
 /**
  * Batch providers (AHPrice) are refreshed here, inside the bot, because their
@@ -129,6 +132,11 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
     const payload = toDiscordReply(reply);
     if (interaction.deferred) await interaction.editReply(payload);
     else await interaction.reply({ embeds: payload.embeds, components: payload.components, files: payload.files, content: payload.content ?? undefined, flags: reply.ephemeral ? EPHEMERAL : undefined });
+    // /panel: the picture panel goes to the whole channel as a second message.
+    if (reply.post) {
+      const note = await postPanel(commandEnv, interaction, reply.post);
+      if (note) await interaction.editReply(toDiscordReply({ ...reply, post: undefined, content: note }));
+    }
     log("info", "command", { command: interaction.commandName, user: interaction.user.id, ms: Date.now() - started });
   } catch (err) {
     log("error", "interaction failed", { error: err instanceof Error ? err.message : String(err) });
@@ -146,6 +154,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     if (characterTimer) clearInterval(characterTimer);
     stopIngest?.();
     stopAlerts?.();
+    stopPanels?.();
     await client.destroy();
     await handle.close();
     process.exit(0);
