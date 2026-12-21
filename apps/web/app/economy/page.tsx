@@ -26,7 +26,7 @@ export default async function EconomyPage() {
   const health = r.health ? HEALTH_LABELS[r.health.band] : null;
 
   return (
-    <>
+    <div className="wow">
       <h2>Economy</h2>
       <p className="muted">
         The Forever Commodity Index follows {r.basketSize} everyday raw materials (ore, cloth, herbs, leather, enchanting dust, potions), like the S&amp;P 500 does for stocks.
@@ -48,7 +48,7 @@ export default async function EconomyPage() {
           <p className="muted">Daily level, 100 = first day.</p>
           <LineChart title="Forever Commodity Index" fractional format={(v) => String(v)} points={r.days.map((d) => ({ x: dayMs(d.day), y: d.index, label: `${dayLabel(d.day)}: ${d.index.toFixed(1)} (${move(d.changeBps)}) · ${d.items} items priced` }))} />
         </div>
-        <div>
+        <div className="health">
           <h2>Economy health</h2>
           <p className="muted">0-100: 80+ booming, 60+ healthy, 40+ mixed, 20+ weak, below that stressed.</p>
           <LineChart title="Economy health score" zero format={(v) => String(v)} points={r.days.filter((d) => d.health !== null).map((d) => ({ x: dayMs(d.day), y: d.health!, label: `${dayLabel(d.day)}: ${d.health}/100` }))} />
@@ -83,7 +83,7 @@ export default async function EconomyPage() {
             <thead><tr><th>Item</th><th>Weight</th><th>Price change</th><th>Push on index</th></tr></thead>
             <tbody>
               {r.drivers.slice(0, 10).map((d) => (
-                <tr key={d.id}><td><a href={`/items/${d.id}`}>{d.name}</a></td><td>{(d.weight * 100).toFixed(1)}%</td><td className={tone(d.changeBps)}>{move(d.changeBps)}</td><td>{d.contributionBps >= 0 ? "+" : "−"}{Math.abs(d.contributionBps / 100).toFixed(2)}%</td></tr>
+                <tr key={d.id}><td><a className="item" href={`/items/${d.id}`}>[{d.name}]</a></td><td>{(d.weight * 100).toFixed(1)}%</td><td className={tone(d.changeBps)}>{move(d.changeBps)}</td><td>{d.contributionBps >= 0 ? "+" : "−"}{Math.abs(d.contributionBps / 100).toFixed(2)}%</td></tr>
               ))}
             </tbody>
           </table></div>
@@ -92,6 +92,6 @@ export default async function EconomyPage() {
       <p className="muted">
         Basket {r.coveredItems} of {r.basketSize} items seen · {r.weighting === "traded" ? "weighted by gold traded (estimated sales)" : r.weighting === "listed" ? "weighted by gold listed" : "no weights yet"}, no item over 8% · each item&apos;s daily price is the median of its hourly lowest buyouts · {credit}
       </p>
-    </>
+    </div>
   );
 }

@@ -17,7 +17,7 @@ describe("economy chart", () => {
   it("draws the index with its 100 line and the health score with named bands", async () => {
     const svg = economySvg(report(20), { credit: "Data: Blizzard" })!;
     expect(svg).toContain("Forever Commodity Index");
-    expect(svg).toContain("Economy health");
+    expect(svg).toContain("Economy Health");
     expect(svg).toContain(">100<");
     for (const band of ["Booming", "Healthy", "Mixed", "Weak", "Stressed"]) expect(svg).toContain(`>${band}<`);
     expect(svg).toContain("Data: Blizzard");
