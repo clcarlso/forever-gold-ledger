@@ -26,6 +26,9 @@ export interface PageHeader {
   footer: string;
 }
 
+/** Height of the header on every page (cut off when pages sit on the /price board). */
+export const PAGE_HEADER_H = 140;
+
 /** Header shared by every page: icon, name, tab name, current price. Returns the y below it. */
 function header(body: string[], h: PageHeader, accent: string): number {
   body.push(iconTile(L, 30, 88, h.icon, h.name, accent));
@@ -36,7 +39,7 @@ function header(body: string[], h: PageHeader, accent: string): number {
     body.push(text(R, 62, "lowest now", { size: 26, fill: CARD.muted, anchor: "end" }));
     body.push(money(R, 112, h.price, { size: 48, bold: true, anchor: "end" }));
   }
-  return 140;
+  return PAGE_HEADER_H;
 }
 
 function pct(bps: number | null, sign = true): string {
@@ -465,3 +468,66 @@ function compact(n: number): string {
 }
 
 export { status };
+
+// ---------------------------------------------------------------------------
+// Order book ladder: the cheapest price levels as bars, walls in yellow.
+// ---------------------------------------------------------------------------
+
+export interface BookPanelData {
+  levels: { price: number; quantity: number; wall: boolean }[];
+  /** Units listed above the levels shown. */
+  more: number;
+  within5: number | null;
+  /** Your N units end at this price (null when nothing to buy). */
+  yourLast: number | null;
+  quantity: number;
+  sellsIn: string | null;
+  bestTimes: string | null;
+  footer?: string;
+}
+
+const BOOK_ROWS = 8;
+
+/** No header: the dashboard draws the section title. */
+export function bookPanelSvg(d: BookPanelData): string {
+  const body: string[] = [];
+  let y = 40;
+  const rows = d.levels.slice(0, BOOK_ROWS);
+  if (!rows.length) {
+    body.push(text(W / 2, y + 120, "Nothing listed right now", { size: 34, fill: CARD.muted, anchor: "middle" }));
+    y += 200;
+  } else {
+    const maxQ = Math.max(...rows.map((r) => r.quantity), 1);
+    const priceW = 230;
+    const barX = L + priceW + 20;
+    const barW = R - barX - 190;
+    const rowH = 54;
+    let yoursDone = false;
+    for (const r of rows) {
+      const mine = d.yourLast !== null && !yoursDone && r.price <= d.yourLast;
+      if (d.yourLast !== null && r.price >= d.yourLast) yoursDone = true;
+      const color = r.wall ? CARD.yellow : mine ? CARD.blue : CARD.green;
+      body.push(money(L, y + 36, r.price, { size: 34, bold: true }));
+      body.push(`<rect x="${barX}" y="${y + 10}" width="${barW}" height="34" rx="10" fill="${CARD.raised}"/>`);
+      body.push(`<rect x="${barX}" y="${y + 10}" width="${f(Math.max(12, (barW * r.quantity) / maxQ))}" height="34" rx="10" fill="${color}"${r.wall || mine ? "" : ` fill-opacity="0.75"`}/>`);
+      body.push(text(R, y + 38, `${compact(r.quantity)}${r.wall ? " wall" : ""}`, { size: 32, bold: true, fill: r.wall ? CARD.yellow : CARD.text, anchor: "end" }));
+      y += rowH;
+    }
+    y += 16;
+    const notes = [
+      d.more > 0 && `+${compact(d.more)} more above`,
+      d.within5 !== null && `${compact(d.within5)} within 5% of cheapest`,
+      d.yourLast !== null && `blue = your ${compact(d.quantity)}`,
+    ].filter(Boolean) as string[];
+    body.push(text(L, y + 26, notes.join("  ·  "), { size: 28, fill: CARD.muted }));
+    y += 50;
+  }
+  const chips: ChipItem[] = [];
+  if (d.sellsIn) chips.push({ caption: "yours sell in", value: d.sellsIn });
+  if (d.bestTimes) chips.push({ caption: "best times", value: d.bestTimes.replace(/^usually /i, "") });
+  if (chips.length) {
+    body.push(chipRow(L, y + 10, R - L, chips, S));
+    y += chipHeight(S) + 20;
+  }
+  return frame(y + 20, body, CARD.green, d.footer, W, FOOT);
+}
