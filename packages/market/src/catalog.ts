@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { alertRules, characters, inventoryPositions, items, listings, recipeMaterials, recipes, sourceSnapshots, transactions, watchlists, type Db } from "@fgl/db";
 import type { FixtureData } from "./fixture";
 import type { LiveMarket } from "./providers/live";
@@ -16,6 +16,9 @@ export interface CatalogItem {
   name: string;
   category: "trade-goods" | "consumable" | "gear" | "quest" | "other";
   stackSize: number;
+  /** Blizzard item class and subclass, when known (see groups.ts). */
+  itemClass?: number | null;
+  itemSubclass?: number | null;
 }
 
 export interface CatalogRecipe {
@@ -59,8 +62,9 @@ export function parseUmbralCatalogItems(body: unknown): CatalogItem[] {
     if (id === null || id <= 0 || !name) continue;
     const plain = !str(r.bkey) && !str(r.sfx);
     if (byId.has(id) && !plain) continue; // keep the plain row's name ("Thorium Poleaxe", not "... of the Bear")
-    const category = categoryOfClass(int(r.cls));
-    byId.set(id, { id, name, category, stackSize: category === "gear" ? 1 : 20 });
+    const itemClass = int(r.cls);
+    const category = categoryOfClass(itemClass);
+    byId.set(id, { id, name, category, stackSize: category === "gear" ? 1 : 20, itemClass, itemSubclass: int(r.sub) });
   }
   return [...byId.values()];
 }
@@ -111,18 +115,21 @@ export async function writeCatalog(db: Db, catalogItems: CatalogItem[], catalogR
   const known = new Set(catalogItems.map((i) => i.id));
   const missing = new Set<number>();
   for (const r of catalogRecipes) for (const id of [r.outputItemId, ...r.materials.map((m) => m.itemId)]) if (!known.has(id)) missing.add(id);
-  const all = [...catalogItems, ...[...missing].map((id) => ({ id, name: `Item ${id}`, category: "other" as const, stackSize: 20 }))];
+  const all: CatalogItem[] = [...catalogItems, ...[...missing].map((id) => ({ id, name: `Item ${id}`, category: "other" as const, stackSize: 20 }))];
   await db.transaction(async (tx) => {
     for (const part of chunks(all, 500)) {
       await tx
         .insert(items)
-        .values(part.map((i) => ({ id: i.id, name: i.name, category: i.category, stackSize: i.stackSize, isCommodity: i.stackSize > 1, vendorSellCopper: 0, vendorBuyCopper: null })))
+        .values(part.map((i) => ({ id: i.id, name: i.name, category: i.category, itemClass: i.itemClass ?? null, itemSubclass: i.itemSubclass ?? null, stackSize: i.stackSize, isCommodity: i.stackSize > 1, vendorSellCopper: 0, vendorBuyCopper: null })))
         .onConflictDoUpdate({
           target: items.id,
           // A placeholder never overwrites a real name already in the table.
           set: {
             name: sql`case when excluded.name like 'Item %' and ${items.name} not like 'Item %' then ${items.name} else excluded.name end`,
             category: sql`excluded.category`,
+            // A placeholder (no class) keeps a class already stored.
+            itemClass: sql`coalesce(excluded.item_class, ${items.itemClass})`,
+            itemSubclass: sql`case when excluded.item_class is null then ${items.itemSubclass} else excluded.item_subclass end`,
             stackSize: sql`excluded.stack_size`,
             isCommodity: sql`excluded.is_commodity`,
             vendorSellCopper: sql`0`,
@@ -156,7 +163,10 @@ export async function catalogLoaded(db: Db): Promise<boolean> {
   if (rows.length === 0) return false;
   // Catalogs loaded before quest items had their own category are loaded again once.
   const quest = await db.select({ id: items.id }).from(items).where(eq(items.category, "quest")).limit(1);
-  return quest.length > 0;
+  if (quest.length === 0) return false;
+  // ...and once more for catalogs loaded before item classes were kept (browsing by kind needs them).
+  const classed = await db.select({ id: items.id }).from(items).where(isNotNull(items.itemClass)).limit(1);
+  return classed.length > 0;
 }
 
 /** Download the catalog from Umbral Market (2 calls, plus /houses) and store it. */

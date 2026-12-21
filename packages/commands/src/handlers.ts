@@ -37,6 +37,7 @@ import {
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
 import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
+import { browse } from "./browse";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
@@ -1788,17 +1789,17 @@ function menu(): Reply {
     embeds: [
       {
         title: "🧭 Forever Gold Ledger",
-        description: "What do you want to do?\n🔎 **Search** an item's price · 💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 🏦 **Economy** for inflation and gold value · 📒 **Portfolio** and 📈 **Profit** for what you hold and made.",
+        description: "What do you want to do?\n🔎 **Search** an item's price · 🗂️ **Browse** a whole category (ores, bars, herbs) · 💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 🏦 **Economy** for inflation and gold value · 📒 **Portfolio** and 📈 **Profit** for what you hold and made.",
         color: COLORS.info,
       },
     ],
     controls: [
       [
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "primary" },
+        { kind: "button", id: cid("m", "browse"), label: "Browse", emoji: "🗂️", style: "primary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
         { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
         { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
-        { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },
       ],
       [
         { kind: "button", id: cid("m", "portfolio"), label: "Portfolio", emoji: "📒", style: "secondary" },
@@ -1807,7 +1808,10 @@ function menu(): Reply {
         { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
         { kind: "button", id: cid("h"), label: "Help", emoji: "❓", style: "secondary" },
       ],
-      [{ kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" }],
+      [
+        { kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" },
+        { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },
+      ],
     ],
   };
 }
@@ -2212,6 +2216,8 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
         return await price(env, inv, u);
       case "market":
         return await market(env, u);
+      case "browse":
+        return await browse(env, { category: str(inv, "category"), sort: str(inv, "sort"), page: int(inv, "page") }, u);
       case "timing":
         return await timing(env, inv, u);
       case "economy":

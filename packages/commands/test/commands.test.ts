@@ -45,7 +45,7 @@ const failed = (r: Reply) => r.embeds[0]?.title === "Couldn't do that";
 describe("command coverage", () => {
   it("defines every P0 command", () => {
     const names = COMMANDS.map((c) => c.name).sort();
-    expect(names).toEqual(["alerts", "backtest", "buy", "craft", "deals", "economy", "help", "invest", "list", "market", "menu", "panel", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "setup", "timing", "undo", "unlist", "watch"]);
+    expect(names).toEqual(["alerts", "backtest", "browse", "buy", "craft", "deals", "economy", "help", "invest", "list", "market", "menu", "panel", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "setup", "timing", "undo", "unlist", "watch"]);
     for (const c of COMMANDS) expect(c.ephemeral).toBe(true);
   });
 });

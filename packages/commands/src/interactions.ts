@@ -18,7 +18,7 @@ export interface ComponentEvent {
   caller: Caller;
 }
 
-const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "economy", "settings view", "watch list", "alerts view"]);
+const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "economy", "browse", "settings view", "watch list", "alerts view"]);
 
 const n = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
 const money = (copper: string | undefined) => (copper && Number(copper) > 0 ? formatMoney(Number(copper)) : undefined);
@@ -113,6 +113,10 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return (await refreshPanel(env, Number(args[0]))) ?? errorReply("This panel was replaced. Use the newest one, or post one with /panel.");
     case "pk":
       return run("price", { item: ev.values?.[0], quantity: n(args[0]) ?? 1 });
+    case "br":
+      return run("browse", { category: ev.values?.[0] ?? args[1], sort: args[0], page: ev.values?.[0] ? 1 : n(args[2]) ?? 1 });
+    case "bp":
+      return run("price", { item: ev.values?.[0], quantity: 1 });
     case "pr":
       return run("price", { item: args[0], quantity: n(args[1]) ?? 1 });
     case "tm":

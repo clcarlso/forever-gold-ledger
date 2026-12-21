@@ -6,11 +6,12 @@
 import { cid } from "./ids";
 import type { Control, Reply } from "./render";
 
-type Step = "search" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "menu";
+type Step = "search" | "browse" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "menu";
 
 // Icons only: the same emoji open the same views everywhere (🏠 menu, 💰 deals, 📒 portfolio…), and /help lists them.
 const BUTTON: Record<Step, Control> = {
   search: { kind: "button", id: cid("s"), emoji: "🔎", style: "secondary" },
+  browse: { kind: "button", id: cid("m", "browse"), emoji: "🗂️", style: "secondary" },
   deals: { kind: "button", id: cid("m", "deals"), emoji: "💰", style: "secondary" },
   crafts: { kind: "button", id: cid("m", "craft", "opportunities"), emoji: "🔨", style: "secondary" },
   plan: { kind: "button", id: cid("m", "invest"), emoji: "🧭", style: "secondary" },
@@ -25,10 +26,11 @@ const BUTTON: Record<Step, Control> = {
 /** Where each command naturally leads, most useful first. Menu is always last. */
 const NEXT: Record<string, Step[]> = {
   ping: ["market", "deals"],
-  market: ["economy", "deals", "search"],
+  market: ["economy", "browse", "deals"],
   economy: ["market", "deals", "plan"],
-  price: ["search", "deals", "portfolio"],
-  search: ["deals", "portfolio"],
+  browse: ["search", "deals"],
+  price: ["search", "browse", "deals"],
+  search: ["browse", "deals", "portfolio"],
   deals: ["plan", "crafts", "portfolio"],
   "craft opportunities": ["deals", "plan", "portfolio"],
   "craft record": ["portfolio", "crafts"],

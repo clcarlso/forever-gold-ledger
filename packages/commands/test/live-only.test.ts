@@ -102,6 +102,7 @@ describe("live sources only (MARKET_PROVIDER=none)", () => {
     expect(await catalogLoaded(h.db)).toBe(true);
     expect((await getItem(h.db, 2840))?.vendorSellCopper).toBe(0); // sample vendor prices cleared
     expect((await getItem(h.db, 3857))?.name).toBe("Item 3857"); // reagent never seen on the AH
+    expect(await getItem(h.db, 2589)).toMatchObject({ itemClass: 7, itemSubclass: 5 }); // kept for /browse
     const found = await searchItems(h.db, "militant", 25);
     expect(found.map((i) => i.id)).toContain(15211);
   });
