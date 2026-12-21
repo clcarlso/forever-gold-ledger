@@ -64,7 +64,12 @@ export function withWelcome(reply: Reply, firstRun: boolean): Reply {
     color: COLORS.info,
   };
   const start: Control = { kind: "button", id: SETUP_START, label: "Start setup", emoji: "🚀", style: "success" };
-  return { ...reply, embeds: [...reply.embeds.slice(0, 9), welcome], controls: [...(reply.controls ?? []).slice(0, 3), [start]] };
+  const rows = (reply.controls ?? []).map((r) => [...r]);
+  const last = rows[rows.length - 1];
+  // Beside the reply's own last buttons when they leave room, else in a row of its own.
+  if (rows.length >= 4 && last && last.length < 5 && !last.some((c) => c.kind === "select")) last.push(start);
+  else rows.splice(3, rows.length, [start]);
+  return { ...reply, embeds: [...reply.embeds.slice(0, 9), welcome], controls: rows };
 }
 
 /** /setup: the first step. */
@@ -202,7 +207,7 @@ function doneCard(u: UserCtx, p: Progress, notice?: string): Reply {
     controls: [
       [
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
-        { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
         { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
       ],
     ],

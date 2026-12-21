@@ -3,7 +3,8 @@ import { cid, execute, interact, renderText, responseMode, type CommandEnv, type
 import { openMigratedDb, type DbHandle } from "@fgl/db";
 import { Ledger } from "@fgl/ledger";
 import { browseCardSvg, usualCell } from "../src/browse-card";
-import { FixtureAdapter, ITEM_GROUPS, MarketService, groupOf, seedFromFixture } from "@fgl/market";
+import { boardCardSvg, boardMood } from "../src/board-card";
+import { FixtureAdapter, ITEM_GROUPS, MarketService, groupOf, marketOverview, seedFromFixture } from "@fgl/market";
 
 const clock = new Date("2026-12-20T06:23:00Z");
 let h: DbHandle;
@@ -59,15 +60,52 @@ describe("item groups", () => {
 });
 
 describe("/browse", () => {
-  it("without a category shows the category picker", async () => {
+  it("without a category shows the market board: one picture, every category one tap away", async () => {
     const r = await run();
-    expect(r.embeds[0]!.title).toContain("Browse by category");
+    expect(r.embeds[0]!.image).toBe("market.png");
+    expect(r.files![0]!.data.subarray(1, 4).toString()).toBe("PNG");
     const select = r.controls!.flat().find((c) => c.kind === "select");
-    expect(select && select.kind === "select" && select.options.map((o) => o.value)).toContain("ore");
+    expect(select && select.kind === "select" && select.options.map((o) => o.value)).toEqual(ITEM_GROUPS.map((gr) => gr.key));
+    expect(select && select.kind === "select" && select.options.find((o) => o.value === "ore")?.description).toMatch(/^\d+ up/);
+    expect(ids(r)).toEqual(expect.arrayContaining([cid("br", "price", "ore", 1), cid("br", "price", "herb", 1), cid("br", "deal", "all", 1), cid("s"), cid("hm", "more")]));
+    expect(r.controls!.length).toBeLessThanOrEqual(4);
+    for (const row of r.controls!) expect(row.length).toBeLessThanOrEqual(5);
+  });
+
+  it("the board picture has a tile per category with counts and how prices sit against usual", () => {
+    const svg = boardCardSvg({
+      title: "Auction house now",
+      subtitle: "40 items up · 3 cheap",
+      footer: "Normal Horde US",
+      tiles: [
+        { label: "Ores", icon: null, listed: 12, below: 2, vsUsualBps: -800 },
+        { label: "Bars", icon: null, listed: 9, below: 0, vsUsualBps: 1200 },
+        { label: "Bags", icon: null, listed: 0, below: 0, vsUsualBps: null },
+      ],
+    });
+    for (const s of ["Ores", "12 up", "2 cheap", "8% under usual", "12% over usual", "none listed"]) expect(svg).toContain(s);
+    expect(boardMood(200).label).toBe("usual prices");
+  });
+
+  it("summarizes every category from the latest snapshot", async () => {
+    const ctx = await env.market.context(clock);
+    const o = await marketOverview(h.db, ctx);
+    expect(o.groups.map((x) => x.group)).toEqual(ITEM_GROUPS.map((gr) => gr.key));
+    const ore = o.groups.find((x) => x.group === "ore")!;
+    expect(ore.listed).toBe(4);
+    expect(ore.top).not.toBeNull();
+    expect(o.listed).toBe(o.groups.reduce((s, x) => s + x.listed, 0));
+  });
+
+  it("Cheap now lists every category, furthest under usual first", async () => {
+    const r = await run({ category: "all" });
+    expect(r.files?.[0]?.name).toBe("browse.png");
+    expect(picks(r).length).toBeGreaterThan(0);
+    expect(r.controls!.flat().some((c) => c.kind === "select" && c.id.startsWith("fgl:br:"))).toBe(false);
   });
 
   const picks = (r: Reply) => {
-    const sel = r.controls!.flat().find((c) => c.kind === "select" && c.id === cid("bp"));
+    const sel = r.controls!.flat().find((c) => c.kind === "select" && c.id.startsWith("fgl:bp"));
     return sel && sel.kind === "select" ? sel.options.map((o) => o.label) : [];
   };
 
@@ -85,35 +123,49 @@ describe("/browse", () => {
     expect(picks(r)).toEqual(["Copper Bar", "Iron Bar", "Bronze Bar", "Tin Bar", "Silver Bar"]);
   });
 
-  it("table has a column each for item, price, listed and vs usual", () => {
+  it("table has a column each for item, price now, usual price, listed and vs usual", () => {
     const svg = browseCardSvg({
       title: "Ores",
       subtitle: "2 on the AH",
       corner: "Cheapest first",
       footer: "Normal Horde US",
       rows: [
-        { name: "Copper Ore", icon: null, price: 153, quantity: 4345, vsUsualBps: 0 },
-        { name: "Truesilver Ore", icon: null, price: 22_75, quantity: 1734, vsUsualBps: -1600 },
+        { name: "Copper Ore", icon: null, price: 153, quantity: 4345, usual: 150, vsUsualBps: 0 },
+        { name: "Truesilver Ore", icon: null, price: 22_75, quantity: 1734, usual: null, vsUsualBps: -1600 },
       ],
     });
-    for (const s of ["ITEM", "PRICE EACH", "LISTED", "VS USUAL", "Copper Ore", "4,345", "usual", "16% under"]) expect(svg).toContain(s);
+    for (const s of ["ITEM", "PRICE NOW", "USUAL", "LISTED", "VS USUAL", "Copper Ore", "4,345", "usual", "16% under"]) expect(svg).toContain(s);
     expect(svg.indexOf("Copper Ore")).toBeLessThan(svg.indexOf("Truesilver Ore"));
     expect(usualCell(1500)).toEqual({ label: "15% over", tone: "bad" });
     expect(usualCell(null).label).toBe("new");
   });
 
-  it("switches category from the menu, and opens an item's price card as a new message", async () => {
+  it("switches category from the menu, opens an item in place with a Back button, and goes back", async () => {
     expect(responseMode("br")).toBe("update");
-    expect(responseMode("bp")).toBe("new");
+    expect(responseMode("bp")).toBe("update");
+    expect(responseMode("hm")).toBe("update");
     const r = await interact(env, { customId: cid("br", "price"), values: ["stone"], interactionId: `c-${++seq}`, caller });
     expect(picks(r)).toContain("Rough Stone");
-    const p = await interact(env, { customId: cid("bp"), values: ["2770"], interactionId: `c-${++seq}`, caller });
+    expect(ids(r)).toContain(cid("hm", "b"));
+    const ore = await run({ category: "ore", sort: "supply" });
+    const sel = ore.controls!.flat().find((c) => c.kind === "select" && c.id.startsWith("fgl:bp"))!;
+    expect(sel.id).toBe(cid("bp", "supply", "ore", 1));
+    const p = await interact(env, { customId: sel.id, values: ["2770"], interactionId: `c-${++seq}`, caller });
     expect(renderText(p)).toContain("Copper Ore");
+    const back = p.controls!.flat().find((c) => c.kind === "button" && c.label === "Back to Ores");
+    expect(back?.id).toBe(cid("br", "supply", "ore", 1));
+    for (const row of p.controls!) expect(row.length).toBeLessThanOrEqual(5);
+    // Old lists' item menus (no arguments) still open the card.
+    const old = await interact(env, { customId: cid("bp"), values: ["2770"], interactionId: `c-${++seq}`, caller });
+    expect(renderText(old)).toContain("Copper Ore");
   });
 
-  it("is on the menu", async () => {
+  it("/menu and 🏠 Home open the board; 🧰 More has the rest", async () => {
     const r = await execute(env, { name: "menu", options: {}, interactionId: `m-${++seq}`, caller });
-    expect(ids(r)).toContain(cid("m", "browse"));
-    for (const row of r.controls!) expect(row.length).toBeLessThanOrEqual(5);
+    expect(r.embeds[0]!.image).toBe("market.png");
+    const home = await interact(env, { customId: cid("hm"), interactionId: `c-${++seq}`, caller });
+    expect(home.embeds[0]!.image).toBe("market.png");
+    const more = await interact(env, { customId: cid("hm", "more"), interactionId: `c-${++seq}`, caller });
+    expect(ids(more)).toEqual(expect.arrayContaining([cid("hm"), cid("m", "deals"), cid("m", "invest"), cid("m", "economy")]));
   });
 });

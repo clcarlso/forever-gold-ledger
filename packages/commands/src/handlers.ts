@@ -37,7 +37,7 @@ import {
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
 import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
-import { browse } from "./browse";
+import { browse, marketBoard } from "./browse";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
@@ -1422,7 +1422,7 @@ async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
     controls: [
       [
         { kind: "button", id: cid("m", "deals"), label: "Deals now", emoji: "💰", style: "success" },
-        { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
       ],
     ],
   };
@@ -1922,20 +1922,20 @@ export function portfolioShareChoice(): Reply {
   };
 }
 
+/** 🧰 More: everything that isn't on the market board. */
 function menu(): Reply {
   return {
     ephemeral: true,
     embeds: [
       {
-        title: "🧭 Forever Gold Ledger",
-        description: "What do you want to do?\n🔎 **Search** an item's price · 🗂️ **Browse** a whole category (ores, bars, herbs) · 💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 🏦 **Economy** for inflation and gold value · 📒 **Portfolio** and 📈 **Profit** for what you hold and made.",
+        title: "🧰 More",
+        description: "💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 📒 **Portfolio** and 📈 **Profit** for what you hold and made · 📊 **Market** and 🏦 **Economy** for the big picture.",
         color: COLORS.info,
       },
     ],
     controls: [
       [
-        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "primary" },
-        { kind: "button", id: cid("m", "browse"), label: "Browse", emoji: "🗂️", style: "primary" },
+        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "primary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
         { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
         { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
@@ -1949,6 +1949,7 @@ function menu(): Reply {
       ],
       [
         { kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" },
+        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
         { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },
       ],
     ],
@@ -2343,11 +2344,13 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
   if (!auth.ok) return errorReply(auth.reason);
   try {
     if (inv.name === "ping") return await ping(env);
-    if (inv.name === "menu") return menu();
+    if (inv.name === "menu" && inv.subcommand === "more") return menu();
     if (inv.name === "help") return typeof inv.options.command === "string" && inv.options.command ? helpCard(inv.options.command) : helpOverview();
     if (inv.name === "search" && !str(inv, "item")) return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
     if (inv.name === "setup") return await setupStart(env, u);
+    // The market board is the starting screen: /menu, 🏠 Home and /browse with no category all open it.
+    if (inv.name === "menu") return await marketBoard(env, u);
     if (inv.name === "panel") return await createPanel(env, u, inv.caller.channelId, inv.caller.guildId, bool(inv, "gold"));
     switch (inv.name) {
       case "price":

@@ -3,8 +3,9 @@ import { authorize, execute, portfolioShareChoice, type Caller, type Invocation,
 import { cid, parseCid, responseMode, type Action } from "./ids";
 import { helpCard, helpOverview } from "./help";
 import { refreshPanel } from "./panel";
+import { backToGroup } from "./browse";
 import { TAB_BY_CODE } from "./stock";
-import { COLORS, errorReply, type ModalSpec, type Reply } from "./render";
+import { COLORS, errorReply, type Control, type ModalSpec, type Reply } from "./render";
 
 /** A click, menu choice or form submission, independent of discord.js. */
 export interface ComponentEvent {
@@ -115,8 +116,12 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return run("price", { item: ev.values?.[0], quantity: n(args[0]) ?? 1 });
     case "br":
       return run("browse", { category: ev.values?.[0] ?? args[1], sort: args[0], page: ev.values?.[0] ? 1 : n(args[2]) ?? 1 });
-    case "bp":
-      return run("price", { item: ev.values?.[0], quantity: 1 });
+    case "bp": {
+      const card = await run("price", { item: ev.values?.[0], quantity: 1 });
+      return withBack(card, backToGroup(args[1], args[0], args[2]));
+    }
+    case "hm":
+      return run("menu", {}, args[0] === "more" ? "more" : undefined);
     case "pr":
       return run("price", { item: args[0], quantity: n(args[1]) ?? 1 });
     case "tm":
@@ -181,6 +186,22 @@ export function publicCopy(reply: Reply, sharedBy: string | undefined): Reply {
   const [first, ...rest] = reply.embeds;
   const embeds = first ? [{ ...first, footer: first.footer ? `${by} · ${first.footer}` : by }, ...rest] : [];
   return { ephemeral: false, content: reply.content, embeds, ...(reply.files?.length ? { files: reply.files } : {}) };
+}
+
+/**
+ * Put a Back button first in the reply's last row of buttons (a new row when
+ * that one is full and there is room; Discord shows five rows and one may be
+ * the dashboard link).
+ */
+export function withBack(reply: Reply, back: Control | null): Reply {
+  if (!back || reply.modal) return reply;
+  const rows = (reply.controls ?? []).map((r) => r.filter((c) => c.id !== back.id));
+  const last = rows[rows.length - 1];
+  if (last && last.length < 5 && !last.some((c) => c.kind === "select")) last.unshift(back);
+  else if (rows.length < 4) rows.push([back]);
+  else if (last && !last.some((c) => c.kind === "select")) last.splice(0, 1, back);
+  else rows[rows.length - 1] = [back];
+  return { ...reply, controls: rows };
 }
 
 /** Typed quantities arrive as text; anything that is not a whole number is passed on as-is so the command explains it. */

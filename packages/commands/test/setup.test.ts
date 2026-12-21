@@ -101,7 +101,7 @@ describe("setup walkthrough", () => {
     expect(out).toMatch(/Copper Bar ≤ 1s 20c/);
     expect(out).toMatch(/Iron Ore ≤ /);
     expect(out).toMatch(/Aria Stonefield, level 42/);
-    expect(ids(done)).toEqual(expect.arrayContaining(["fgl:m:deals", "fgl:m:menu"]));
+    expect(ids(done)).toEqual(expect.arrayContaining(["fgl:m:deals", "fgl:hm"]));
 
     // Tracked cash really changed, through the ledger (so /undo works).
     expect((await env.ledger.account((await env.ledger.getUserByDiscordId("walker"))!.id)).cashCopper).toBe(235_000);

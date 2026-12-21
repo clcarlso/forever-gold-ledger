@@ -43,7 +43,7 @@ describe("interaction ids", () => {
 describe("menu and search", () => {
   it("/menu shows buttons for every view and /search opens a form", async () => {
     const menu = await execute(env, { name: "menu", options: {}, interactionId: "m1", caller });
-    expect(ids(menu)).toEqual(expect.arrayContaining([cid("s"), cid("m", "deals"), cid("m", "portfolio"), cid("m", "craft", "opportunities")]));
+    expect(ids(menu)).toEqual(expect.arrayContaining([cid("s"), cid("m", "deals"), cid("hm", "more")]));
     const search = await execute(env, { name: "search", options: {}, interactionId: "s1", caller });
     expect(search.modal?.title).toBe("Find an item");
   });

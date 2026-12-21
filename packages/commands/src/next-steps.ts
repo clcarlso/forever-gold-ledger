@@ -6,12 +6,11 @@
 import { cid } from "./ids";
 import type { Control, Reply } from "./render";
 
-type Step = "search" | "browse" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "menu";
+type Step = "search" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "menu";
 
 // Icon plus a word: the same button opens the same view everywhere (🏠 Menu, 💰 Deals, 📒 Portfolio…).
 const BUTTON: Record<Step, Control> = {
   search: { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
-  browse: { kind: "button", id: cid("m", "browse"), label: "Browse", emoji: "🗂️", style: "secondary" },
   deals: { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "secondary" },
   crafts: { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
   plan: { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
@@ -20,17 +19,18 @@ const BUTTON: Record<Step, Control> = {
   market: { kind: "button", id: cid("m", "market"), label: "Market", emoji: "📊", style: "secondary" },
   economy: { kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" },
   settings: { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
-  menu: { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
+  // Home is the market board and replaces the message, like the Back buttons.
+  menu: { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
 };
 
 /** Where each command naturally leads, most useful first. Menu is always last. */
 const NEXT: Record<string, Step[]> = {
   ping: ["market", "deals"],
-  market: ["economy", "browse", "deals"],
+  market: ["economy", "deals"],
   economy: ["market", "deals", "plan"],
   browse: ["search", "deals"],
-  price: ["search", "browse", "deals"],
-  search: ["browse", "deals", "portfolio"],
+  price: ["search", "deals"],
+  search: ["deals", "portfolio"],
   deals: ["plan", "crafts", "portfolio"],
   "craft opportunities": ["deals", "plan", "portfolio"],
   "craft record": ["portfolio", "crafts"],
@@ -59,6 +59,7 @@ const MAX_ROWS = 4;
  * fill the last row of buttons.
  */
 export function withNextSteps(command: string, subcommand: string | undefined, reply: Reply): Reply {
+  // The board and the More menu carry their own buttons.
   if (reply.modal || command === "menu") return reply;
   const full = subcommand ? `${command} ${subcommand}` : command;
   const key = reply.embeds[0]?.title === "Couldn't do that" ? "error" : NEXT[full] ? full : command;

@@ -25,7 +25,7 @@ export interface HelpEntry {
 
 export const HELP: HelpEntry[] = [
   { key: "setup", emoji: "🚀", group: "Start", summary: "A 1-minute guided setup: house, character, gold and a watchlist.", example: "/setup", exampleMeans: "Walks you through setup, one step at a time.", tryIt: { id: cid("m", "setup"), label: "Start setup" } },
-  { key: "menu", emoji: "🧭", group: "Start", summary: "Buttons for everything, no typing.", example: "/menu", exampleMeans: "Opens the button menu.", tryIt: { id: cid("m", "menu"), label: "Open menu" } },
+  { key: "menu", emoji: "🏠", group: "Start", summary: "The whole auction house on one picture: tap a category, then an item. No typing.", example: "/menu", exampleMeans: "Opens the market board.", tryIt: { id: cid("m", "menu"), label: "Open the board" } },
   { key: "panel", emoji: "📌", group: "Start", summary: "Pins a picture panel in the channel: tap icons instead of typing.", example: "/panel", exampleMeans: "Posts and pins the panel here. Add gold:True to show your gold on it." },
   { key: "ping", emoji: "🏓", group: "Start", summary: "Is the bot up, and how fresh are prices?", example: "/ping", exampleMeans: "Shows bot health and data age.", tryIt: { id: cid("m", "ping"), label: "Ping" } },
   { key: "search", emoji: "🔎", group: "Prices", summary: "Type any part of a name, typos and all, and see the closest item's price.", example: "/search item:coper bar", exampleMeans: "Shows Copper Bar's price right away, with other close matches as buttons.", tryIt: { id: cid("s"), label: "Search" } },
@@ -98,7 +98,7 @@ export function helpOverview(): Reply {
     controls: [
       picker(),
       [
-        { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "primary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
       ],
