@@ -108,11 +108,12 @@ describe("reply cards", () => {
         bestTimes: "Usually cheapest 4–7 AM, priciest 7–10 PM",
       },
     });
-    for (const s of ["WHY", "Buy signal", "20% under the 30-day median.", "floor 76s", "ceiling 1g 4s", "Some 6%", "Wide 20%", "Busy", "~5h", "ORDER BOOK", "220 wall", "+930 more above", "22 within 5% of cheapest", "BEST TIMES", "cheapest 4–7 AM"]) expect(svg, s).toContain(s);
+    // The picture keeps the levels and chips; the why, signal, sell time and best times go in the text line (see the price reply test).
+    for (const s of ["floor 76s", "ceiling 1g 4s", "Wide 20%"]) expect(svg, s).toContain(s);
   });
 
   it("price card without history says when the line appears", () => {
-    expect(priceCardSvg({ ...PRICE, trend: [], normal: null, change7dBps: null })).toContain("Trend line appears after 2 hourly prices");
+    expect(priceCardSvg({ ...PRICE, trend: [], normal: null, change7dBps: null })).toContain("Trend line after 2 hourly prices");
   });
 
   const DEAL = { name: "Copper Ore", icon: null, tone: "good" as const, speed: "sells fast", buyAt: 54_00, listAt: 89_00, vendor: false, profit: 12_40_00, roiBps: 4200, quantity: 40 };
@@ -163,7 +164,7 @@ describe("picture-first replies", () => {
     };
   });
   afterAll(() => h.close());
-  const inv = (name: string, options: Invocation["options"], view?: "full"): Invocation => ({ name, options, view, interactionId: `card-${++seq}`, caller: { discordUserId: "card-player", guildId: null } });
+  const inv = (name: string, options: Invocation["options"], view?: Invocation["view"]): Invocation => ({ name, options, view, interactionId: `card-${++seq}`, caller: { discordUserId: "card-player", guildId: null } });
 
   it("/price, /deals and /portfolio lead with one image and one short line", async () => {
     await execute(env, inv("portfolio", {})); // first run adds a welcome card; get it out of the way
@@ -178,18 +179,35 @@ describe("picture-first replies", () => {
       expect(r.embeds[0]!.image).toBe(file);
       expect(r.embeds[0]!.fields ?? []).toHaveLength(0);
       // Short: a line or two, not a wall of fields.
-      expect(r.embeds[0]!.description!.split("\n").length, name).toBeLessThanOrEqual(3);
+      expect(r.embeds[0]!.description!.split("\n").length, name).toBeLessThanOrEqual(6);
       // A 📋 button opens the full text view.
       expect((r.controls ?? []).flat().some((c) => c.kind === "button" && c.emoji === "📋"), name).toBe(true);
     }
   });
 
-  it("buttons are icons, except the one that records a trade", async () => {
-    const r = await execute(env, inv("price", { item: "Copper Bar", quantity: 5 }));
-    const buttons = (r.controls ?? []).flat().filter((c) => c.kind === "button");
-    expect(buttons.filter((b) => b.label).map((b) => b.label)).toEqual(["Bought"]);
-    expect(buttons.every((b) => b.emoji)).toBe(true);
-    expect(renderText(r)).toContain("[🛒 Bought]");
+  it("every button has an icon and a word, so it says what it does", async () => {
+    for (const [name, options] of [["price", { item: "Copper Bar", quantity: 5 }], ["deals", {}], ["portfolio", {}]] as const) {
+      const r = await execute(env, inv(name, options));
+      const buttons = (r.controls ?? []).flat().filter((c) => c.kind === "button");
+      expect(buttons.length, name).toBeGreaterThan(0);
+      for (const b of buttons) {
+        expect(b.label, `${name} ${b.emoji}`).toBeTruthy();
+        expect(b.emoji, `${name} ${b.label}`).toBeTruthy();
+      }
+    }
+    const price = renderText(await execute(env, inv("price", { item: "Copper Bar", quantity: 5 })));
+    for (const s of ["[🖼️ Summary]", "[📈 Chart]", "[📊 Signals]", "[📚 Depth]", "[🧮 Plan]", "[🛒 Bought]", "[📋 Details]"]) expect(price).toContain(s);
+  });
+
+  it("no reply repeats a button id (Discord refuses the whole message)", async () => {
+    for (const [name, options] of [["price", { item: "Copper Bar", quantity: 5 }], ["deals", {}], ["portfolio", {}]] as const) {
+      for (const view of [undefined, "full", "chart", "signals", "depth", "plan"] as const) {
+        if (view && view !== "full" && name !== "price") continue;
+        const r = await execute(env, inv(name, options, view));
+        const ids = (r.controls ?? []).flat().map((c) => c.id);
+        expect(new Set(ids).size, `${name} ${view ?? "picture"}`).toBe(ids.length);
+      }
+    }
   });
 
   it("the full view still has every number and a button back to the picture", async () => {

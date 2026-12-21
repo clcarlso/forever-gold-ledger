@@ -51,7 +51,7 @@ describe("panel buttons", () => {
       if (c.kind !== "button") throw new Error("buttons only");
       const parsed = parseCid(c.id)!;
       expect(parsed, c.id).not.toBeNull();
-      expect(c.label).toBe("");
+      expect(c.label).toBeTruthy();
       expect(c.emoji).toBeTruthy();
       const mode = responseMode(parsed.action);
       if (parsed.action === "pR") expect(mode).toBe("update");

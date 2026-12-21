@@ -1,12 +1,19 @@
-import { wrap, CARD, CARD_W, type ChipItem, TONE_COLOR, change, chipRow, coinText, fit, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, type Tone } from "./card";
+import { CARD, TONE_COLOR, WIDE_W, change, chipHeight, chipRow, coinText, fit, fitSize, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, type ChipItem, type Tone } from "./card";
 
 /**
- * The image cards at the top of /price, /deals and /portfolio. Each takes
- * plain numbers (copper) and returns an SVG document; card.ts rasterizes it.
+ * The pictures at the top of /price, /deals and /portfolio. Wide (1200 px) and
+ * with big type: Discord shows a wide picture across the chat, while a tall one
+ * is shrunk to fit its height and becomes hard to read. Each takes plain numbers
+ * (copper) and returns an SVG document; card.ts rasterizes it.
  */
 
-const L = 32; // left margin
-const R = CARD_W - 32; // right edge
+const W = WIDE_W;
+const L = 44;
+const R = W - 44;
+/** Chips on wide cards are 1.6× the small ones. */
+const S = 1.6;
+const FOOT = 24;
+const f = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
 // ---------------------------------------------------------------------------
 // /price
@@ -32,7 +39,7 @@ export interface PriceCardData {
   soldPerDay: number | null;
   listed: number | null;
   footer: string;
-  /** The market read under the numbers. Each part is left out when there is no data for it. */
+  /** The market read. The picture draws the floor, ceiling, spread and rivals; the text under it says the rest. */
   read?: PriceRead;
 }
 
@@ -47,7 +54,7 @@ export interface PriceRead {
   swing: { label: string; tone: Tone; pct: number } | null;
   spread: { label: string; tone: Tone; gapBps: number } | null;
   competition: { label: string; tone: Tone; near: number } | null;
-  /** How long your units take to sell: "~3 hours". */
+  /** How long your units take to sell: "~3h". */
   sellsIn: string | null;
   /** The cheapest price levels. */
   book: { price: number; quantity: number; wall: boolean }[];
@@ -62,125 +69,46 @@ export interface PriceRead {
 export function priceCardSvg(d: PriceCardData): string {
   const tone = TONE_COLOR[d.verdict.tone];
   const body: string[] = [];
-  // Header: icon, name, verdict.
-  body.push(iconTile(L, 28, 96, d.icon, d.name, tone));
-  const nameX = L + 96 + 22;
+  const mid = 600;
+  // Left: icon, name, verdict, big price, normal price.
+  body.push(iconTile(L, 40, 120, d.icon, d.name, tone));
+  const nameX = L + 120 + 28;
   const title = d.quantity > 1 ? `${d.quantity.toLocaleString("en-US")} × ${d.name}` : d.name;
-  body.push(text(nameX, 68, fit(title, R - nameX, 34, true), { size: 34, bold: true }));
-  body.push(status(nameX, 110, d.verdict.label, d.verdict.tone, 26).svg);
+  const nameSize = fitSize(title, mid - nameX - 10, 46, 30, true);
+  body.push(text(nameX, 98, fit(title, mid - nameX - 10, nameSize, true), { size: nameSize, bold: true }));
+  body.push(status(nameX, 148, d.verdict.label, d.verdict.tone, 34).svg);
+  if (d.lowest !== null) body.push(line(L, 290, 96, moneySpans(d.lowest, 96, { bold: true }) + span("  each", { size: 34, fill: CARD.muted })));
+  else body.push(text(L, 280, "None listed", { size: 72, bold: true, fill: CARD.muted }));
+  if (d.normal !== null) body.push(line(L, 350, 36, span("normal ", { fill: CARD.muted }) + moneySpans(d.normal, 36, { bold: true })));
 
-  // Big price and the normal price on the right.
-  let y = 200;
-  if (d.lowest !== null) {
-    body.push(line(L, y, 60, moneySpans(d.lowest, 60, { bold: true }) + span("  each", { size: 24, fill: CARD.muted })));
-  } else {
-    body.push(text(L, y, "None listed", { size: 48, bold: true, fill: CARD.muted }));
-  }
-  if (d.normal !== null) {
-    body.push(text(R, y - 40, "normal", { size: 20, fill: CARD.muted, anchor: "end" }));
-    body.push(money(R, y - 4, d.normal, { size: 30, anchor: "end" }));
-  }
-
-  // Trend line.
-  y += 28;
+  // Right: the trend line with floor and ceiling.
+  const box = { x: mid + 20, y: 50, w: R - mid - 20, h: 270 };
   if (d.trend.length >= 2) {
     const levels = [
       ...(d.read?.floor != null ? [{ value: d.read.floor, color: CARD.green, label: `floor ${coinText(d.read.floor)}` }] : []),
       ...(d.read?.ceiling != null ? [{ value: d.read.ceiling, color: CARD.red, label: `ceiling ${coinText(d.read.ceiling)}` }] : []),
     ];
-    body.push(sparkline(d.trend, { x: L, y, w: R - L, h: 130 }, { color: CARD.blue, reference: d.normal, endColor: tone, levels }));
-    if (d.trendSpan) body.push(text(L, y + 156, `last ${d.trendSpan}`, { size: 18, fill: CARD.muted }));
-    y += 172;
+    body.push(sparkline(d.trend, box, { color: CARD.blue, reference: d.normal, endColor: tone, levels, s: 1.4 }));
+    if (d.trendSpan) body.push(text(R, box.y + box.h + 36, `last ${d.trendSpan}`, { size: 26, fill: CARD.muted, anchor: "end" }));
   } else {
-    body.push(`<rect x="${L}" y="${y}" width="${R - L}" height="64" rx="14" fill="${CARD.raised}"/>`);
-    body.push(text(CARD_W / 2, y + 41, "Trend line appears after 2 hourly prices", { size: 22, fill: CARD.muted, anchor: "middle" }));
-    y += 84;
+    body.push(`<rect x="${box.x}" y="${box.y + 60}" width="${box.w}" height="120" rx="20" fill="${CARD.raised}"/>`);
+    body.push(text(box.x + box.w / 2, box.y + 132, "Trend line after 2 hourly prices", { size: 28, fill: CARD.muted, anchor: "middle" }));
   }
 
-  // Chips: sales, listed, 7-day change, and the total when buying several.
+  // Bottom: up to five big numbers.
   const chips: ChipItem[] = [];
   if (d.quantity > 1 && d.total !== null) chips.push({ caption: `total ${d.quantity}`, moneyCopper: d.total });
-  chips.push({ caption: "sold / day", value: d.soldPerDay === null ? "…" : perDay(d.soldPerDay) });
+  chips.push({ caption: "sold / day", value: d.soldPerDay === null ? "counting" : perDay(d.soldPerDay) });
   if (d.listed !== null) chips.push({ caption: "listed", value: compact(d.listed) });
   if (d.change7dBps !== null) {
     const p = Math.round(Math.abs(d.change7dBps) / 100);
     chips.push({ caption: "7 days", value: p < 1 ? "▶ 0%" : `${d.change7dBps > 0 ? "▲" : "▼"} ${p}%`, valueFill: p < 1 ? CARD.muted : d.change7dBps > 0 ? CARD.red : CARD.green });
   }
-  body.push(chipRow(L, y, R - L, chips.slice(0, 4)));
-  y += 78;
-  if (d.read) y = marketRead(body, y, d.read);
-  return frame(y + 20, body, tone, d.footer);
-}
-
-/** Section caption: small caps with a rule after it. */
-function caption(body: string[], y: number, label: string, right?: string): void {
-  body.push(text(L, y, label, { size: 18, bold: true, fill: CARD.muted }));
-  const w = textWidth(label, 18, true) + 14;
-  const rw = right ? textWidth(right, 18) + 14 : 0;
-  body.push(`<line x1="${L + w}" x2="${R - rw}" y1="${y - 6}" y2="${y - 6}" stroke="${CARD.line}" stroke-width="2"/>`);
-  if (right) body.push(text(R, y, right, { size: 18, fill: CARD.muted, anchor: "end" }));
-}
-
-/** Why the verdict, the buy/sell signal, four market chips, the order book and the best times. */
-function marketRead(body: string[], y: number, r: PriceRead): number {
-  const why = [r.reason, r.signal?.reason].filter(Boolean);
-  if (why.length || r.signal) {
-    y += 46;
-    caption(body, y, "WHY");
-    if (r.signal) {
-      y += 40;
-      body.push(status(L, y, r.signal.label, r.signal.tone, 26).svg);
-    }
-    for (const sentence of why) {
-      for (const l of wrap(sentence!, R - L, 22, 3)) {
-        y += 32;
-        body.push(text(L, y, l, { size: 22, fill: CARD.text }));
-      }
-    }
-  }
-  const chips: ChipItem[] = [];
-  if (r.swing) chips.push({ caption: "swing / day", value: `${r.swing.label} ${r.swing.pct}%`, valueFill: TONE_COLOR[r.swing.tone] });
-  if (r.spread) chips.push({ caption: "spread", value: `${r.spread.label}`, valueFill: TONE_COLOR[r.spread.tone] });
-  if (r.competition) chips.push({ caption: "rivals", value: r.competition.label, valueFill: TONE_COLOR[r.competition.tone] });
-  if (r.sellsIn) chips.push({ caption: "sells in", value: r.sellsIn });
-  if (chips.length) {
-    y += 18;
-    body.push(chipRow(L, y, R - L, chips));
-    y += 78;
-  }
-  if (r.book.length) {
-    y += 46;
-    caption(body, y, "ORDER BOOK", r.within5 !== null ? `${r.within5.toLocaleString("en-US")} within 5% of cheapest` : undefined);
-    const max = Math.max(...r.book.map((l) => l.quantity));
-    const priceW = 150;
-    const qtyW = 130;
-    const barX = L + priceW + 12;
-    const barW = R - qtyW - barX;
-    y += 14;
-    r.book.forEach((l, i) => {
-      const top = y + i * 38;
-      const w = Math.max(6, (l.quantity / max) * barW);
-      const fill = l.wall ? CARD.yellow : i === 0 ? CARD.green : CARD.blue;
-      body.push(money(L + priceW, top + 25, l.price, { size: 22, bold: i === 0, anchor: "end" }));
-      body.push(`<rect x="${barX}" y="${top + 6}" width="${barW}" height="24" rx="6" fill="${CARD.raised}"/>`);
-      body.push(`<rect x="${barX}" y="${top + 6}" width="${w.toFixed(1)}" height="24" rx="6" fill="${fill}" fill-opacity="${l.wall ? 0.9 : 0.75}"/>`);
-      body.push(text(R, top + 25, `${l.quantity.toLocaleString("en-US")}${l.wall ? " wall" : ""}`, { size: 20, bold: l.wall, fill: l.wall ? CARD.yellow : CARD.text, anchor: "end" }));
-    });
-    y += r.book.length * 38;
-    if (r.bookMore > 0) {
-      y += 26;
-      body.push(text(L + priceW, y, `+${r.bookMore.toLocaleString("en-US")} more above`, { size: 18, fill: CARD.muted, anchor: "end" }));
-    }
-  }
-  if (r.bestTimes) {
-    y += 46;
-    caption(body, y, "BEST TIMES");
-    for (const l of wrap(r.bestTimes, R - L, 22, 2)) {
-      y += 32;
-      body.push(text(L, y, l, { size: 22 }));
-    }
-  }
-  return y;
+  if (d.read?.spread) chips.push({ caption: "spread", value: d.read.spread.label, valueFill: TONE_COLOR[d.read.spread.tone] });
+  if (d.read?.competition) chips.push({ caption: "rivals", value: d.read.competition.label, valueFill: TONE_COLOR[d.read.competition.tone] });
+  const y = 400;
+  body.push(chipRow(L, y, R - L, chips.slice(0, 5), S));
+  return frame(y + chipHeight(S) + 24, body, tone, d.footer, W, FOOT);
 }
 
 // ---------------------------------------------------------------------------
@@ -192,7 +120,7 @@ export interface DealCardRow {
   icon: string | null;
   /** Green buy now, yellow worth a look, red risky. */
   tone: Tone;
-  /** Short word under the profit: "sells fast", "1-2 days". */
+  /** Short word beside the profit: "sells fast", "1-2 days". */
   speed: string;
   buyAt: number;
   listAt: number;
@@ -214,41 +142,52 @@ export interface DealsCardData {
   footer: string;
 }
 
-const ROW_H = 112;
-const NOTE_H = 30;
+/** The picture holds four deals in a 2 × 2 grid so it stays wide; the menu under it has them all. */
+export const DEALS_ON_CARD = 4;
+const CELL_H = 222;
 
 export function dealsCardSvg(d: DealsCardData): string {
   const body: string[] = [];
-  const one = d.perDeal !== undefined && d.perDeal !== null;
-  body.push(text(L, one ? 54 : 64, `${d.rows.length} deal${d.rows.length === 1 ? "" : "s"}`, { size: 36, bold: true }));
-  if (one) body.push(line(L, 84, 20, span("up to ", { fill: CARD.muted }) + moneySpans(d.perDeal!, 20, { numberFill: CARD.muted }) + span(" each", { fill: CARD.muted })));
+  const rows = d.rows.slice(0, DEALS_ON_CARD);
+  const head = `${d.rows.length} deal${d.rows.length === 1 ? "" : "s"}`;
+  body.push(text(L, 80, head, { size: 56, bold: true }));
+  if (d.perDeal !== undefined && d.perDeal !== null) {
+    body.push(line(L + textWidth(head, 56, true) + 30, 78, 30, span("up to ", { fill: CARD.muted }) + moneySpans(d.perDeal, 30, { numberFill: CARD.muted }) + span(" each", { fill: CARD.muted })));
+  }
   if (d.total !== null) {
-    body.push(text(R, 34, "est. profit", { size: 18, fill: CARD.muted, anchor: "end" }));
-    body.push(money(R, 70, d.total, { size: 36, bold: true, sign: true, numberFill: CARD.green, anchor: "end" }));
+    body.push(text(R - textWidth(coinText(d.total, true), 60, true) - 24, 80, "est. profit", { size: 28, fill: CARD.muted, anchor: "end" }));
+    body.push(money(R, 82, d.total, { size: 60, bold: true, sign: true, numberFill: CARD.green, anchor: "end" }));
   }
-  let y = 96;
-  for (const r of d.rows) {
-    body.push(`<line x1="${L}" x2="${R}" y1="${y}" y2="${y}" stroke="${CARD.line}" stroke-width="2"/>`);
-    const top = y + 18;
-    body.push(iconTile(L, top, 76, r.icon, r.name, TONE_COLOR[r.tone]));
-    const x = L + 76 + 18;
-    const rightW = 190;
+  const top0 = 120;
+  const one = rows.length === 1;
+  const colW = one ? R - L : (R - L - 30) / 2;
+  rows.forEach((r, i) => {
+    const x0 = L + (one ? 0 : (i % 2) * (colW + 30));
+    const y0 = top0 + (one ? 0 : Math.floor(i / 2)) * (CELL_H + 16);
+    const c = TONE_COLOR[r.tone];
+    body.push(`<rect x="${x0}" y="${y0}" width="${f(colW)}" height="${CELL_H}" rx="22" fill="${CARD.raised}"/>`);
+    body.push(iconTile(x0 + 22, y0 + 22, 84, r.icon, r.name, c));
+    const x = x0 + 22 + 84 + 20;
+    const right = x0 + colW - 22;
     const nameText = r.quantity ? `${r.quantity.toLocaleString("en-US")} × ${r.name}` : r.name;
-    body.push(text(x, top + 32, fit(nameText, R - rightW - x - 8, 28, true), { size: 28, bold: true }));
+    const ns = fitSize(nameText, right - x, 34, 26, true);
+    body.push(text(x, y0 + 54, fit(nameText, right - x, ns, true), { size: ns, bold: true }));
+    // Profit (or return) big, with a dot and how fast it sells.
+    const py = y0 + 104;
+    if (r.profit !== null) body.push(money(x, py, r.profit, { size: 44, bold: true, sign: true, numberFill: CARD.green }));
+    else if (r.roiBps !== null) body.push(text(x, py, `+${Math.round(r.roiBps / 100).toLocaleString("en-US")}%`, { size: 44, bold: true, fill: CARD.green }));
+    body.push(statusDot(right - textWidth(r.speed, 28) - 20, py - 10, 10, r.tone));
+    body.push(text(right, py, r.speed, { size: 28, fill: CARD.muted, anchor: "end" }));
     // "buy ≤ 1g 2s → list 1g 80s"
-    const sub = 22;
     const muted = { fill: CARD.muted };
-    body.push(line(x, top + 68, sub, span("buy ≤ ", muted) + moneySpans(r.buyAt, sub, { bold: true }) + span(r.vendor ? "  → vendor " : "  → list ", muted) + moneySpans(r.listAt, sub, { bold: true })));
-    // Right: profit (or return) and a dot with how fast it sells.
-    if (r.profit !== null) body.push(money(R, top + 34, r.profit, { size: 32, bold: true, sign: true, numberFill: CARD.green, anchor: "end" }));
-    else if (r.roiBps !== null) body.push(text(R, top + 34, `+${Math.round(r.roiBps / 100).toLocaleString("en-US")}%`, { size: 32, bold: true, fill: CARD.green, anchor: "end" }));
-    const sw = textWidth(r.speed, 20);
-    body.push(statusDot(R - sw - 16, top + 61, 8, r.tone));
-    body.push(text(R, top + 68, r.speed, { size: 20, fill: CARD.muted, anchor: "end" }));
-    if (r.notes) body.push(text(x, top + 98, fit(r.notes, R - x, 20), { size: 20, fill: TONE_COLOR[r.tone] }));
-    y += ROW_H + (r.notes ? NOTE_H : 0);
-  }
-  return frame(y + 8, body, CARD.green, d.footer);
+    body.push(line(x0 + 22, y0 + 156, 30, span("buy ≤ ", muted) + moneySpans(r.buyAt, 30, { bold: true }) + span(r.vendor ? "  → vendor " : "  → list ", muted) + moneySpans(r.listAt, 30, { bold: true })));
+    if (r.notes) {
+      const size = fitSize(r.notes, colW - 44, 26, 21);
+      body.push(text(x0 + 22, y0 + 200, fit(r.notes, colW - 44, size), { size, fill: c }));
+    }
+  });
+  const nRows = one ? 1 : Math.ceil(rows.length / 2);
+  return frame(top0 + nRows * (CELL_H + 16) + 8, body, CARD.green, d.footer, W, FOOT);
 }
 
 // ---------------------------------------------------------------------------
@@ -285,18 +224,16 @@ export interface PortfolioCardData {
 export function portfolioCardSvg(d: PortfolioCardData): string {
   const body: string[] = [];
   const hidden = d.worth === null;
-  body.push(text(L, 60, "Portfolio", { size: 30, bold: true, fill: CARD.muted }));
-  let y = 60;
+  body.push(text(L, 66, "PORTFOLIO", { size: 30, bold: true, fill: CARD.muted }));
+  let y: number;
   if (!hidden) {
-    body.push(line(L, 130, 60, moneySpans(d.worth!, 60, { bold: true }) + span("  if sold now", { size: 22, fill: CARD.muted })));
-    y = 160;
-  } else {
-    y = 84;
-  }
+    body.push(line(L, 156, 84, moneySpans(d.worth!, 84, { bold: true }) + span("  if sold now", { size: 32, fill: CARD.muted })));
+    y = 186;
+  } else y = 90;
   if (d.warning) {
-    body.push(statusDot(L + 10, y + 12, 9, "bad"));
-    body.push(text(L + 28, y + 20, fit(d.warning, R - L - 30, 22), { size: 22, fill: CARD.red }));
-    y += 40;
+    body.push(statusDot(L + 12, y + 18, 11, "bad"));
+    body.push(text(L + 34, y + 28, fit(d.warning, R - L - 40, 30), { size: 30, fill: CARD.red }));
+    y += 50;
   }
   const signedPct = (bps: number | null) => (bps === null ? "—" : `${bps > 0 ? "+" : ""}${Math.round(bps / 100).toLocaleString("en-US")}%`);
   const pctFill = (bps: number | null) => (bps === null || Math.round(bps / 100) === 0 ? CARD.muted : bps > 0 ? CARD.green : CARD.red);
@@ -311,29 +248,35 @@ export function portfolioCardSvg(d: PortfolioCardData): string {
         { caption: "profit made", moneyCopper: d.realized ?? 0, sign: true, valueFill: pctFill(d.realized) },
         { caption: "if sold", moneyCopper: d.unrealized ?? 0, sign: true, valueFill: pctFill(d.unrealized) },
       ];
-  body.push(chipRow(L, y, R - L, chips));
-  y += 78 + 18;
+  body.push(chipRow(L, y, R - L, chips, S));
+  y += chipHeight(S) + 24;
   if (!d.rows.length) {
-    body.push(text(L, y + 34, "Nothing held yet. Record a buy to start.", { size: 24, fill: CARD.muted }));
-    y += 56;
+    body.push(text(L, y + 44, "Nothing held yet. Record a buy to start.", { size: 32, fill: CARD.muted }));
+    y += 70;
   }
-  for (const r of d.rows) {
-    body.push(`<line x1="${L}" x2="${R}" y1="${y}" y2="${y}" stroke="${CARD.line}" stroke-width="2"/>`);
-    const top = y + 12;
+  // Holdings in two columns.
+  const colW = (R - L - 30) / 2;
+  const cellH = 112;
+  d.rows.forEach((r, i) => {
+    const x0 = L + (i % 2) * (colW + 30);
+    const y0 = y + Math.floor(i / 2) * (cellH + 14);
     const tone: Tone = r.changeBps === null ? "neutral" : r.changeBps >= 0 ? "good" : "bad";
-    body.push(iconTile(L, top, 60, r.icon, r.name, TONE_COLOR[tone]));
-    const x = L + 60 + 16;
-    body.push(text(x, top + 26, fit(r.name, R - 200 - x, 26, true), { size: 26, bold: true }));
-    body.push(text(x, top + 54, hidden ? (r.listed ? "on the AH" : "held") : `${r.quantity.toLocaleString("en-US")} held${r.listed ? ` · ${r.listed.toLocaleString("en-US")} listed` : ""}`, { size: 20, fill: CARD.muted }));
-    if (!hidden && r.worth !== null) body.push(money(R, top + 28, r.worth, { size: 28, bold: true, anchor: "end" }));
-    if (r.changeBps !== null) body.push(change(R, top + 56, r.changeBps, { size: 20, anchor: "end" }));
-    y += 84;
-  }
+    body.push(`<rect x="${x0}" y="${y0}" width="${f(colW)}" height="${cellH}" rx="20" fill="${CARD.raised}"/>`);
+    body.push(iconTile(x0 + 18, y0 + 16, 80, r.icon, r.name, TONE_COLOR[tone]));
+    const x = x0 + 18 + 80 + 18;
+    const right = x0 + colW - 20;
+    const ns = fitSize(r.name, right - x - 160, 32, 24, true);
+    body.push(text(x, y0 + 50, fit(r.name, right - x - 160, ns, true), { size: ns, bold: true }));
+    body.push(text(x, y0 + 92, hidden ? (r.listed ? "on the AH" : "held") : `${r.quantity.toLocaleString("en-US")} held${r.listed ? ` · ${r.listed.toLocaleString("en-US")} listed` : ""}`, { size: 26, fill: CARD.muted }));
+    if (!hidden && r.worth !== null) body.push(money(right, y0 + 50, r.worth, { size: 32, bold: true, anchor: "end" }));
+    if (r.changeBps !== null) body.push(change(right, y0 + 92, r.changeBps, { size: 28, anchor: "end" }));
+  });
+  y += Math.ceil(d.rows.length / 2) * (cellH + 14);
   if (d.more > 0) {
-    body.push(text(L, y + 30, `+ ${d.more} more`, { size: 22, fill: CARD.muted }));
-    y += 40;
+    body.push(text(L, y + 34, `+ ${d.more} more`, { size: 28, fill: CARD.muted }));
+    y += 44;
   }
-  return frame(y + 10, body, CARD.blue, d.footer);
+  return frame(y + 10, body, CARD.blue, d.footer, W, FOOT);
 }
 
 /** "~0.4", "~12", "~1.2k" units per day. */
@@ -343,7 +286,7 @@ function perDay(n: number): string {
 }
 
 /** "340", "1.2k", "18k". */
-function compact(n: number): string {
+export function compact(n: number): string {
   if (n < 1000) return Math.round(n).toLocaleString("en-US");
   if (n < 10_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
   return `${Math.round(n / 1000).toLocaleString("en-US")}k`;

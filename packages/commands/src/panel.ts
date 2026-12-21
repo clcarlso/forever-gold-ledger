@@ -29,12 +29,12 @@ const MARKET_ITEMS = 60;
 /** How long the card waits for each item icon. */
 const PANEL_ICON_WAIT_MS = 1500;
 
-/** The buttons under the panel. All open private answers; none of them changes the panel. */
+/** The buttons under the panel, each an icon and a word. All open private answers; none of them changes the panel. */
 export function panelControls(panelId: number): Control[][] {
-  const b = (id: string, emoji: string, style: "primary" | "secondary" | "success" = "secondary"): Control => ({ kind: "button", id, emoji, label: "", style });
+  const b = (id: string, emoji: string, label: string, style: "primary" | "secondary" | "success" = "secondary"): Control => ({ kind: "button", id, emoji, label, style });
   return [
-    [b(cid("pS"), "🔍", "primary"), b(cid("m", "deals"), "💰", "success"), b(cid("m", "portfolio"), "📦"), b(cid("m", "craft", "opportunities"), "⚒️"), b(cid("m", "alerts", "view"), "🔔")],
-    [b(cid("m", "profit"), "📈"), b(cid("m", "invest"), "🧭"), b(cid("m", "settings", "view"), "⚙️"), b(cid("m", "help"), "❓"), b(cid("pR", panelId), "🔄")],
+    [b(cid("pS"), "🔍", "Price", "primary"), b(cid("m", "deals"), "💰", "Deals", "success"), b(cid("m", "portfolio"), "📦", "Portfolio"), b(cid("m", "craft", "opportunities"), "⚒️", "Crafts"), b(cid("m", "alerts", "view"), "🔔", "Alerts")],
+    [b(cid("m", "profit"), "📈", "Profit"), b(cid("m", "invest"), "🧭", "Plan"), b(cid("m", "settings", "view"), "⚙️", "Settings"), b(cid("m", "help"), "❓", "Help"), b(cid("pR", panelId), "🔄", "Refresh")],
   ];
 }
 

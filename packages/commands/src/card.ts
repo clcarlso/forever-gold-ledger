@@ -12,6 +12,8 @@ import { fonts, esc } from "./chart";
 
 /** Card width in pixels. Discord on a phone shows it at about 45%, so text is at least 24px here. */
 export const CARD_W = 720;
+/** Width of the wide (landscape) cards: Discord shows a wide picture much larger than a tall one. */
+export const WIDE_W = 1200;
 
 export const CARD = {
   surface: "#1e1f22",
@@ -47,6 +49,13 @@ export function fit(s: string, maxWidth: number, size: number, bold = false): st
   let out = s;
   while (out.length > 1 && textWidth(`${out}…`, size, bold) > maxWidth) out = out.slice(0, -1);
   return `${out.trimEnd()}…`;
+}
+
+/** The biggest font size from `size` down to `min` that fits `s` in `maxWidth`. */
+export function fitSize(s: string, maxWidth: number, size: number, min: number, bold = false): number {
+  let out = size;
+  while (out > min && textWidth(s, out, bold) > maxWidth) out -= 1;
+  return out;
 }
 
 export interface TextOpts {
@@ -160,29 +169,36 @@ export interface ChipItem {
 }
 
 /** A small labelled number: caption above, value below, on a raised pill. The value shrinks to fit. */
-export function chip(x: number, y: number, it: ChipItem, width?: number): { svg: string; width: number } {
+export function chip(x: number, y: number, it: ChipItem, width?: number, s = 1): { svg: string; width: number } {
   const valueText = it.moneyCopper !== undefined ? coinText(it.moneyCopper, it.sign) : (it.value ?? "");
-  const w = width ?? Math.max(textWidth(it.caption, 17), textWidth(valueText, 28, true)) + 32;
-  const room = w - 30;
-  let size = 28;
-  while (size > 18 && textWidth(valueText, size, true) > room) size -= 1;
-  const h = 78;
-  const out = [`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${h}" rx="14" fill="${CARD.raised}"/>`];
-  out.push(text(x + 16, y + 28, fit(it.caption.toUpperCase(), room, 17), { size: 17, fill: CARD.muted }));
+  const w = width ?? (Math.max(textWidth(it.caption, 17), textWidth(valueText, 28, true)) + 32) * s;
+  const pad = 16 * s;
+  const room = w - pad * 2;
+  let size = 28 * s;
+  while (size > 18 * s && textWidth(valueText, size, true) > room) size -= 1;
+  const h = chipHeight(s);
+  const out = [`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${f(14 * s)}" fill="${CARD.raised}"/>`];
+  const caption = it.caption.toUpperCase();
+  let capSize = 17 * s;
+  while (capSize > 13 * s && textWidth(caption, capSize) > room) capSize -= 1;
+  out.push(text(x + pad, y + 28 * s, fit(caption, room, capSize), { size: capSize, fill: CARD.muted }));
   out.push(
     it.moneyCopper !== undefined
-      ? money(x + 16, y + 62, it.moneyCopper, { size, bold: true, sign: it.sign, numberFill: it.valueFill })
-      : text(x + 16, y + 62, fit(valueText, room, size, true), { size, bold: true, fill: it.valueFill ?? CARD.text }),
+      ? money(x + pad, y + 62 * s, it.moneyCopper, { size, bold: true, sign: it.sign, numberFill: it.valueFill })
+      : text(x + pad, y + 62 * s, fit(valueText, room, size, true), { size, bold: true, fill: it.valueFill ?? CARD.text }),
   );
   return { svg: out.join(""), width: w };
 }
 
+/** Height of a chip at scale `s`. */
+export const chipHeight = (s = 1) => 78 * s;
+
 /** Lay chips out left to right with a gap; they shrink to share the width evenly. */
-export function chipRow(x: number, y: number, width: number, items: ChipItem[]): string {
+export function chipRow(x: number, y: number, width: number, items: ChipItem[], s = 1): string {
   if (!items.length) return "";
-  const gap = 12;
+  const gap = 12 * s;
   const w = (width - gap * (items.length - 1)) / items.length;
-  return items.map((it, i) => chip(x + i * (w + gap), y, it, w).svg).join("");
+  return items.map((it, i) => chip(x + i * (w + gap), y, it, w, s).svg).join("");
 }
 
 /**
@@ -192,8 +208,9 @@ export function chipRow(x: number, y: number, width: number, items: ChipItem[]):
 export function sparkline(
   values: number[],
   box: { x: number; y: number; w: number; h: number },
-  o: { color?: string; reference?: number | null; endColor?: string; levels?: { value: number; color: string; label: string }[] } = {},
+  o: { color?: string; reference?: number | null; endColor?: string; levels?: { value: number; color: string; label: string }[]; s?: number } = {},
 ): string {
+  const s = o.s ?? 1;
   const vals = values.filter((v) => Number.isFinite(v));
   if (vals.length < 2) return "";
   const color = o.color ?? CARD.blue;
@@ -219,12 +236,12 @@ export function sparkline(
   for (const l of levels) {
     const ly = py(l.value);
     out.push(`<line x1="${f(box.x)}" x2="${f(box.x + box.w)}" y1="${f(ly)}" y2="${f(ly)}" stroke="${l.color}" stroke-width="2.5" stroke-dasharray="2 6" stroke-linecap="round"/>`);
-    const above = ly - box.y > 26;
-    out.push(text(box.x + 8, above ? ly - 8 : ly + 24, l.label, { size: 18, bold: true, fill: l.color }));
+    const above = ly - box.y > 26 * s;
+    out.push(text(box.x + 8 * s, above ? ly - 8 * s : ly + 24 * s, l.label, { size: 18 * s, bold: true, fill: l.color }));
   }
-  out.push(`<path d="M${pts.join("L")}" fill="none" stroke="${color}" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>`);
+  out.push(`<path d="M${pts.join("L")}" fill="none" stroke="${color}" stroke-width="${f(4 * s)}" stroke-linejoin="round" stroke-linecap="round"/>`);
   const last = vals[vals.length - 1]!;
-  out.push(`<circle cx="${f(px(vals.length - 1))}" cy="${f(py(last))}" r="8" fill="${o.endColor ?? color}" stroke="${CARD.surface}" stroke-width="3"/>`);
+  out.push(`<circle cx="${f(px(vals.length - 1))}" cy="${f(py(last))}" r="${f(8 * s)}" fill="${o.endColor ?? color}" stroke="${CARD.surface}" stroke-width="${f(3 * s)}"/>`);
   return out.join("");
 }
 
@@ -239,25 +256,26 @@ export function change(x: number, y: number, bps: number, o: { size?: number; go
 }
 
 /** The whole card: a rounded dark surface with a colored strip on the left. */
-export function frame(height: number, body: string[], accent: string = CARD.blue, footer?: string): string {
-  const h = Math.ceil(height + (footer ? 34 : 0));
+export function frame(height: number, body: string[], accent: string = CARD.blue, footer?: string, width: number = CARD_W, footerSize = 17): string {
+  const h = Math.ceil(height + (footer ? footerSize * 2 : 0));
   const out = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${CARD_W}" height="${h}" viewBox="0 0 ${CARD_W} ${h}" font-family="DejaVu Sans">`,
-    `<rect width="${CARD_W}" height="${h}" rx="22" fill="${CARD.surface}"/>`,
-    `<rect x="0" y="0" width="10" height="${h}" rx="5" fill="${accent}"/>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="0 0 ${width} ${h}" font-family="DejaVu Sans">`,
+    `<rect width="${width}" height="${h}" rx="${Math.round(width / 33)}" fill="${CARD.surface}"/>`,
+    `<rect x="0" y="0" width="${Math.round(width / 72)}" height="${h}" rx="5" fill="${accent}"/>`,
     ...body,
   ];
-  if (footer) out.push(text(CARD_W - 24, h - 16, fit(footer, CARD_W - 60, 17), { size: 17, fill: CARD.muted, anchor: "end" }));
+  if (footer) out.push(text(width - footerSize * 1.4, h - footerSize, fit(footer, width - 60, footerSize), { size: footerSize, fill: CARD.muted, anchor: "end" }));
   out.push("</svg>");
   return out.join("");
 }
 
 /** Rasterize a card. Null when the renderer is unavailable (the reply's short text line still works). */
-export async function renderCardPng(svg: string, width = CARD_W): Promise<Buffer | null> {
+export async function renderCardPng(svg: string, width?: number): Promise<Buffer | null> {
   try {
     const { Resvg } = await import("@resvg/resvg-js");
-    // Twice the size so it stays sharp when Discord scales it up on a big screen.
-    const r = new Resvg(svg, { font: { loadSystemFonts: false, fontFiles: fonts(), defaultFontFamily: "DejaVu Sans" }, fitTo: { mode: "width", value: width * 2 } });
+    // Small cards render at twice their size so they stay sharp; wide ones (1200+) already are.
+    const w = width ?? Number(/width="(\d+)"/.exec(svg)?.[1] ?? CARD_W);
+    const r = new Resvg(svg, { font: { loadSystemFonts: false, fontFiles: fonts(), defaultFontFamily: "DejaVu Sans" }, fitTo: { mode: "width", value: w >= 1200 ? w : w * 2 } });
     return Buffer.from(r.render().asPng());
   } catch {
     return null;
@@ -375,9 +393,10 @@ export function wrap(s: string, maxWidth: number, size: number, maxLines = 3): s
 }
 
 /** A card with a title and a short message, for empty states ("No deals right now"). */
-export function messageCard(title: string, message: string, tone: Tone, footer?: string): string {
-  const body = [statusDot(48, 62, 13, tone), text(76, 72, fit(title, CARD_W - 110, 34, true), { size: 34, bold: true })];
-  const lines = wrap(message, CARD_W - 80, 24, 4);
-  lines.forEach((l, i) => body.push(text(36, 124 + i * 34, l, { size: 24, fill: CARD.muted })));
-  return frame(124 + lines.length * 34, body, TONE_COLOR[tone], footer);
+export function messageCard(title: string, message: string, tone: Tone, footer?: string, width = CARD_W): string {
+  const s = width / CARD_W;
+  const body = [statusDot(48 * s, 62 * s, 13 * s, tone), text(76 * s, 72 * s, fit(title, width - 110 * s, 34 * s, true), { size: 34 * s, bold: true })];
+  const lines = wrap(message, width - 80 * s, 24 * s, 4);
+  lines.forEach((l, i) => body.push(text(36 * s, (124 + i * 34) * s, l, { size: 24 * s, fill: CARD.muted })));
+  return frame((124 + lines.length * 34) * s, body, TONE_COLOR[tone], footer, width, 17 * s);
 }

@@ -14,12 +14,13 @@ const TAB_CODE: Record<StockTab, string> = { chart: "c", signals: "s", depth: "d
 export const TAB_BY_CODE: Record<string, StockTab> = { c: "chart", s: "signals", d: "depth", t: "plan" };
 const TAB_EMOJI: Record<StockTab, string> = { chart: "📈", signals: "📊", depth: "📚", plan: "🧮" };
 export const TAB_TITLE: Record<StockTab, string> = { chart: "Chart", signals: "Signals", depth: "Order book depth", plan: "Trade plan" };
+const TAB_BUTTON: Record<StockTab, string> = { chart: "Chart", signals: "Signals", depth: "Depth", plan: "Plan" };
 
 /** The tab row: 🖼️ summary, 📈 chart, 📊 signals, 📚 depth, 🧮 plan. The open one is highlighted. */
 export function tabRow(itemId: number, qty: number, open: StockTab | "summary"): Control[] {
   return [
-    { kind: "button", id: cid("pr", itemId, qty), emoji: "🖼️", style: open === "summary" ? "primary" : "secondary" },
-    ...STOCK_TABS.map((t): Control => ({ kind: "button", id: cid("it", TAB_CODE[t], itemId, qty), emoji: TAB_EMOJI[t], style: open === t ? "primary" : "secondary" })),
+    { kind: "button", id: cid("pr", itemId, qty), label: "Summary", emoji: "🖼️", style: open === "summary" ? "primary" : "secondary" },
+    ...STOCK_TABS.map((t): Control => ({ kind: "button", id: cid("it", TAB_CODE[t], itemId, qty), label: TAB_BUTTON[t], emoji: TAB_EMOJI[t], style: open === t ? "primary" : "secondary" })),
   ];
 }
 
