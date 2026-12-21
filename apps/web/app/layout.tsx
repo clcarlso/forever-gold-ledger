@@ -17,6 +17,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               <a href="/">Overview</a>
               <a href="/ledger">Ledger</a>
               <a href="/market">Prices</a>
+              <a href="/economy">Economy</a>
               <a href="/data">Import / export</a>
             </nav>
           )}

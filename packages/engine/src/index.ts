@@ -16,3 +16,4 @@ export * from "./depth";
 export * from "./sales";
 export * from "./tips";
 export * from "./indicators";
+export * from "./economy";
