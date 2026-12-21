@@ -62,7 +62,7 @@ All replies are ephemeral (only you see them); price, deals and portfolio replie
 | `/setup` | Guided first-run setup: auction house, character, gold, two watchlist items (one card per step, each skippable) |
 | `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
 | `/help [command]` | One example per command, a pick list for each command's card, and a Try it button that runs it (or opens the form for it) |
-| `/search` | Pop-up form: type an item name (and quantity), pick from the matches, see its price |
+| `/search [item] [quantity]` | Type any part of a name, typos and word order don't matter (`coper bar`, `bar copper`); shows the closest item's price at once, other close matches as buttons. With no item it opens a form |
 | `/ping` | Database, provider and data freshness |
 | `/price item quantity` | Walks the book for the exact quantity; says whether the price is cheap, normal or pricey against the last 30 days, with a trend chart; shows supply and data age, plus the order book (units per price, 🧱 walls), the spread between the cheapest listing and the typical price, and competition (listings near the cheapest, undercuts since the last scan) |
 | `/timing item` | Best hours and weekdays to buy and to list the item, in your time zone, with a chart (also the ⏰ Best times button on `/price`) |
@@ -100,7 +100,7 @@ Replies carry buttons so most things need no typing (the settings panel has its 
 - **First-run setup**: someone's very first command also shows a 👋 welcome card with 🚀 Start setup (also on `/menu` and as `/setup`). Four short steps: pick the house from a menu, link the character (form), type your gold (form, recorded like `/settings cash`, so `/undo` reverses it), and name up to two items to watch with the most you'd pay (blank = 10% under today's cheapest). Watched items are the same price alerts `/watch` uses. Run `pnpm bot:register` once so Discord learns `/setup`.
 - **Every reply** ends with a row of "what next" buttons (for example, after /sell: Profit, Portfolio, Deals, Menu). They are set in one place, `packages/commands/src/next-steps.ts`.
 - **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
-- **Several items match**: a pick list instead of an error.
+- **Several items match**: `/price` and `/search` show the closest one right away, with up to four other matches as one-tap buttons. Matching forgives typos, missing words and word order (`packages/market/src/search.ts`, `rankItems`).
 - **/deals**: "Bought one? Record it…" menu opens a purchase form prefilled from the deal; 🔄 Refresh; 💰 Change budget (form); 🧪 Track record (/backtest).
 - **/portfolio**: "Sold something?" and "Put something up?" menus open sale and listing forms; 🔄 Refresh; 📈 Profit.
 - **📣 Share** (price, deals, portfolio): posts a copy in the channel, without buttons, marked "Shared by" you. Your private reply stays as it is. Shared deals show prices and return % only (no budget, quantities, totals or gold profit). Portfolio asks first: 🙈 Hide gold (what you hold and returns in percent) or 💰 Show everything. If sharing fails, only you see why.

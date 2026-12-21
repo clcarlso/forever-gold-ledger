@@ -13,7 +13,9 @@ import {
   loadFixture,
   normalizeBlizzardAuctions,
   purgeExpiredSnapshots,
+  rankItems,
   resolveItem,
+  searchItems,
   seedFromFixture,
   type NormalizedSnapshot,
 } from "@fgl/market";
@@ -48,6 +50,14 @@ describe("item search (MKT-02)", () => {
     expect(r.kind).toBe("ambiguous");
     if (r.kind === "ambiguous") expect(r.options.map((o) => o.name)).toContain("Copper Bar");
     expect((await resolveItem(h.db, "nonexistent thing")).kind).toBe("not-found");
+  });
+  it("forgives typos, missing words and word order", async () => {
+    for (const q of ["coper bar", "copper br", "bar copper", "COPPER-BAR"]) {
+      expect((await rankItems(h.db, q))[0]?.item.name).toBe("Copper Bar");
+    }
+    expect((await rankItems(h.db, "Copper Bar"))[0]?.score).toBe(100);
+    expect(await rankItems(h.db, "zzzz qqqq")).toEqual([]);
+    expect((await searchItems(h.db, "coper", 5)).map((r) => r.name)).toContain("Copper Bar");
   });
   it("treats LIKE wildcards as plain text", async () => {
     expect((await resolveItem(h.db, "%")).kind).toBe("not-found");

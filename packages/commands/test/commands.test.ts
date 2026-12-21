@@ -104,7 +104,11 @@ describe("market commands", () => {
   });
 
   it("/price asks for a choice on ambiguous names", async () => {
-    expect(text(await execute(env, inv("price", { item: "bar" })))).toMatch(/items match "bar"[\s\S]*\[menu: Choose an item\] Bronze Bar/);
+    const bar = text(await execute(env, inv("price", { item: "bar" })));
+    expect(bar).toMatch(/Closest match for "bar"; others below/);
+    expect(bar).toMatch(/\[↪️ [A-Z][a-z]+ Bar\]/);
+    expect(text(await execute(env, inv("price", { item: "coper bar" })))).toMatch(/1 × Copper Bar ==\n_Closest match/);
+    expect(text(await execute(env, inv("search", { item: "bar copper", quantity: 3 })))).toMatch(/3 × Copper Bar/);
   });
 
   it("/deals, /craft opportunities and /invest give recommendations on fresh data", async () => {

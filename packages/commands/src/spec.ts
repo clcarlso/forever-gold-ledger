@@ -41,7 +41,16 @@ export const COMMANDS: CommandSpec[] = [
   { name: "ping", description: "Bot health and market data readiness", ephemeral: true, defer: false },
   { name: "setup", description: "Guided setup: auction house, character, gold and watchlist", ephemeral: true, defer: false },
   { name: "menu", description: "Buttons for everything: search, deals, crafts, plan, portfolio", ephemeral: true, defer: false },
-  { name: "search", description: "Find an item in a pop-up form and see its price", ephemeral: true, defer: false },
+  {
+    name: "search",
+    description: "Type any part of an item's name (typos are fine) and see its price",
+    options: [
+      { ...item, required: false, description: "Item name, part of it, or ID (typos are fine)" },
+      { ...quantity, required: false, description: "Units to price (default 1)" },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
   {
     name: "price",
     description: "Quantity-aware quote that walks the auction book",

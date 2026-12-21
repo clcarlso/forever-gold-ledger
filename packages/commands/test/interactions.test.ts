@@ -53,15 +53,15 @@ describe("menu and search", () => {
     expect(renderText(await interact(env, ev(cid("m", "buy"))))).toMatch(/older version/);
   });
 
-  it("a search with several matches offers a pick list, and picking shows the price", async () => {
-    const found = await interact(env, ev(cid("sF"), { fields: { query: "bar", quantity: "20" } }));
-    const select = found.controls?.[0]?.[0];
-    expect(select?.kind).toBe("select");
-    expect(select?.id).toBe(cid("pk", 20));
-    const picked = await interact(env, ev(cid("pk", 20), { values: ["2840"] }));
-    expect(renderText(picked)).toMatch(/20 × Copper Bar/);
-    expect(ids(picked)).toContain(cid("pr", 2840, 20));
-    expect(ids(picked)).toContain(cid("tm", 2840, 20));
+  it("a search answers with the closest item and offers the other matches as buttons", async () => {
+    const found = await interact(env, ev(cid("sF"), { fields: { query: "copper bar", quantity: "20" } }));
+    expect(renderText(found)).toMatch(/20 × Copper Bar/);
+    expect(ids(found)).toContain(cid("pr", 2840, 20));
+    expect(ids(found)).toContain(cid("tm", 2840, 20));
+    const vague = await interact(env, ev(cid("sF"), { fields: { query: "bar", quantity: "20" } }));
+    expect((vague.controls?.[0] ?? []).every((c) => c.kind === "button" && c.id.startsWith("fgl:pr:"))).toBe(true);
+    // Old pick lists in earlier messages still work.
+    expect(renderText(await interact(env, ev(cid("pk", 20), { values: ["2840"] })))).toMatch(/20 × Copper Bar/);
   });
 
   it("the Best times button opens the timing card, which links back to the price", async () => {

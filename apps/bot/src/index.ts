@@ -121,7 +121,9 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
     const spec = findCommand(interaction.commandName);
     const ephemeral = spec?.ephemeral ?? true;
     const started = Date.now();
-    if (spec?.defer) await interaction.deferReply({ flags: ephemeral ? EPHEMERAL : undefined });
+    // /search with nothing typed opens a form, which must be the first answer; with an item it works like /price.
+    const opensForm = interaction.commandName === "search" && !interaction.options.getString("item");
+    if (spec?.defer && !opensForm) await interaction.deferReply({ flags: ephemeral ? EPHEMERAL : undefined });
     const reply = await execute(commandEnv, invocationFromInteraction(interaction));
     if (reply.modal && !interaction.deferred) return await interaction.showModal(toDiscordModal(reply.modal));
     const payload = toDiscordReply(reply);
