@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ComponentType } from "discord.js";
-import { EMBED_TOTAL_MAX, fitEmbeds, toDiscordModal, toDiscordReply } from "../src/discord";
+import { EMBED_TOTAL_MAX, fitEmbeds, noPreviews, toDiscordModal, toDiscordReply } from "../src/discord";
 
 describe("settings panel in Discord", () => {
   it("builds a valid select row and button row", () => {
@@ -77,4 +77,13 @@ describe("replies Discord would refuse", () => {
     expect(payload.content).toBe("");
   });
 
+
+  it("keeps credit links clickable but stops them unfurling into preview cards", () => {
+    expect(noPreviews("-# Data by [Umbral Market](https://umbralmarket.com/forever) · [AHledger](<https://ahledger.com/x>)")).toBe(
+      "-# Data by [Umbral Market](<https://umbralmarket.com/forever>) · [AHledger](<https://ahledger.com/x>)",
+    );
+    expect(noPreviews("see https://ahprice.com/a and <https://b.c>")).toBe("see <https://ahprice.com/a> and <https://b.c>");
+    const payload = toDiscordReply({ ephemeral: true, embeds: [{ title: "", description: "-# [AHPrice](https://ahprice.com)", image: "price.png" }], files: [png] });
+    expect(payload.content).toBe("-# [AHPrice](<https://ahprice.com>)");
+  });
 });
