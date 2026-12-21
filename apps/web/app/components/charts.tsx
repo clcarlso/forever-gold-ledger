@@ -17,7 +17,7 @@ export interface XY {
 }
 
 /** 3 to 5 round tick values covering [lo, hi]. */
-export function niceTicks(lo: number, hi: number, count = 4): number[] {
+export function niceTicks(lo: number, hi: number, count = 4, fractional = false): number[] {
   if (lo === hi) {
     const pad = Math.max(1, Math.abs(lo) * 0.1);
     lo -= pad;
@@ -27,8 +27,10 @@ export function niceTicks(lo: number, hi: number, count = 4): number[] {
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag);
   const out: number[] = [];
-  for (let v = Math.floor(lo / step) * step; v <= hi + step * 0.001; v += step) out.push(Math.round(v));
-  if (out[out.length - 1]! < hi) out.push(out[out.length - 1]! + Math.round(step));
+  // Copper ticks stay whole; fractional charts (index points) keep steps like 2.5.
+  const snap = (v: number) => (fractional ? Number(v.toFixed(6)) : Math.round(v));
+  for (let v = Math.floor(lo / step) * step; v <= hi + step * 0.001; v += step) out.push(snap(v));
+  if (out[out.length - 1]! < hi) out.push(snap(out[out.length - 1]! + step));
   return out;
 }
 
@@ -40,6 +42,7 @@ export function LineChart({
   format = g,
   xLabel = (ms) => shortDate(ms),
   zero = false,
+  fractional = false,
 }: {
   points: XY[];
   title: string;
@@ -47,10 +50,12 @@ export function LineChart({
   xLabel?: (ms: number) => string;
   /** Include 0 on the y axis (for balances; prices zoom to their range). */
   zero?: boolean;
+  /** Allow fractional tick steps (index levels), not only whole copper. */
+  fractional?: boolean;
 }) {
   if (points.length < 2) return <p className="muted chart-empty">Not enough data for a chart yet.</p>;
   const ys = points.map((p) => p.y);
-  const ticks = niceTicks(zero ? Math.min(0, ...ys) : Math.min(...ys), zero ? Math.max(0, ...ys) : Math.max(...ys));
+  const ticks = niceTicks(zero ? Math.min(0, ...ys) : Math.min(...ys), zero ? Math.max(0, ...ys) : Math.max(...ys), 4, fractional);
   const yLo = ticks[0]!;
   const yHi = ticks[ticks.length - 1]!;
   const x0 = points[0]!.x;

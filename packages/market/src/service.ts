@@ -5,8 +5,11 @@ import {
   assessFreshness,
   DEFAULT_STALE_AFTER_MS,
   quoteBuy,
+  economyReport,
+  FCI_BASKET,
   summarizeSales,
   viewItemMarket,
+  type EconomyReport,
   type BookLevel,
   type Freshness,
   type BacktestSeries,
@@ -18,7 +21,7 @@ import {
   type SalesSummary,
 } from "@fgl/engine";
 import { FixtureAdapter } from "./fixture";
-import { getSalesPoints } from "./sales";
+import { getSalesPoints, getSalesPointsForItems } from "./sales";
 import { ingestAggregates, ingestSnapshot, upsertCatalog, type IngestResult } from "./ingest";
 import {
   ensureMarket,
@@ -210,6 +213,25 @@ export class MarketService {
     const until = ctx.snapshot?.observedAt ?? ctx.now;
     const since = new Date(until.getTime() - days * 86_400_000);
     return summarizeSales(await getSalesPoints(this.db, ctx.market.id, itemId, since, until, this.ignoredProviders), until, days);
+  }
+
+  /**
+   * The Forever Commodity Index and economy health over the last `days`
+   * (Blizzard data may be kept 30), from stored hourly prices and sales
+   * estimates of the basket items. Catalog names replace the basket's own.
+   */
+  async economy(ctx: MarketContext, timeZone: string, days = TREND_DAYS): Promise<EconomyReport> {
+    const until = new Date((ctx.snapshot?.observedAt ?? ctx.now).getTime() + 1);
+    const since = new Date(until.getTime() - days * 86_400_000);
+    const ids = FCI_BASKET.map((b) => b.id);
+    const [history, sales, rows] = await Promise.all([
+      getHistory(this.db, ctx.market.id, ids, since, until, this.ignoredProviders),
+      getSalesPointsForItems(this.db, ctx.market.id, ids, since, until, this.ignoredProviders),
+      getItems(this.db, ids),
+    ]);
+    const names = new Map(rows.map((r) => [r.id, r.name]));
+    const basket = FCI_BASKET.map((b) => ({ ...b, name: names.get(b.id) ?? b.name }));
+    return economyReport({ basket, history, sales, timeZone });
   }
 
   async quote(ctx: MarketContext, itemId: number, quantity: number): Promise<{ quote: Quote; book: BookLevel[]; history: PricePoint[]; view: ReturnType<typeof viewItemMarket> }> {

@@ -33,6 +33,8 @@ function inv(name: string, options: Invocation["options"] = {}, opts: { sub?: st
     name,
     subcommand: opts.sub,
     options,
+    // These tests read the full text view (📋); the picture cards have their own tests.
+    view: "full",
     interactionId: opts.id ?? `int-${++seq}`,
     caller: { discordUserId: opts.user ?? "player-1", displayName: "Player", guildId: opts.guild === undefined ? "guild-1" : opts.guild },
   };
@@ -43,7 +45,7 @@ const failed = (r: Reply) => r.embeds[0]?.title === "Couldn't do that";
 describe("command coverage", () => {
   it("defines every P0 command", () => {
     const names = COMMANDS.map((c) => c.name).sort();
-    expect(names).toEqual(["alerts", "backtest", "buy", "craft", "deals", "help", "invest", "list", "market", "menu", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "setup", "timing", "undo", "unlist", "watch"]);
+    expect(names).toEqual(["alerts", "backtest", "browse", "buy", "craft", "deals", "economy", "help", "invest", "list", "market", "menu", "panel", "ping", "portfolio", "price", "profit", "search", "sell", "settings", "setup", "timing", "undo", "unlist", "watch"]);
     for (const c of COMMANDS) expect(c.ephemeral).toBe(true);
   });
 });
@@ -93,6 +95,17 @@ describe("market commands", () => {
     expect(t).toMatch(/⏰ Best times: Copper Bar/);
     expect(t).toMatch(/Still learning: hours need 5 days of prices/);
     expect(t).toMatch(/Times in America\/Chicago/);
+  });
+
+  it("/economy shows the commodity index, gold buying power and health from stored prices", async () => {
+    const r = await execute(env, inv("economy"));
+    const t = text(r);
+    expect(t).toMatch(/📈 Forever Commodity Index: \d+\.\d/);
+    expect(t).toMatch(/🪙 (A gold coin buys the same|Gold buys)/);
+    expect(t).toMatch(/Still learning: .*more days? for a full week/);
+    expect(t).toMatch(/Basket 11 of \d+ raw materials · weighted by gold listed/);
+    expect(r.embeds[0]!.image).toBe("economy.png");
+    expect(r.files?.find((f) => f.name === "economy.png")?.data.subarray(1, 4).toString()).toBe("PNG");
   });
 
   it("/price shows order-book depth, spread and competition", async () => {

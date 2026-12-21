@@ -96,12 +96,13 @@ describe("live sources only (MARKET_PROVIDER=none)", () => {
   afterAll(() => h.close());
 
   const run = (name: string, options = {}) =>
-    execute(env, { name, options, interactionId: `i-${Math.random()}`, caller: { discordUserId: "u1", guildId: "g" } }).then(renderText);
+    execute(env, { name, options, view: "full", interactionId: `i-${Math.random()}`, caller: { discordUserId: "u1", guildId: "g" } }).then(renderText);
 
   it("stores the real catalog and makes any item findable", async () => {
     expect(await catalogLoaded(h.db)).toBe(true);
     expect((await getItem(h.db, 2840))?.vendorSellCopper).toBe(0); // sample vendor prices cleared
     expect((await getItem(h.db, 3857))?.name).toBe("Item 3857"); // reagent never seen on the AH
+    expect(await getItem(h.db, 2589)).toMatchObject({ itemClass: 7, itemSubclass: 5 }); // kept for /browse
     const found = await searchItems(h.db, "militant", 25);
     expect(found.map((i) => i.id)).toContain(15211);
   });

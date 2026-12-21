@@ -70,3 +70,25 @@ tr.undone td:last-child { text-decoration:none; }
   th, td { padding:.4rem .35rem; font-size:.85rem; }
   .scroll th, .scroll td { white-space:nowrap; }
 }
+
+/* WoW-style theme (Economy page): navy frames, bronze borders, gold serif headings, game text colors. */
+.wow { --wow-gold:#ffd100; --wow-green:#1eff00; --wow-red:#ff4040; --wow-frame:#b8954a; --wow-frame-dark:#5a4a2c; --wow-panel:#0a0f1f; --wow-panel-top:#141b33; --wow-line:#232a45; }
+.wow h2, .wow h3, .wow .card h3, .wow th { font-family:"Friz Quadrata TT","Friz Quadrata","Cinzel",Georgia,"Times New Roman",serif; color:var(--wow-gold); text-shadow:1px 1px 0 #000; }
+.wow .card h3 { text-transform:none; letter-spacing:0; font-size:.95rem; font-weight:700; }
+.wow .card, .wow .chart { background:linear-gradient(var(--wow-panel-top),var(--wow-panel)); border:2px solid var(--wow-frame); border-radius:6px; box-shadow:0 0 0 2px var(--wow-frame-dark), inset 0 0 0 1px rgba(226,199,127,.35), 0 4px 14px rgba(0,0,0,.5); }
+.wow .card .v { font-family:Georgia,"Times New Roman",serif; color:#fff; text-shadow:1px 1px 0 #000; }
+.wow .chart .grid-line { stroke:var(--wow-line); }
+.wow .chart .line { stroke:var(--wow-gold); }
+.wow .chart .area { fill:var(--wow-gold); opacity:.16; }
+.wow .chart .dot { fill:var(--wow-gold); stroke:var(--wow-panel); }
+.wow .health .chart .line { stroke:var(--wow-green); }
+.wow .health .chart .area { fill:var(--wow-green); opacity:.1; }
+.wow .health .chart .dot { fill:var(--wow-green); }
+.wow .pos, .wow .card .v.pos { color:var(--wow-green); } .wow .neg, .wow .card .v.neg { color:var(--wow-red); }
+.wow .muted { color:#a9a9b8; }
+.wow table { background:linear-gradient(var(--wow-panel-top),var(--wow-panel)); border:2px solid var(--wow-frame); box-shadow:0 0 0 2px var(--wow-frame-dark); border-radius:6px; border-collapse:separate; border-spacing:0; }
+.wow td, .wow th { border-bottom:1px solid var(--wow-line); }
+.wow tr:last-child td { border-bottom:none; }
+.wow a.item { color:#fff; text-decoration:none; }
+.wow a.item:hover { color:var(--wow-gold); }
+.wow .warn { background:#1a1408; border:1px solid var(--wow-frame); color:var(--wow-gold); }

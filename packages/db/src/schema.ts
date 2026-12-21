@@ -43,6 +43,9 @@ export const items = pgTable(
     /** Lower-case alternative names used by search. */
     aliases: text("aliases").array().notNull().default(sql`'{}'::text[]`),
     category: text("category").notNull().default("other"),
+    /** Blizzard item class and subclass (e.g. 7 and 9 = trade goods, herb), for browsing by kind. Null until the catalog is synced. */
+    itemClass: integer("item_class"),
+    itemSubclass: integer("item_subclass"),
     vendorSellCopper: copper("vendor_sell_copper").notNull().default(0),
     vendorBuyCopper: copper("vendor_buy_copper"),
     isCommodity: boolean("is_commodity").notNull().default(true),
@@ -426,4 +429,27 @@ export const jobRuns = pgTable(
     details: jsonb("details").$type<Record<string, unknown>>().notNull().default({}),
   },
   (t) => [uniqueIndex("job_runs_dedupe").on(t.jobName, t.dedupeKey)],
+);
+
+/**
+ * Pinned button panels: one bot message per channel with a picture card and
+ * icon buttons. The bot redraws each one every hour (and on 🔄).
+ */
+export const panels = pgTable(
+  "panels",
+  {
+    id: serial("id").primaryKey(),
+    guildId: text("guild_id"),
+    channelId: text("channel_id").notNull(),
+    /** Null until the message has been posted. */
+    messageId: text("message_id"),
+    /** Whose house, budget and (if showGold) gold the card shows. */
+    ownerUserId: integer("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    showGold: boolean("show_gold").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    refreshedAt: ts("refreshed_at"),
+  },
+  (t) => [uniqueIndex("panels_channel").on(t.channelId)],
 );

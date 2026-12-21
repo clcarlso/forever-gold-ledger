@@ -6,26 +6,31 @@
 import { cid } from "./ids";
 import type { Control, Reply } from "./render";
 
-type Step = "search" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "settings" | "menu";
+type Step = "search" | "browse" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "menu";
 
+// Icons only: the same emoji open the same views everywhere (🏠 menu, 💰 deals, 📒 portfolio…), and /help lists them.
 const BUTTON: Record<Step, Control> = {
-  search: { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
-  deals: { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "secondary" },
-  crafts: { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
-  plan: { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
-  portfolio: { kind: "button", id: cid("m", "portfolio"), label: "Portfolio", emoji: "📒", style: "secondary" },
-  profit: { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
-  market: { kind: "button", id: cid("m", "market"), label: "Market", emoji: "📊", style: "secondary" },
-  settings: { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
-  menu: { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
+  search: { kind: "button", id: cid("s"), emoji: "🔎", style: "secondary" },
+  browse: { kind: "button", id: cid("m", "browse"), emoji: "🗂️", style: "secondary" },
+  deals: { kind: "button", id: cid("m", "deals"), emoji: "💰", style: "secondary" },
+  crafts: { kind: "button", id: cid("m", "craft", "opportunities"), emoji: "🔨", style: "secondary" },
+  plan: { kind: "button", id: cid("m", "invest"), emoji: "🧭", style: "secondary" },
+  portfolio: { kind: "button", id: cid("m", "portfolio"), emoji: "📒", style: "secondary" },
+  profit: { kind: "button", id: cid("m", "profit"), emoji: "📈", style: "secondary" },
+  market: { kind: "button", id: cid("m", "market"), emoji: "📊", style: "secondary" },
+  economy: { kind: "button", id: cid("m", "economy"), emoji: "🏦", style: "secondary" },
+  settings: { kind: "button", id: cid("m", "settings", "view"), emoji: "⚙️", style: "secondary" },
+  menu: { kind: "button", id: cid("m", "menu"), emoji: "🏠", style: "secondary" },
 };
 
 /** Where each command naturally leads, most useful first. Menu is always last. */
 const NEXT: Record<string, Step[]> = {
   ping: ["market", "deals"],
-  market: ["deals", "search", "plan"],
-  price: ["deals", "portfolio"],
-  search: ["deals", "portfolio"],
+  market: ["economy", "browse", "deals"],
+  economy: ["market", "deals", "plan"],
+  browse: ["search", "deals"],
+  price: ["search", "browse", "deals"],
+  search: ["browse", "deals", "portfolio"],
   deals: ["plan", "crafts", "portfolio"],
   "craft opportunities": ["deals", "plan", "portfolio"],
   "craft record": ["portfolio", "crafts"],

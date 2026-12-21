@@ -2,6 +2,8 @@ import { formatMoney } from "@fgl/core";
 import { authorize, execute, portfolioShareChoice, type Caller, type Invocation, type OptionValue } from "./handlers";
 import { cid, parseCid, responseMode, type Action } from "./ids";
 import { helpCard, helpOverview } from "./help";
+import { refreshPanel } from "./panel";
+import { TAB_BY_CODE } from "./stock";
 import { COLORS, errorReply, type ModalSpec, type Reply } from "./render";
 
 /** A click, menu choice or form submission, independent of discord.js. */
@@ -16,7 +18,7 @@ export interface ComponentEvent {
   caller: Caller;
 }
 
-const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "settings view", "watch list", "alerts view"]);
+const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "economy", "browse", "settings view", "watch list", "alerts view"]);
 
 const n = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
 const money = (copper: string | undefined) => (copper && Number(copper) > 0 ? formatMoney(Number(copper)) : undefined);
@@ -31,6 +33,9 @@ export function formFor(customId: string, values: string[] = []): ModalSpec | nu
   switch (action) {
     case "s":
       return searchForm();
+    case "pS":
+      // From the pinned panel the answer must be a new private message, never an edit of the panel.
+      return { ...searchForm(), id: cid("pSF"), title: "Price check" };
     case "pq":
       return {
         id: cid("pqF", a[0]),
@@ -93,8 +98,8 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
   const form = formFor(ev.customId, ev.values);
   if (form) return { ephemeral: true, embeds: [], modal: form };
   const f = ev.fields ?? {};
-  const run = (name: string, options: Record<string, OptionValue>, subcommand?: string) =>
-    execute(env, { name, subcommand, options, interactionId: ev.interactionId, caller: ev.caller } satisfies Invocation);
+  const run = (name: string, options: Record<string, OptionValue>, subcommand?: string, view?: Invocation["view"]) =>
+    execute(env, { name, subcommand, options, view, interactionId: ev.interactionId, caller: ev.caller } satisfies Invocation);
   const { action, args } = parsed;
   switch (action as Action) {
     case "m":
@@ -102,9 +107,16 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       if (!MENU_COMMANDS.has(`${args[0]}${args[1] ? ` ${args[1]}` : ""}`)) break;
       return run(args[0]!, {}, args[1]);
     case "sF":
+    case "pSF":
       return run("price", { item: f.query, quantity: f.quantity?.trim() ? wholeNumber(f.quantity) : 1 });
+    case "pR":
+      return (await refreshPanel(env, Number(args[0]))) ?? errorReply("This panel was replaced. Use the newest one, or post one with /panel.");
     case "pk":
       return run("price", { item: ev.values?.[0], quantity: n(args[0]) ?? 1 });
+    case "br":
+      return run("browse", { category: ev.values?.[0] ?? args[1], sort: args[0], page: ev.values?.[0] ? 1 : n(args[2]) ?? 1 });
+    case "bp":
+      return run("price", { item: ev.values?.[0], quantity: 1 });
     case "pr":
       return run("price", { item: args[0], quantity: n(args[1]) ?? 1 });
     case "tm":
@@ -127,6 +139,17 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return ev.values?.[0] ? helpCard(ev.values[0]) : helpOverview();
     case "shO":
       return portfolioShareChoice();
+    case "it":
+      if (!TAB_BY_CODE[args[0] ?? ""]) break;
+      return run("price", { item: args[1], quantity: n(args[2]) ?? 1 }, undefined, TAB_BY_CODE[args[0]!]);
+    case "io":
+      if (!ev.values?.[0]) break;
+      return run("price", { item: ev.values[0], quantity: 1 });
+    case "v":
+      if (args[0] === "p") return run("price", { item: args[1], quantity: n(args[2]) ?? 1 }, undefined, "full");
+      if (args[0] === "d") return run("deals", { budget: money(args[1]) }, undefined, "full");
+      if (args[0] === "o") return run("portfolio", {}, undefined, "full");
+      break;
     case "sh":
       return share(env, ev, args);
   }
@@ -151,12 +174,12 @@ async function share(env: Parameters<typeof execute>[0], ev: ComponentEvent, arg
   return publicCopy(reply, ev.caller.displayName);
 }
 
-/** Drop the buttons and dashboard link, make it visible to the channel and credit the person sharing. */
+/** Drop the buttons and dashboard link, make it visible to the channel and credit the person sharing. Images stay. */
 export function publicCopy(reply: Reply, sharedBy: string | undefined): Reply {
   const by = `📣 Shared by ${sharedBy ?? "a member"}`;
   const [first, ...rest] = reply.embeds;
   const embeds = first ? [{ ...first, footer: first.footer ? `${by} · ${first.footer}` : by }, ...rest] : [];
-  return { ephemeral: false, content: reply.content, embeds };
+  return { ephemeral: false, content: reply.content, embeds, ...(reply.files?.length ? { files: reply.files } : {}) };
 }
 
 /** Typed quantities arrive as text; anything that is not a whole number is passed on as-is so the command explains it. */

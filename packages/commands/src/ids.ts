@@ -55,13 +55,32 @@ export type Action =
    */
   | "sh"
   /** Ask what to share from the portfolio: shO */
-  | "shO";
+  | "shO"
+  /** Pinned panel: open the price-check form (its answer is a new private message): pS */
+  | "pS"
+  /** Pinned panel price-check form submitted: pSF */
+  | "pSF"
+  /** Pinned panel: redraw it in place: pR:<panelId> */
+  | "pR"
+  /**
+   * Swap a picture card for the full text view (every number and source):
+   * v:p:<itemId>:<qty> (price), v:d[:<budgetCopper>] (deals), v:o (portfolio).
+   */
+  | "v"
+  /** A drill-down page of an item, like a stock: it:<tab c|s|d|t>:<itemId>:<qty> (replaces the message). */
+  | "it"
+  /** Open an item's page picked from a menu (value = item id): io. Sends a new message. */
+  | "io"
+  /** Browse a category: br:<sort>[:<group>:<page>] (a select's value = group, page 1) */
+  | "br"
+  /** Item picked from a browse list (value = item id): bp. Opens its price card as a new message, keeping the list. */
+  | "bp";
 
 export function cid(action: Action, ...args: (string | number | undefined)[]): string {
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -81,6 +100,7 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "sh":
       return "share";
     case "s":
+    case "pS":
     case "pq":
     case "b":
     case "db":
@@ -96,6 +116,10 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "dBF":
     case "po":
     case "h":
+    case "pR":
+    case "v":
+    case "it":
+    case "br":
       return "update";
     default:
       return "new";

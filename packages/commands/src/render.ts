@@ -8,6 +8,7 @@ export interface EmbedField {
   inline?: boolean;
 }
 export interface Embed {
+  /** Empty for picture cards, whose image carries the name. */
   title: string;
   description?: string;
   fields?: EmbedField[];
@@ -21,7 +22,8 @@ export interface Embed {
 /** A select menu or button under a reply. Ids start with "fgl:" and come back through handleComponent. */
 export type Control =
   | { kind: "select"; id: string; placeholder: string; options: { label: string; value: string; description?: string; selected?: boolean; emoji?: string }[] }
-  | { kind: "button"; id: string; label: string; style: "primary" | "secondary" | "success" | "danger"; emoji?: string };
+  /** A button with an empty or missing label shows only its emoji (picture-first replies). */
+  | { kind: "button"; id: string; label?: string; style: "primary" | "secondary" | "success" | "danger"; emoji?: string };
 
 /** A pop-up form. Selects inside a modal need Discord's label component (discord.js 14.23+). */
 export interface ModalSpec {
@@ -44,6 +46,12 @@ export interface Reply {
   modal?: ModalSpec;
   /** Files sent with the reply (e.g. a price chart PNG an embed shows by name). */
   files?: { name: string; data: Buffer }[];
+  /**
+   * A second message for the whole channel, sent after this (private) one:
+   * /panel's picture panel. The bot records where it landed with setPanelMessage
+   * and deletes the channel's previous panel message.
+   */
+  post?: { reply: Reply; panelId: number; replacesMessageId: string | null };
 }
 
 export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };
@@ -132,14 +140,14 @@ export function renderText(reply: Reply): string {
   }
   if (reply.content) out.push(reply.content);
   for (const e of reply.embeds) {
-    out.push(`== ${e.title} ==`);
+    if (e.title) out.push(`== ${e.title} ==`);
     if (e.description) out.push(e.description);
     for (const f of e.fields ?? []) out.push(`-- ${f.name}\n${f.value}`);
     if (e.image) out.push(`[image: ${e.image}]`);
     if (e.footer) out.push(`[${e.footer}]`);
   }
   for (const row of reply.controls ?? []) {
-    out.push(row.map((c) => (c.kind === "select" ? `[menu: ${c.placeholder}] ${c.options.map((o) => o.label).join(" | ")}` : `[${c.emoji ? `${c.emoji} ` : ""}${c.label}]`)).join(" "));
+    out.push(row.map((c) => (c.kind === "select" ? `[menu: ${c.placeholder}] ${c.options.map((o) => o.label).join(" | ")}` : `[${[c.emoji, c.label].filter(Boolean).join(" ")}]`)).join(" "));
   }
   for (const l of reply.links ?? []) out.push(`${l.label}: ${l.url}`);
   out.push(reply.ephemeral ? "(only visible to you)" : "(visible to the channel)");

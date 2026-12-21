@@ -10,3 +10,5 @@ export * from "./digest";
 export * from "./next-steps";
 export * from "./help";
 export * from "./setup";
+export * from "./panel";
+export * from "./panel-card";
