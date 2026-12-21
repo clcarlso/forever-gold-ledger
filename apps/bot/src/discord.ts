@@ -129,6 +129,16 @@ export function fitEmbeds(embeds: CleanEmbed[], max = EMBED_TOTAL_MAX): CleanEmb
   return out;
 }
 
+/**
+ * Links in message text unfurl into big preview cards (embeds don't). Wrapping
+ * the address in <> keeps the link clickable without the preview.
+ */
+export function noPreviews(s: string): string {
+  return s
+    .replace(/\]\((?!<)(https?:\/\/[^\s)]+)\)/g, "](<$1>)")
+    .replace(/(^|[\s(])(?<![<(])(https?:\/\/[^\s<>)]+)/g, "$1<$2>");
+}
+
 function clip(s: string, n: number): string {
   return s.length <= n ? s : `${s.slice(0, Math.max(0, n - 1))}…`;
 }
@@ -176,7 +186,7 @@ export function toDiscordReply(reply: Reply): InteractionEditReplyOptions {
   // attachments: [] drops a previous chart when a button replaces the message.
   const files = (reply.files ?? []).map((f) => new AttachmentBuilder(f.data, { name: f.name }));
   // content: "" clears old text when a button swaps a picture for the detailed view.
-  return { content: content ? clip(content, CONTENT_MAX) : "", embeds, components, files, attachments: [] };
+  return { content: content ? clip(noPreviews(content), CONTENT_MAX) : "", embeds, components, files, attachments: [] };
 }
 
 /**
