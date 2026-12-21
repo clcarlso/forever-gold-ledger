@@ -6,10 +6,11 @@
 import { cid } from "./ids";
 import type { Control, Reply } from "./render";
 
-type Step = "search" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "settings" | "menu";
+type Step = "search" | "browse" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "settings" | "menu";
 
 const BUTTON: Record<Step, Control> = {
   search: { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
+  browse: { kind: "button", id: cid("m", "browse"), label: "Browse", emoji: "🗂️", style: "secondary" },
   deals: { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "secondary" },
   crafts: { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
   plan: { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
@@ -23,8 +24,9 @@ const BUTTON: Record<Step, Control> = {
 /** Where each command naturally leads, most useful first. Menu is always last. */
 const NEXT: Record<string, Step[]> = {
   ping: ["market", "deals"],
-  market: ["deals", "search", "plan"],
-  price: ["deals", "portfolio"],
+  market: ["browse", "deals", "search"],
+  browse: ["search", "deals"],
+  price: ["browse", "deals", "portfolio"],
   deals: ["plan", "crafts", "portfolio"],
   "craft opportunities": ["deals", "plan", "portfolio"],
   "craft record": ["portfolio", "crafts"],

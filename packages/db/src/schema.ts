@@ -43,6 +43,9 @@ export const items = pgTable(
     /** Lower-case alternative names used by search. */
     aliases: text("aliases").array().notNull().default(sql`'{}'::text[]`),
     category: text("category").notNull().default("other"),
+    /** Blizzard item class and subclass (e.g. 7 and 9 = trade goods, herb), for browsing by kind. Null until the catalog is synced. */
+    itemClass: integer("item_class"),
+    itemSubclass: integer("item_subclass"),
     vendorSellCopper: copper("vendor_sell_copper").notNull().default(0),
     vendorBuyCopper: copper("vendor_buy_copper"),
     isCommodity: boolean("is_commodity").notNull().default(true),

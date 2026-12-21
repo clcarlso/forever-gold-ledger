@@ -1,4 +1,5 @@
 import { FOREVER_US_MARKETS } from "@fgl/core";
+import { ITEM_GROUPS } from "@fgl/market";
 /**
  * Slash command definitions, independent of discord.js so the bot, the CLI
  * harness and the tests share one source of truth.
@@ -33,6 +34,13 @@ export interface CommandSpec {
   defer: boolean;
 }
 
+const BROWSE_SORT_CHOICES = [
+  { name: "Cheapest first", value: "price" },
+  { name: "Most below usual price", value: "deal" },
+  { name: "Most listed", value: "supply" },
+  { name: "A to Z", value: "name" },
+];
+
 const item: OptionSpec = { name: "item", description: "Item name or ID", type: "string", required: true, autocomplete: "item" };
 const quantity: OptionSpec = { name: "quantity", description: "Number of units", type: "integer", required: true, min: 1, max: 100_000 };
 const money = (name: string, description: string, required = true): OptionSpec => ({ name, description, type: "string", required });
@@ -57,6 +65,17 @@ export const COMMANDS: CommandSpec[] = [
     defer: true,
   },
   { name: "market", description: "Market status, data age and top movers", ephemeral: true, defer: true },
+  {
+    name: "browse",
+    description: "Prices for a whole category: all ores, bars, herbs, cloth, potions...",
+    options: [
+      { name: "category", description: "What to list (leave out to pick from a menu)", type: "string", choices: ITEM_GROUPS.map((gr) => ({ name: gr.label, value: gr.key })) },
+      { name: "sort", description: "Order (default: cheapest first)", type: "string", choices: BROWSE_SORT_CHOICES },
+      { name: "page", description: "Page number, 20 items a page", type: "integer", min: 1, max: 500 },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
   {
     name: "deals",
     description: "Ranked flips you can execute now within a budget",
