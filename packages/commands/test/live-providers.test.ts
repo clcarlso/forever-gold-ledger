@@ -38,7 +38,7 @@ beforeAll(async () => {
 afterAll(() => h.close());
 
 const run = (name: string, options = {}, sub?: string) =>
-  execute(env, { name, subcommand: sub, options, interactionId: `i-${Math.random()}`, caller: { discordUserId: "u1", guildId: "g" } }).then(renderText);
+  execute(env, { name, subcommand: sub, options, view: "full", interactionId: `i-${Math.random()}`, caller: { discordUserId: "u1", guildId: "g" } }).then(renderText);
 
 describe("commands with AHledger as a live provider", () => {
   it("/price lists every source, cross-checks them and credits AHledger with a link", async () => {

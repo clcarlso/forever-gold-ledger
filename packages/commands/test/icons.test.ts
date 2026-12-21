@@ -30,6 +30,7 @@ afterAll(() => h.close());
 const inv = (name: string, options: Invocation["options"]): Invocation => ({
   name,
   options,
+  view: "full",
   interactionId: `icon-${++seq}`,
   caller: { discordUserId: "icon-player", guildId: null },
 });

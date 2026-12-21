@@ -65,7 +65,7 @@ describe("panel buttons", () => {
     expect(responseMode(parseCid(form.id)!.action)).toBe("new");
     const r = await interact(env, { customId: form.id, fields: { query: "copper bar", quantity: "" }, interactionId: `p-${++seq}`, caller });
     expect(r.ephemeral).toBe(true);
-    expect(r.embeds[0]?.title).toMatch(/Copper Bar/);
+    expect(r.embeds[0]?.description).toMatch(/Copper Bar/);
   });
 });
 

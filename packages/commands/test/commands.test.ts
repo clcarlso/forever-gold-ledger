@@ -33,6 +33,8 @@ function inv(name: string, options: Invocation["options"] = {}, opts: { sub?: st
     name,
     subcommand: opts.sub,
     options,
+    // These tests read the full text view (📋); the picture cards have their own tests.
+    view: "full",
     interactionId: opts.id ?? `int-${++seq}`,
     caller: { discordUserId: opts.user ?? "player-1", displayName: "Player", guildId: opts.guild === undefined ? "guild-1" : opts.guild },
   };

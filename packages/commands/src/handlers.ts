@@ -15,9 +15,11 @@ import {
   priceTiming,
   priceTrend,
   sparkline,
+  indicators,
   weekdayName,
   salesBars,
   trustTip,
+  markupTip,
   viewItemMarket,
   type BacktestResult,
   type BacktestTrade,
@@ -45,6 +47,10 @@ import { createPanel } from "./panel";
 import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 import { dealTips, profitLine, tip } from "./render";
+import { iconImages, messageCard, renderCardPng } from "./card";
+import { buyMeter, plan as tradePlan, tabRow, TAB_TITLE, type StockTab } from "./stock";
+import { chartPageSvg, depthPageSvg, planPageSvg, signalsPageSvg } from "./item-pages";
+import { dealsCardSvg, portfolioCardSvg, priceCardSvg, type PriceCardData, type PriceRead } from "./reply-cards";
 
 export interface Caller {
   discordUserId: string;
@@ -71,6 +77,8 @@ export interface CommandEnv {
   defaultCharacter?: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds">>;
   /** Item icons from Blizzard's item media API (needs a Blizzard client). */
   icons?: ItemIconCache;
+  /** Downloads icon images for the picture cards (tests pass a stub). Default: global fetch. */
+  fetchIcon?: typeof fetch;
 }
 
 export type OptionValue = string | number | boolean | undefined;
@@ -87,6 +95,11 @@ export interface Invocation {
    * and ledger, "full" shows everything. Unset for the player's own view.
    */
   share?: "safe" | "full";
+  /**
+   * "full" shows every number and source as text (the 📋 button). Unset: the
+   * picture-first card, one image and one short line.
+   */
+  view?: "full" | StockTab;
 }
 
 export class UserError extends Error {}
@@ -500,7 +513,52 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       salesInfo.value = note >= 0 ? `${salesInfo.value.slice(0, note)}\n${check}${salesInfo.value.slice(note)}` : `${salesInfo.value}\n${check}`;
     }
   }
-  const chart = trend ? await trendPng(trend, { signals, timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
+  const chart = trend && inv.view === "full" ? await trendPng(trend, { signals, timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
+  if (inv.view !== "full") {
+    const lowest = listings ? quote.lowestUnitPrice : (consensus ?? null);
+    const analysis = listings && quote.availableQuantity > 0 ? analyzeDepth(book, view.typicalPrice ?? consensus, await u.market.previousBook(ctx, item.id)) : null;
+    const timingInfo = trend && trend.samples >= 2 ? priceTiming(trend.points, u.preferences.timezone) : null;
+    const liq = sales && listings ? liquidity(sales.perDay, quote.availableQuantity, qty) : null;
+    const cross = fields.find((f) => f.name === "Cross-check")?.value ?? null;
+    if (inv.view) {
+      return stockPage(env, u, inv.view, {
+        item,
+        qty,
+        lowest,
+        quote,
+        book,
+        history,
+        trend,
+        signals,
+        analysis,
+        liq,
+        sales,
+        typical: trend?.median ?? view.typicalPrice ?? consensus,
+        footer: marketFooter(ctx, u.preferences.timezone),
+        credits: fields.find((f) => f.name === "Data credits")?.value ?? null,
+        marketKey: ctx.market.key,
+      });
+    }
+    return priceCard(env, {
+      read: marketReadOf({ trend, signals, analysis, timing: timingInfo, liq }),
+      crossCheck: cross,
+      item,
+      qty,
+      lowest,
+      total: listings && quote.filled > 0 ? quote.totalCost : null,
+      trend: trend && trend.samples >= 2 ? trend : null,
+      soldPerDay: sales?.perDay ?? null,
+      listed: listings ? quote.availableQuantity : null,
+      warnings,
+      footer: marketFooter(ctx, u.preferences.timezone),
+      credits: fields.find((f) => f.name === "Data credits")?.value ?? null,
+      buyAt: quote.averageUnitPrice ?? quote.lowestUnitPrice ?? undefined,
+      share: !!inv.share,
+      query,
+      guessed,
+      others: others.map((o) => o.item),
+    });
+  }
   if (listings && quote.availableQuantity > 0) {
     const analysis = analyzeDepth(book, view.typicalPrice ?? consensus, await u.market.previousBook(ctx, item.id));
     fields.splice(depthAt, 0, ...depthFields(analysis));
@@ -529,9 +587,272 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         { kind: "button", id: cid("sh", "p", item.id, qty), label: "Share", emoji: "📣", style: "secondary" },
       ],
       // Own row: Discord allows 5 buttons per row and the first row is full once Share is added.
-      [{ kind: "button", id: cid("tm", item.id, qty), label: "Best times to buy and list", emoji: "⏰", style: "secondary" }],
+      [
+        { kind: "button", id: cid("tm", item.id, qty), label: "Best times to buy and list", emoji: "⏰", style: "secondary" },
+        { kind: "button", id: cid("pr", item.id, qty), label: "Picture", emoji: "🖼️", style: "secondary" },
+      ],
     ],
   }, item.id);
+}
+
+const PRICE_CARD = "price.png";
+const DEALS_CARD = "deals.png";
+const PORTFOLIO_CARD = "portfolio.png";
+
+/** Icons drawn inside cards wait this long in total; slower ones show a letter and are ready next time. */
+const CARD_ICON_WAIT_MS = 900;
+
+const CARD_VERDICT: Record<PriceTrend["verdict"], PriceCardData["verdict"]> = {
+  "very-cheap": { label: "Very cheap now", tone: "good" },
+  cheap: { label: "Cheap now", tone: "good" },
+  normal: { label: "Normal price", tone: "neutral" },
+  pricey: { label: "Pricey now", tone: "bad" },
+  "very-pricey": { label: "Very pricey now", tone: "bad" },
+  unknown: { label: "No verdict yet", tone: "watch" },
+};
+const TONE_DOT = { good: "🟢", watch: "🟡", bad: "🔴", neutral: "🔵" } as const;
+
+/** Hourly prices squeezed into at most `buckets` medians, so the card's line is smooth. */
+export function trendSeries(points: readonly { minUnitPrice: number }[], buckets = 60): number[] {
+  if (points.length <= buckets) return points.map((p) => p.minUnitPrice);
+  const out: number[] = [];
+  for (let b = 0; b < buckets; b++) {
+    const slice = points.slice(Math.floor((b * points.length) / buckets), Math.floor(((b + 1) * points.length) / buckets)).map((p) => p.minUnitPrice).sort((x, y) => x - y);
+    if (slice.length) out.push(slice[slice.length >> 1]!);
+  }
+  return out;
+}
+
+/** The card reply's image: the PNG if it rendered, else nothing (the text line still says the essentials). */
+async function cardImage(name: string, svg: string): Promise<Pick<Embed, "image"> & { files?: Reply["files"] }> {
+  const png = await renderCardPng(svg);
+  return png ? { image: name, files: [{ name, data: png }] } : {};
+}
+
+const CARD_SIGNAL: Record<PriceSignals["signal"], { label: string; tone: PriceCardData["verdict"]["tone"] } | null> = {
+  "buy-dip": { label: "Buy signal", tone: "good" },
+  falling: { label: "Dip, but still falling", tone: "watch" },
+  "sell-high": { label: "Sell signal", tone: "bad" },
+  "in-range": { label: "No signal: inside its usual range", tone: "neutral" },
+  unknown: null,
+};
+const CARD_SWING = { steady: ["Steady", "good"], moderate: ["Some", "neutral"], swingy: ["Swingy", "watch"], wild: ["Wild", "bad"] } as const;
+const CARD_SPREAD = { wide: ["Wide", "good"], "some room": ["Some room", "watch"], tight: ["Tight", "bad"], "above typical": ["Above typical", "neutral"] } as const;
+const CARD_COMPETITION = { low: ["Quiet", "good"], medium: ["Busy", "watch"], high: ["Crowded", "bad"] } as const;
+const BOOK_ROWS = 5;
+
+/** The market read for the /price card: why, signal, swing, spread, competition, order book, best times. */
+function marketReadOf(x: {
+  trend: PriceTrend | null;
+  signals: PriceSignals | null;
+  analysis: ReturnType<typeof analyzeDepth> | null;
+  timing: PriceTiming | null;
+  liq: ReturnType<typeof liquidity> | null;
+}): PriceRead {
+  const sig = x.signals && x.signals.current !== null ? CARD_SIGNAL[x.signals.signal] : null;
+  const vol = x.signals?.volatility;
+  const levels = x.analysis?.depth.levels ?? [];
+  const shown = levels.slice(0, BOOK_ROWS);
+  const s = x.analysis?.spread;
+  const c = x.analysis?.competition;
+  const times = x.timing ? timingHint(x.timing).replace(/^⏰ /, "") : "";
+  return {
+    reason: x.trend && x.trend.current !== null && x.trend.reason ? x.trend.reason : null,
+    signal: sig && x.signals ? { ...sig, reason: x.signals.reason } : null,
+    floor: x.signals?.levels.support ?? null,
+    ceiling: x.signals?.levels.resistance ?? null,
+    swing: vol && vol.level !== "unknown" && vol.dailySwingBps !== null ? { label: CARD_SWING[vol.level][0], tone: CARD_SWING[vol.level][1], pct: Math.max(1, Math.round(vol.dailySwingBps / 100)) } : null,
+    spread: s ? { label: `${CARD_SPREAD[s.label][0]}${s.gap > 0 ? ` ${Math.round(s.gapBps / 100)}%` : ""}`, tone: CARD_SPREAD[s.label][1], gapBps: s.gapBps } : null,
+    competition: c && c.listings ? { label: CARD_COMPETITION[c.level][0], tone: CARD_COMPETITION[c.level][1], near: c.nearFloorListings } : null,
+    sellsIn: shortSellIn(x.liq),
+    book: shown.map((l) => ({ price: l.unitPrice, quantity: l.quantity, wall: l.wall })),
+    bookMore: levels.slice(BOOK_ROWS).reduce((n, l) => n + l.quantity, 0),
+    within5: x.analysis?.depth.bands[0]?.units ?? null,
+    bestTimes: times ? times.charAt(0).toUpperCase() + times.slice(1) : null,
+  };
+}
+
+/** "~5h", "~2d", "slow": how long the player's units take to sell, for a chip. */
+function shortSellIn(liq: ReturnType<typeof liquidity> | null | undefined): string | null {
+  if (!liq) return null;
+  if (liq.frontDays === null) return "slow";
+  return sellIn(liq.frontDays).replace(/ hours?$/, "h").replace(" days", "d").replace(" weeks", "wk");
+}
+
+/** One drill-down page of an item (📈 chart, 📊 signals, 📚 depth, 🧮 plan), with the tab row to move between them. */
+async function stockPage(
+  env: CommandEnv,
+  u: UserCtx,
+  tab: StockTab,
+  d: {
+    item: ItemRow;
+    qty: number;
+    lowest: number | null;
+    quote: Awaited<ReturnType<MarketService["quote"]>>["quote"];
+    book: Awaited<ReturnType<MarketService["quote"]>>["book"];
+    history: Awaited<ReturnType<MarketService["trendHistory"]>>;
+    trend: PriceTrend | null;
+    signals: PriceSignals | null;
+    analysis: ReturnType<typeof analyzeDepth> | null;
+    liq: ReturnType<typeof liquidity> | null;
+    sales: SalesSummary | null;
+    typical: number | null;
+    footer: string;
+    credits: string | null;
+    marketKey: string;
+  },
+): Promise<Reply> {
+  const icons = await iconImages(env.icons, [d.item.id], CARD_ICON_WAIT_MS, env.fetchIcon);
+  const head = { name: d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name, icon: icons.get(d.item.id) ?? null, tab: TAB_TITLE[tab], price: d.lowest, footer: d.footer };
+  const ind = indicators(d.history);
+  const read = marketReadOf({ trend: d.trend, signals: d.signals, analysis: d.analysis, timing: null, liq: d.liq });
+  let svg: string | null = null;
+  let line = "";
+  if (tab === "chart") {
+    if (ind) {
+      svg = chartPageSvg({ ...head, ind, floor: read.floor, ceiling: read.ceiling, soldDaily: d.sales?.daily ?? [], timeZone: u.preferences.timezone });
+      line = "📈 Candles: green closed higher, red lower · yellow and purple lines are averages · blue band is the normal range";
+    } else line = "📈 The chart starts after two hourly prices are stored.";
+  } else if (tab === "signals") {
+    if (ind) {
+      const meter = buyMeter({ trend: d.trend, ind, signals: d.signals, analysis: d.analysis, liq: d.liq });
+      svg = signalsPageSvg({ ...head, ind, meter, swing: read.swing, signal: read.signal });
+      line = "📊 A guide from price history, not a promise. RSI under 30 often bounces, over 70 often cools.";
+    } else line = "📊 Signals start after two hourly prices are stored.";
+  } else if (tab === "depth") {
+    const a = d.analysis;
+    svg = depthPageSvg({
+      ...head,
+      levels: (a?.depth.levels ?? []).map((l) => ({ price: l.unitPrice, quantity: l.quantity, wall: l.wall })),
+      typical: d.typical,
+      yourLast: d.quote.marginalUnitPrice ?? null,
+      quantity: d.qty,
+      spread: a?.spread && read.spread ? { ...read.spread, next: a.spread.nextPrice } : null,
+      competition: a && read.competition ? { ...read.competition, undercuts: a.competition.undercuts, ladder: a.competition.undercutLadder } : null,
+      within5: read.within5,
+      totalUnits: a?.depth.totalUnits ?? 0,
+    });
+    line = "📚 Every unit listed, cheapest on the left. A steep climb means lots for sale at that price; yellow marks a wall.";
+  } else {
+    const p = tradePlan({ book: d.book, quote: d.quote, typical: d.typical, qty: d.qty, settings: u.settings, marketKey: d.marketKey });
+    const pos = (await env.ledger.positions(u.userId)).find((x) => x.itemId === d.item.id);
+    const netUnit = d.typical !== null ? d.typical - ahCut(d.typical, u.settings.ahCutBps) : null;
+    svg = planPageSvg({
+      ...head,
+      quantity: d.quote.filled || d.qty,
+      cost: d.quote.filled ? d.quote.totalCost : null,
+      listAt: p.listAt,
+      cutBps: u.settings.ahCutBps,
+      allowance: p.allowance,
+      maxBuy: p.maxBuy,
+      targetRoiBps: u.settings.targetRoiBps,
+      sellsIn: shortSellIn(d.liq),
+      holding: pos && pos.quantity > 0 ? { quantity: pos.quantity, averageCost: Math.floor(pos.totalCostCopper / pos.quantity), worth: netUnit !== null ? netUnit * pos.quantity : null } : null,
+    });
+    line = p.listAt !== null ? `🧮 Buy at or under **${g(p.maxBuy ?? 0)}** each, list at **${g(p.listAt)}**. Uses your /settings return target and AH cut.` : "🧮 Nothing listed to plan with.";
+  }
+  const { files, ...image } = svg ? await cardImage(`${tab}.png`, svg) : {};
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        title: image.image ? "" : `${TAB_TITLE[tab]}: ${head.name}`,
+        description: [line, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
+        color: COLORS.info,
+        ...image,
+        ...(image.image ? {} : { footer: d.footer }),
+      },
+    ],
+    ...(files ? { files } : {}),
+    controls: [
+      tabRow(d.item.id, d.qty, tab),
+      [
+        { kind: "button", id: cid("b", d.item.id, d.qty, d.quote.averageUnitPrice ?? d.quote.lowestUnitPrice ?? undefined), label: "Bought", emoji: "🛒", style: "success" },
+        { kind: "button", id: cid("pq", d.item.id, d.qty), emoji: "🔢", style: "secondary" },
+        { kind: "button", id: cid("tm", d.item.id, d.qty), emoji: "⏰", style: "secondary" },
+        { kind: "button", id: cid("v", "p", d.item.id, d.qty), emoji: "📋", style: "secondary" },
+      ],
+    ],
+  };
+}
+
+/** /price as a picture: icon, verdict, big price, trend line and four numbers. One line of text, icon buttons. */
+async function priceCard(
+  env: CommandEnv,
+  d: {
+    item: ItemRow;
+    qty: number;
+    lowest: number | null;
+    total: number | null;
+    trend: PriceTrend | null;
+    soldPerDay: number | null;
+    listed: number | null;
+    warnings: string[];
+    footer: string;
+    credits: string | null;
+    buyAt: number | undefined;
+    share: boolean;
+    read: PriceRead;
+    crossCheck: string | null;
+    /** Set when the search text was a guess: the text typed and the other close matches. */
+    query: string;
+    guessed: boolean;
+    others: ItemRow[];
+  },
+): Promise<Reply> {
+  const icons = await iconImages(env.icons, [d.item.id], CARD_ICON_WAIT_MS, env.fetchIcon);
+  const verdict = d.trend && d.trend.current !== null ? CARD_VERDICT[d.trend.verdict] : CARD_VERDICT.unknown;
+  const svg = priceCardSvg({
+    name: d.item.name,
+    quantity: d.qty,
+    icon: icons.get(d.item.id) ?? null,
+    verdict,
+    lowest: d.lowest,
+    total: d.total,
+    normal: d.trend?.median ?? null,
+    trend: d.trend ? trendSeries(d.trend.points) : [],
+    trendSpan: d.trend ? trendSpan(d.trend) : null,
+    change7dBps: d.trend?.change7dBps ?? null,
+    soldPerDay: d.soldPerDay,
+    listed: d.listed,
+    footer: d.footer,
+    read: d.read,
+  });
+  const { files, ...image } = await cardImage(PRICE_CARD, svg);
+  // The card has it all; the line keeps the exact prices (the card rounds) for typing into the game.
+  const what = `${TONE_DOT[verdict.tone]} ${d.qty > 1 ? `${d.qty} × ` : ""}${d.item.name}`;
+  const line = d.lowest === null ? `${what}: ${verdict.label.toLowerCase()}` : d.qty > 1 && d.total !== null ? `${what}: from **${g(d.lowest)}**, **${g(d.total)}** total` : `${what}: **${g(d.lowest)}** each`;
+  const id = d.item.id;
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        // No title: the card shows the name. Without the image the title comes back.
+        title: image.image ? "" : d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name,
+        description: [d.guessed && `_Closest match for "${clip(d.query, 60)}"${d.others.length ? "; others below" : ""}._`, line, ...d.warnings, d.crossCheck && `-# ${clip(d.crossCheck, 300)}`, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
+        color: COLORS[verdict.tone === "good" ? "ok" : verdict.tone === "bad" ? "error" : verdict.tone === "watch" ? "warn" : "info"],
+        ...image,
+        // Without the image the footer carries the market and data age.
+        ...(image.image ? {} : { footer: `Item ${id} · ${d.footer}` }),
+      },
+    ],
+    ...(files ? { files } : {}),
+    controls: d.share
+      ? undefined
+      : [
+          // Other close matches, one tap away (no menu to open).
+          ...(d.others.length ? [d.others.slice(0, 4).map((o): Control => ({ kind: "button", id: cid("pr", o.id, d.qty), label: clip(o.name, 80), emoji: "↪️", style: "secondary" }))] : []),
+          // Tabs: 🖼️ this summary (tap again to refresh), then the drill-down pages.
+          tabRow(id, d.qty, "summary"),
+          [
+            { kind: "button", id: cid("b", id, d.qty, d.buyAt), label: "Bought", emoji: "🛒", style: "success" },
+            { kind: "button", id: cid("pq", id, d.qty), emoji: "🔢", style: "secondary" },
+            { kind: "button", id: cid("tm", id, d.qty), emoji: "⏰", style: "secondary" },
+            { kind: "button", id: cid("v", "p", id, d.qty), emoji: "📋", style: "secondary" },
+            { kind: "button", id: cid("sh", "p", id, d.qty), emoji: "📣", style: "secondary" },
+          ],
+        ],
+  };
 }
 
 const TIMING_CHART = "best-times.png";
@@ -680,6 +1001,8 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const result = findDeals({ inputs: dealInputs, settings: u.settings, budget: Math.min(caps.budget, caps.positionCap || caps.budget), freshness: ctx.freshness, limit: 5 });
   const perDeal = Math.min(caps.budget, caps.positionCap || caps.budget);
   const total = result.deals.reduce((n, d) => n + d.expectedProfit, 0);
+  const budgetArg = money(inv, "budget");
+  if (inv.view !== "full") return dealsCard(env, { result, total, perDeal, budget: caps.budget, budgetArg, footer: marketFooter(ctx, u.preferences.timezone), credits: creditsField(referenceCredits(lookup.referenceSources))?.value ?? null, share: !!inv.share });
   const embed: Embed = {
     // A shared copy shows prices only: quantities, totals and gold profit are sized to the player's budget.
     title: result.deals.length ? `💰 ${result.deals.length} deal${result.deals.length === 1 ? "" : "s"}${inv.share ? "" : ` · ${signed(total)} est. profit`}` : "💰 Deals",
@@ -708,7 +1031,6 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   };
   const credit = creditsField(referenceCredits(lookup.referenceSources));
   if (credit) embed.fields = [...(embed.fields ?? []), credit];
-  const budgetArg = money(inv, "budget");
   const controls: Reply["controls"] = [];
   if (result.deals.length)
     controls.push([
@@ -727,11 +1049,105 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     { kind: "button", id: cid("dr", budgetArg), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("dB"), label: "Change budget", emoji: "💰", style: "secondary" },
     { kind: "button", id: cid("m", "backtest"), label: "Track record", emoji: "🧪", style: "secondary" },
-    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
+    { kind: "button", id: cid("dr", budgetArg), label: "Picture", emoji: "🖼️", style: "secondary" },
   ]);
   if (result.deals.length) controls[controls.length - 1]!.push({ kind: "button", id: cid("sh", "d", budgetArg), label: "Share", emoji: "📣", style: "secondary" });
   warmIcons(env, result.deals.slice(1).map((d) => d.itemId));
   return withIcon(env, withDashboard(env, { ephemeral: true, embeds: [embed], controls }), result.deals[0]?.itemId);
+}
+
+/** Short speed word under a deal's profit on the card. */
+function speedWord(d: { kind: "flip" | "vendor"; expectedDays: number }): string {
+  if (d.kind === "vendor") return "instant";
+  if (d.expectedDays < 1) return "sells fast";
+  if (d.expectedDays <= 2.5) return "1-2 days";
+  if (d.expectedDays <= 5) return "few days";
+  return "slow";
+}
+
+/** /deals as a picture: one row per deal with its icon, buy and list prices, profit and a colored dot. */
+async function dealsCard(
+  env: CommandEnv,
+  d: { result: ReturnType<typeof findDeals>; total: number; perDeal: number; budget: number; budgetArg: number | undefined; footer: string; credits: string | null; share: boolean },
+): Promise<Reply> {
+  const deals = d.result.deals;
+  const controls: NonNullable<Reply["controls"]> = [];
+  if (!d.share && deals.length)
+    controls.push([
+      {
+        kind: "select",
+        id: cid("db"),
+        placeholder: "🛒 Bought one? Record it…",
+        options: deals.map((x, i) => ({
+          label: clip(`${i + 1}. ${x.itemName}`, 100),
+          value: `${x.itemId}:${x.buyQuantity}:${x.averageUnitCost}`,
+          description: clip(`${x.buyQuantity} at ≤ ${g(x.maxUnitPrice)} · ${signed(x.expectedProfit)}`, 100),
+        })),
+      },
+    ]);
+  if (!d.share && deals.length)
+    controls.push([{ kind: "select", id: cid("io"), placeholder: "📈 Open an item's chart and signals…", options: deals.map((x, i) => ({ label: clip(`${i + 1}. ${x.itemName}`, 100), value: String(x.itemId) })) }]);
+  if (!d.share)
+    controls.push([
+      { kind: "button", id: cid("dr", d.budgetArg), label: "", emoji: "🔄", style: "secondary" },
+      { kind: "button", id: cid("dB"), label: "", emoji: "💰", style: "secondary" },
+      { kind: "button", id: cid("m", "backtest"), label: "", emoji: "🧪", style: "secondary" },
+      { kind: "button", id: cid("v", "d", d.budgetArg), label: "", emoji: "📋", style: "secondary" },
+      ...(deals.length ? [{ kind: "button" as const, id: cid("sh", "d", d.budgetArg), label: "", emoji: "📣", style: "secondary" as const }] : []),
+    ]);
+  if (!deals.length) {
+    const tone = d.result.actionable ? "neutral" : "watch";
+    const { files, ...image } = await cardImage(DEALS_CARD, messageCard("No deals right now", d.result.explanation, tone, d.footer));
+    return withDashboard(env, {
+      ephemeral: true,
+      embeds: [{ title: "💰 Deals", description: `${d.result.actionable ? "🔵" : "🟡"} ${d.result.explanation}`, color: d.result.actionable ? COLORS.info : COLORS.warn, ...image }],
+      ...(files ? { files } : {}),
+      controls,
+    });
+  }
+  const icons = await iconImages(env.icons, deals.map((x) => x.itemId), CARD_ICON_WAIT_MS, env.fetchIcon);
+  const svg = dealsCardSvg({
+    total: d.share ? null : d.total,
+    perDeal: d.share ? null : d.perDeal,
+    footer: d.footer,
+    rows: deals.map((x) => ({
+      name: x.itemName,
+      icon: icons.get(x.itemId) ?? null,
+      tone: x.kind === "vendor" || x.confidence === "high" ? "good" : x.confidence === "medium" ? "watch" : "bad",
+      speed: speedWord(x),
+      buyAt: x.maxUnitPrice,
+      listAt: x.targetUnitPrice,
+      vendor: x.kind === "vendor",
+      profit: d.share ? null : x.expectedProfit,
+      roiBps: x.roiBps,
+      quantity: d.share ? null : x.buyQuantity,
+      notes: dots(
+        x.kind === "vendor" ? "Sure thing" : trustTip(x.confidence).text,
+        markupTip(x.roiBps)?.text,
+        x.roiBps !== null && `${roi(x.roiBps)} return`,
+        x.market?.competition === "high" && "crowded",
+        x.market?.wall && `wall at ${gs(x.market.wall.unitPrice)}`,
+      ),
+    })),
+  });
+  const { files, ...image } = await cardImage(DEALS_CARD, svg);
+  const line = d.result.actionable ? "🟢 buy now · 🟡 worth a look · 🔴 risky" : `⚠️ ${d.result.explanation}`;
+  // Without the image, the deals still have to be readable: one short line each.
+  const fallback = image.image ? [] : deals.map((x, i) => `${i + 1}. **${x.itemName}**: buy ≤ ${g(x.maxUnitPrice)}, list ${g(x.targetUnitPrice)}${d.share ? "" : `, ${signed(x.expectedProfit)}`}`);
+  return withDashboard(env, {
+    ephemeral: true,
+    embeds: [
+      {
+        title: image.image ? "" : d.share ? `💰 ${deals.length} deal${deals.length === 1 ? "" : "s"}` : `💰 ${deals.length} deal${deals.length === 1 ? "" : "s"} · ${signed(d.total)}`,
+        description: [line, ...fallback, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
+        color: d.result.actionable ? COLORS.ok : COLORS.warn,
+        ...image,
+        ...(image.image ? {} : { footer: d.footer }),
+      },
+    ],
+    ...(files ? { files } : {}),
+    controls,
+  });
 }
 
 const BACKTEST_HOLD_DAYS = 3;
@@ -1066,6 +1482,7 @@ async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {
   const view = await getPortfolioView(env, inv.caller.discordUserId);
   const p = view.portfolio;
   const active = view.listings.filter((l) => l.status === "active");
+  if (inv.view !== "full") return portfolioCard(env, view, inv.share);
   if (inv.share === "safe") return portfolioWithoutGold(view);
   return withDashboard(env, {
     ephemeral: true,
@@ -1114,6 +1531,72 @@ async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {
   });
 }
 
+const CARD_HOLDINGS = 5;
+
+/** /portfolio as a picture: what everything is worth, four numbers, and the top holdings with icons. */
+async function portfolioCard(env: CommandEnv, view: Awaited<ReturnType<typeof getPortfolioView>>, share: Invocation["share"]): Promise<Reply> {
+  const p = view.portfolio;
+  const hide = share === "safe";
+  const active = view.listings.filter((l) => l.status === "active");
+  const bps = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 10_000) : null);
+  const held = [...p.positions].filter((x) => x.quantity > 0).sort((a, b) => (b.projectedValue ?? b.totalCost) - (a.projectedValue ?? a.totalCost));
+  const top = held.slice(0, CARD_HOLDINGS);
+  const icons = await iconImages(env.icons, top.map((x) => x.itemId), CARD_ICON_WAIT_MS, env.fetchIcon);
+  const warning = view.reconciliation.ok ? null : "Ledger check failed: tap 📋 for details";
+  const footer = dots(view.market.label, !hide && view.market.source, view.market.freshness.ageMs !== null && `prices ${formatAge(view.market.freshness.ageMs)} old`);
+  const svg = portfolioCardSvg({
+    worth: hide ? null : p.projected.netLiquidationValue,
+    cash: hide ? null : p.cash,
+    inItems: hide ? null : p.costBasis,
+    realized: hide ? null : p.realized.pnl,
+    unrealized: hide ? null : p.projected.unrealizedPnl,
+    realizedBps: bps(p.realized.pnl, p.realized.costOfGoodsSold),
+    unrealizedBps: bps(p.projected.unrealizedPnl, p.costBasis),
+    rows: top.map((x) => ({
+      name: x.name,
+      icon: icons.get(x.itemId) ?? null,
+      quantity: x.quantity,
+      listed: x.listedQuantity,
+      worth: hide ? null : x.projectedValue,
+      changeBps: x.projectedPnl !== null ? bps(x.projectedPnl, x.totalCost) : null,
+    })),
+    more: held.length - top.length,
+    warning: hide ? null : warning,
+    footer,
+  });
+  const { files, ...image } = await cardImage(PORTFOLIO_CARD, svg);
+  const credits = creditsField(view.credits)?.value;
+  const line = hide
+    ? "Gold amounts are hidden."
+    : dots(`💵 Cash **${g(p.cash)}**`, `worth **${gs(p.projected.netLiquidationValue)}**`);
+  const fallback = image.image ? [] : top.map((x) => `**${x.quantity}** ${x.name}${!hide && x.projectedValue !== null ? ` · ≈ ${gs(x.projectedValue)}` : ""}`);
+  return withDashboard(env, {
+    ephemeral: true,
+    embeds: [
+      {
+        title: image.image ? "" : "📒 Portfolio",
+        description: [view.reconciliation.ok || hide ? "" : `⚠️ ${warning}`, line, ...fallback, credits && `-# ${credits}`].filter(Boolean).join("\n"),
+        color: view.reconciliation.ok ? COLORS.info : COLORS.error,
+        ...image,
+        ...(image.image ? {} : { footer }),
+      },
+    ],
+    ...(files ? { files } : {}),
+    controls: share
+      ? undefined
+      : [
+          ...(portfolioComponents(p.positions, active) ?? []).slice(0, -1),
+          ...(held.length ? [[{ kind: "select" as const, id: cid("io"), placeholder: "📈 Open a holding's chart and signals…", options: held.slice(0, 25).map((x) => ({ label: clip(x.name, 100), value: String(x.itemId) })) }]] : []),
+          [
+            { kind: "button", id: cid("po"), label: "", emoji: "🔄", style: "secondary" },
+            { kind: "button", id: cid("m", "profit"), label: "", emoji: "📈", style: "secondary" },
+            { kind: "button", id: cid("v", "o"), label: "", emoji: "📋", style: "secondary" },
+            { kind: "button", id: cid("shO"), label: "", emoji: "📣", style: "secondary" },
+          ],
+        ],
+  });
+}
+
 function portfolioComponents(
   positions: { itemId: number; name: string; quantity: number; listedQuantity: number }[],
   active: { itemId: number; quantity: number; unitPriceCopper: number }[],
@@ -1146,7 +1629,7 @@ function portfolioComponents(
   rows.push([
     { kind: "button", id: cid("po"), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
-    { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🏠", style: "secondary" },
+    { kind: "button", id: cid("po"), label: "Picture", emoji: "🖼️", style: "secondary" },
     { kind: "button", id: cid("shO"), label: "Share", emoji: "📣", style: "secondary" },
   ]);
   return rows;
