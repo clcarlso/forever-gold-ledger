@@ -3,6 +3,7 @@ import { COMMANDS } from "@fgl/commands";
 import { buildAllCommands, toDiscordReply } from "../src/discord";
 import { parseCommandLine } from "../src/parse";
 import { inviteUrl } from "../src/invite";
+import { registerTargets } from "../src/register";
 
 describe("Discord command registration payload", () => {
   it("builds valid guild-only commands with no default permissions", () => {
@@ -18,11 +19,18 @@ describe("Discord command registration payload", () => {
     expect(craft.options?.map((o) => o.name)).toEqual(["opportunities", "record"]);
   });
 
-  it("invite link asks for zero permissions and the two scopes", () => {
+  it("invite link asks only for Pin Messages and the two scopes", () => {
     const u = new URL(inviteUrl("123", "456"));
-    expect(u.searchParams.get("permissions")).toBe("0");
+    expect(u.searchParams.get("permissions")).toBe(String(1n << 51n));
     expect(u.searchParams.get("scope")).toBe("bot applications.commands");
     expect(u.searchParams.get("guild_id")).toBe("456");
+    expect(new URL(inviteUrl("123")).searchParams.has("guild_id")).toBe(false);
+  });
+
+  it("registers in the test server and every allowlisted server once", () => {
+    expect(registerTargets({ DISCORD_GUILD_ID: "1", DISCORD_ALLOWED_GUILD_IDS: ["1", "2", " 3 "] })).toEqual(["1", "2", "3"]);
+    expect(registerTargets({ DISCORD_GUILD_ID: undefined, DISCORD_ALLOWED_GUILD_IDS: ["2"] })).toEqual(["2"]);
+    expect(registerTargets({ DISCORD_GUILD_ID: "", DISCORD_ALLOWED_GUILD_IDS: [] })).toEqual([]);
   });
 
   it("converts replies to embeds and link buttons within Discord limits", () => {

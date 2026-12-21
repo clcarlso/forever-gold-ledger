@@ -169,8 +169,20 @@ Umbral Market needs no key. It gives Blizzard's hourly prices for every item in 
 5. **OAuth2:** copy the Client Secret into `DISCORD_CLIENT_SECRET` and add the redirect `<DASHBOARD_URL>/api/auth/callback` (locally `http://localhost:3000/api/auth/callback`). The dashboard only asks for the `identify` scope.
 6. In the Discord app, turn on **Settings → Advanced → Developer Mode**. Right-click your test server and copy its ID into `DISCORD_GUILD_ID` and `DISCORD_ALLOWED_GUILD_IDS`. Right-click yourself and copy your user ID into `DISCORD_ALLOWED_USER_IDS`.
 7. Generate `SESSION_SECRET` (for example `openssl rand -base64 48`).
-8. Run `pnpm bot:invite-url`, open the link, pick your test server and authorize. It asks for the `bot` and `applications.commands` scopes with **zero permissions**.
-9. Run `pnpm bot:register` (guild commands, appear instantly; `--dry-run` prints the payload), then `pnpm bot` and try `/ping`.
+8. Run `pnpm bot:invite-url`, open the link, pick your test server and authorize. It asks for the `bot` and `applications.commands` scopes and one permission, **Pin Messages**, so `/panel` can pin itself.
+9. Run `pnpm bot:register` (registers in `DISCORD_GUILD_ID` and every server in `DISCORD_ALLOWED_GUILD_IDS`, appear instantly; `--dry-run` prints the payload), then `pnpm bot` and try `/ping`.
+
+### Add the bot to another server
+
+1. Copy the new server's ID (right-click it with Developer Mode on) and add it to `DISCORD_ALLOWED_GUILD_IDS`, comma-separated, for example `DISCORD_ALLOWED_GUILD_IDS=316341274166820866,123456789012345678`.
+2. Run `pnpm bot:invite-url`, open the link, pick the new server and authorize. You need **Manage Server** there. (`pnpm bot:invite-url -- --guild <id>` prints a link locked to one server, handy to send to that server's owner.)
+3. Run `pnpm bot:register`. It registers the commands in every allowed server and tells you if the bot isn't in one yet.
+4. Restart `pnpm bot` so it reads the new allowlist.
+5. If `DISCORD_ALLOWED_USER_IDS` is set, only those people can use the bot. Add your friends' user IDs, or leave it empty to let everyone in the allowed servers use it.
+
+For a channel in a server the bot is already in, nothing is needed: commands work in every channel the bot can see. For a private channel, add **Forever Gold Ledger** in the channel's **Permissions**.
+
+`pnpm bot:register -- --global` registers the commands once for every server the bot is in instead, and removes the per-server copies so nothing shows twice. Discord can take up to an hour to show global commands, and the allowlist still decides where they work.
 
 ## Blizzard Battle.net setup (you do this)
 
