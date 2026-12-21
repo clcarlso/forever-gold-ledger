@@ -1,8 +1,6 @@
-import { and, eq, inArray, ne } from "drizzle-orm";
-import { items, marketPrices, type DbOrTx } from "@fgl/db";
-import { median } from "@fgl/engine";
-import { groupOf, type ItemGroupKey } from "./groups";
-import { getHistory } from "./repository";
+import { and, eq, gte, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
+import { items, marketPrices, sourceSnapshots, type DbOrTx } from "@fgl/db";
+import { ITEM_GROUPS, groupOf, type ItemGroupKey } from "./groups";
 import type { MarketContext } from "./service";
 
 export type BrowseSort = "price" | "supply" | "deal" | "name";
@@ -20,8 +18,11 @@ export interface BrowseRow {
   vsUsualBps: number | null;
 }
 
+/** A category, or "all" for every item in any category (the cross-category bargain list). */
+export type BrowseGroupKey = ItemGroupKey | "all";
+
 export interface BrowseResult {
-  group: ItemGroupKey;
+  group: BrowseGroupKey;
   sort: BrowseSort;
   /** Every item in the group, listed now or not. */
   total: number;
@@ -34,7 +35,7 @@ export interface BrowseResult {
   notListed: string[];
 }
 
-export const BROWSE_PAGE_SIZE = 20;
+export const BROWSE_PAGE_SIZE = 10;
 export const USUAL_DAYS = 7;
 /** "Best deals" ranks at most this many items (the most listed): enough for any material group. */
 const DEAL_RANK_LIMIT = 400;
@@ -45,6 +46,58 @@ function chunks<T>(xs: T[], n: number): T[][] {
   return out;
 }
 
+/** Below this much under usual (in basis points) an item counts as cheap, above the same over as dear. */
+export const USUAL_BAND_BPS = 1000;
+
+const usualCache = new Map<string, Map<number, number>>();
+
+/**
+ * Each item's usual price: the median of its hourly lowest prices over the
+ * last USUAL_DAYS days, from three observations at least (so one odd hour is
+ * not "usual"). One query for any number of items; without `itemIds` it
+ * covers the whole market and is kept for the snapshot it was worked out at.
+ */
+export async function usualPrices(
+  db: DbOrTx,
+  ctx: Pick<MarketContext, "market" | "snapshot" | "now">,
+  opts: { itemIds?: number[]; exclude?: string[] } = {},
+): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  if (opts.itemIds && !opts.itemIds.length) return out;
+  const key = opts.itemIds ? null : `${ctx.market.id}:${ctx.snapshot?.id ?? "none"}:${(opts.exclude ?? []).join(",")}`;
+  if (key && usualCache.has(key)) return usualCache.get(key)!;
+  const since = new Date(ctx.now.getTime() - USUAL_DAYS * 86_400_000);
+  const until = new Date(ctx.now.getTime() + 60_000);
+  const usual = sql<number>`floor(percentile_cont(0.5) within group (order by ${marketPrices.minUnitPriceCopper}))`.mapWith(Number);
+  const where = (ids?: number[]) =>
+    and(
+      eq(sourceSnapshots.marketId, ctx.market.id),
+      gte(sourceSnapshots.observedAt, since),
+      lt(sourceSnapshots.observedAt, until),
+      sql`${marketPrices.minUnitPriceCopper} > 0`,
+      opts.exclude?.length ? notInArray(sourceSnapshots.provider, opts.exclude) : undefined,
+      ids ? inArray(marketPrices.itemId, ids) : undefined,
+    );
+  const parts = opts.itemIds ? chunks(opts.itemIds, 1000) : [undefined];
+  for (const ids of parts) {
+    const rows = await db
+      .select({ itemId: marketPrices.itemId, usual })
+      .from(marketPrices)
+      .innerJoin(sourceSnapshots, eq(marketPrices.snapshotId, sourceSnapshots.id))
+      .where(where(ids))
+      .groupBy(marketPrices.itemId)
+      .having(sql`count(*) >= 3`);
+    for (const r of rows) out.set(r.itemId, r.usual);
+  }
+  if (key) {
+    usualCache.clear();
+    usualCache.set(key, out);
+  }
+  return out;
+}
+
+const vsBps = (price: number | null, usual: number | null) => (usual && price !== null ? Math.round(((price - usual) / usual) * 10_000) : null);
+
 /**
  * Every item of one kind (ores, bars, herbs...) with its price now from the
  * latest stored snapshot, units listed, and how that compares with its usual
@@ -53,7 +106,7 @@ function chunks<T>(xs: T[], n: number): T[][] {
 export async function browseGroup(
   db: DbOrTx,
   ctx: Pick<MarketContext, "market" | "snapshot" | "now">,
-  group: ItemGroupKey,
+  group: BrowseGroupKey,
   opts: { sort?: BrowseSort; page?: number; exclude?: string[] } = {},
 ): Promise<BrowseResult> {
   const sort = opts.sort ?? "price";
@@ -61,7 +114,7 @@ export async function browseGroup(
     .select({ id: items.id, name: items.name, itemClass: items.itemClass, itemSubclass: items.itemSubclass })
     .from(items)
     .where(ne(items.category, "quest"));
-  const members = all.filter((i) => !i.name.startsWith("Item ") && groupOf(i) === group);
+  const members = all.filter((i) => !i.name.startsWith("Item ") && (group === "all" ? groupOf(i) !== null : groupOf(i) === group));
 
   const now = new Map<number, { price: number; quantity: number }>();
   if (ctx.snapshot && members.length) {
@@ -79,14 +132,10 @@ export async function browseGroup(
 
   const addUsual = async (subset: BrowseRow[]) => {
     if (!subset.length) return;
-    const since = new Date(ctx.now.getTime() - USUAL_DAYS * 86_400_000);
-    const until = new Date(ctx.now.getTime() + 60_000);
-    const history = await getHistory(db, ctx.market.id, subset.map((r) => r.id), since, until, opts.exclude);
+    const usual = await usualPrices(db, ctx, { itemIds: subset.map((r) => r.id), exclude: opts.exclude });
     for (const r of subset) {
-      const prices = (history.get(r.id) ?? []).map((p) => p.minUnitPrice).filter((p) => p > 0);
-      // Three observations at least, so one odd hour is not "usual".
-      r.usual = prices.length >= 3 ? median(prices) : null;
-      r.vsUsualBps = r.usual && r.price !== null ? Math.round(((r.price - r.usual) / r.usual) * 10_000) : null;
+      r.usual = usual.get(r.id) ?? null;
+      r.vsUsualBps = vsBps(r.price, r.usual);
     }
   };
 
@@ -103,4 +152,83 @@ export async function browseGroup(
   const shown = listed.slice(page * BROWSE_PAGE_SIZE, (page + 1) * BROWSE_PAGE_SIZE);
   if (sort !== "deal") await addUsual(shown);
   return { group, sort, total: rows.length, listed: listed.length, page, pages, rows: shown, notListed: page === pages - 1 ? unlisted.map((r) => r.name) : [] };
+}
+
+export interface GroupSummary {
+  group: ItemGroupKey;
+  /** Items in the group with listings now. */
+  listed: number;
+  /** Of those, how many are 10% or more under / over their usual price. */
+  below: number;
+  over: number;
+  /** Median of the listed items' "now vs usual" (bps); null when none has a usual price yet. */
+  vsUsualBps: number | null;
+  /** Gold on the AH in this group now: lowest price × units, summed (copper). */
+  value: number;
+  /** The group's item with the most gold listed (its icon stands for the group). */
+  top: { id: number; name: string } | null;
+  /** The item furthest under its usual price, if any is 10% or more under. */
+  bargain: { id: number; name: string; vsUsualBps: number } | null;
+}
+
+export interface MarketOverview {
+  groups: GroupSummary[];
+  /** Items listed now, in any group. */
+  listed: number;
+  below: number;
+  over: number;
+}
+
+/**
+ * The whole auction house at a glance, one line per category: how many items
+ * are up, how their prices compare with usual and how many are cheap now.
+ * Groups come in menu order (ITEM_GROUPS).
+ */
+export async function marketOverview(db: DbOrTx, ctx: Pick<MarketContext, "market" | "snapshot" | "now">, opts: { exclude?: string[] } = {}): Promise<MarketOverview> {
+  const all = await db
+    .select({ id: items.id, name: items.name, itemClass: items.itemClass, itemSubclass: items.itemSubclass })
+    .from(items)
+    .where(ne(items.category, "quest"));
+  const now = new Map<number, { price: number; quantity: number }>();
+  if (ctx.snapshot) {
+    const rows = await db
+      .select({ itemId: marketPrices.itemId, min: marketPrices.minUnitPriceCopper, qty: marketPrices.totalQuantity })
+      .from(marketPrices)
+      .where(eq(marketPrices.snapshotId, ctx.snapshot.id));
+    for (const r of rows) now.set(r.itemId, { price: r.min, quantity: r.qty });
+  }
+  const usual = ctx.snapshot ? await usualPrices(db, ctx, { exclude: opts.exclude }) : new Map<number, number>();
+  const byGroup = new Map<ItemGroupKey, { id: number; name: string; value: number; bps: number | null }[]>();
+  for (const i of all) {
+    const p = now.get(i.id);
+    if (!p || p.price <= 0 || i.name.startsWith("Item ")) continue;
+    const gk = groupOf(i);
+    if (!gk) continue;
+    const list = byGroup.get(gk) ?? [];
+    list.push({ id: i.id, name: i.name, value: p.price * p.quantity, bps: vsBps(p.price, usual.get(i.id) ?? null) });
+    byGroup.set(gk, list);
+  }
+  const groups = ITEM_GROUPS.map((gr): GroupSummary => {
+    const list = byGroup.get(gr.key) ?? [];
+    const bps = list.map((x) => x.bps).filter((b): b is number => b !== null).sort((a, b) => a - b);
+    const mid = bps.length >> 1;
+    const cheapest = list.filter((x) => x.bps !== null && x.bps <= -USUAL_BAND_BPS).sort((a, b) => a.bps! - b.bps!)[0];
+    const top = [...list].sort((a, b) => b.value - a.value)[0];
+    return {
+      group: gr.key,
+      listed: list.length,
+      below: list.filter((x) => x.bps !== null && x.bps <= -USUAL_BAND_BPS).length,
+      over: list.filter((x) => x.bps !== null && x.bps >= USUAL_BAND_BPS).length,
+      vsUsualBps: bps.length ? (bps.length % 2 ? bps[mid]! : Math.round((bps[mid - 1]! + bps[mid]!) / 2)) : null,
+      value: list.reduce((s, x) => s + x.value, 0),
+      top: top ? { id: top.id, name: top.name } : null,
+      bargain: cheapest ? { id: cheapest.id, name: cheapest.name, vsUsualBps: cheapest.bps! } : null,
+    };
+  });
+  return {
+    groups,
+    listed: groups.reduce((s, x) => s + x.listed, 0),
+    below: groups.reduce((s, x) => s + x.below, 0),
+    over: groups.reduce((s, x) => s + x.over, 0),
+  };
 }

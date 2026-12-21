@@ -40,7 +40,7 @@ describe("item pages", () => {
 
   it("trade plan splits the sale into cost, AH cut, fees and profit, and shows your position", () => {
     const svg = planPageSvg({ ...head, quantity: 20, cost: 150_000, listAt: 9_100, cutBps: 500, allowance: 182, maxBuy: 6_800, targetRoiBps: 2500, sellsIn: "~5h", holding: { quantity: 30, averageCost: 12_000, worth: 260_000 } });
-    for (const s of ["IF YOU BUY 20 AND LIST THEM", "you pay", "AH cut", "fees/risk", "profit", "BREAK-EVEN", "Over your cap", "YOU HOLD", "WORTH NOW"]) expect(svg, s).toContain(s);
+    for (const s of ["BUY 20 NOW, RELIST AT", "you pay", "AH 5%", "deposit &amp; undercuts", "you keep", "BREAK-EVEN", "Over your cap", "YOU HOLD", "WORTH NOW"]) expect(svg, s).toContain(s);
   });
 });
 
@@ -56,16 +56,30 @@ describe("tabs under /price", () => {
   afterAll(() => h.close());
   const caller = { discordUserId: "tabber", guildId: null };
 
-  it("the summary has a tab row, and each tab swaps in its own picture with that tab highlighted", async () => {
+  it("the summary is one picture with every view, and old tab buttons still work", async () => {
     const summary = await execute(env, { name: "price", options: { item: "Copper Bar", quantity: 5 }, interactionId: "t0", caller } satisfies Invocation);
-    const tabs = summary.controls![0]!;
-    expect(tabs.map((c) => c.id)).toEqual([cid("pr", 2840, 5), cid("it", "c", 2840, 5), cid("it", "s", 2840, 5), cid("it", "d", 2840, 5), cid("it", "t", 2840, 5)]);
+    expect(summary.files?.map((f) => f.name)).toEqual(["price.png"]);
+    expect((summary.controls ?? []).flat().some((c) => c.id.startsWith(cid("it", "c")))).toBe(false);
     for (const [code, file] of [["c", "chart.png"], ["s", "signals.png"], ["d", "depth.png"], ["t", "plan.png"]] as const) {
       const page = await interact(env, { customId: cid("it", code, 2840, 5), interactionId: `t-${code}`, caller });
       expect(page.files?.map((f) => f.name), code).toEqual([file]);
-      const row = page.controls![0]!;
-      expect(row.find((c) => c.kind === "button" && c.style === "primary")?.id, code).toBe(cid("it", code, 2840, 5));
     }
+  });
+
+  it("the /price board puts sections two to a row and draws the order book ladder", async () => {
+    const { dashboardSvg } = await import("../src/price-board");
+    const { bookPanelSvg, PAGE_HEADER_H } = await import("../src/item-pages");
+    const book = bookPanelSvg({ levels: [{ price: 72_50, quantity: 4, wall: false }, { price: 79_99, quantity: 220, wall: true }], more: 30, within5: 4, yourLast: 72_50, quantity: 4, sellsIn: "~5h", bestTimes: "cheapest 4–7 AM" });
+    for (const t of ["220 wall", "+30 more above", "4 within 5% of cheapest", "YOURS SELL IN", "BEST TIMES"]) expect(book, t).toContain(t);
+    const chart = chartPageSvg({ ...head, ind, floor: 7600, ceiling: 10400, soldDaily: [], timeZone: "UTC" });
+    const svg = dashboardSvg([
+      { title: "Price now", color: "#fff", svg: book },
+      { title: "Price chart", color: "#fff", svg: chart, cropTop: PAGE_HEADER_H },
+      { title: "Order book", color: "#fff", svg: book },
+    ]);
+    for (const t of ["PRICE NOW", "PRICE CHART", "ORDER BOOK"]) expect(svg, t).toContain(t);
+    expect(svg).toMatch(/^<svg[^>]+width="2484"/);
+    expect(svg).toContain(`viewBox="0 ${PAGE_HEADER_H} 1200`);
   });
 
   it("deals and portfolio menus open an item's page", async () => {

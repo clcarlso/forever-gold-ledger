@@ -37,7 +37,7 @@ import {
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
 import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
-import { browse } from "./browse";
+import { browse, marketBoard } from "./browse";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
@@ -52,10 +52,11 @@ import { createPanel } from "./panel";
 import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 import { dealTips, profitLine, tip } from "./render";
-import { WIDE_W, iconImages, messageCard, renderCardPng } from "./card";
+import { CARD, WIDE_W, iconImages, messageCard, renderCardPng } from "./card";
 import { buyMeter, plan as tradePlan, tabRow, TAB_TITLE, type StockTab } from "./stock";
-import { chartPageSvg, depthPageSvg, planPageSvg, signalsPageSvg } from "./item-pages";
-import { DEALS_ON_CARD, dealsCardSvg, portfolioCardSvg, priceCardSvg, type PriceCardData, type PriceRead } from "./reply-cards";
+import { PAGE_HEADER_H, bookPanelSvg, chartPageSvg, depthPageSvg, planPageSvg, signalsPageSvg } from "./item-pages";
+import { dashboardSvg, type DashboardSection } from "./price-board";
+import { DEALS_ON_CARD, INVEST_ON_CARD, investCardSvg, type InvestBucket, dealsCardSvg, portfolioCardSvg, priceCardSvg, type PriceCardData, type PriceRead } from "./reply-cards";
 
 export interface Caller {
   discordUserId: string;
@@ -525,8 +526,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
     const timingInfo = trend && trend.samples >= 2 ? priceTiming(trend.points, u.preferences.timezone) : null;
     const liq = sales && listings ? liquidity(sales.perDay, quote.availableQuantity, qty) : null;
     const cross = fields.find((f) => f.name === "Cross-check")?.value ?? null;
-    if (inv.view) {
-      return stockPage(env, u, inv.view, {
+    const pageData = {
         item,
         qty,
         lowest,
@@ -542,9 +542,10 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         footer: marketFooter(ctx, u.preferences.timezone),
         credits: fields.find((f) => f.name === "Data credits")?.value ?? null,
         marketKey: ctx.market.key,
-      });
-    }
-    return priceCard(env, {
+      };
+    // Old messages may still have the tab buttons.
+    if (inv.view) return stockPage(env, u, inv.view, pageData);
+    return priceCard(env, u, pageData, {
       read: marketReadOf({ trend, signals, analysis, timing: timingInfo, liq }),
       crossCheck: cross,
       item,
@@ -685,7 +686,8 @@ function shortSellIn(liq: ReturnType<typeof liquidity> | null | undefined): stri
 }
 
 /** One drill-down page of an item (📈 chart, 📊 signals, 📚 depth, 🧮 plan), with the tab row to move between them. */
-async function stockPage(
+/** One detail page of an item as a picture, with the line that explains it. */
+async function tabSvg(
   env: CommandEnv,
   u: UserCtx,
   tab: StockTab,
@@ -706,9 +708,9 @@ async function stockPage(
     credits: string | null;
     marketKey: string;
   },
-): Promise<Reply> {
-  const icons = await iconImages(env.icons, [d.item.id], CARD_ICON_WAIT_MS, env.fetchIcon);
-  const head = { name: d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name, icon: icons.get(d.item.id) ?? null, tab: TAB_TITLE[tab], price: d.lowest, footer: d.footer };
+  icon: string | null,
+): Promise<{ svg: string | null; line: string }> {
+  const head = { name: d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name, icon, tab: TAB_TITLE[tab], price: d.lowest, footer: d.footer };
   const ind = indicators(d.history);
   const read = marketReadOf({ trend: d.trend, signals: d.signals, analysis: d.analysis, timing: null, liq: d.liq });
   let svg: string | null = null;
@@ -756,6 +758,34 @@ async function stockPage(
     });
     line = p.listAt !== null ? `🧮 Buy at or under **${g(p.maxBuy ?? 0)}** each, list at **${g(p.listAt)}**. Uses your /settings return target and AH cut.` : "🧮 Nothing listed to plan with.";
   }
+  return { svg, line };
+}
+
+async function stockPage(
+  env: CommandEnv,
+  u: UserCtx,
+  tab: StockTab,
+  d: {
+    item: ItemRow;
+    qty: number;
+    lowest: number | null;
+    quote: Awaited<ReturnType<MarketService["quote"]>>["quote"];
+    book: Awaited<ReturnType<MarketService["quote"]>>["book"];
+    history: Awaited<ReturnType<MarketService["trendHistory"]>>;
+    trend: PriceTrend | null;
+    signals: PriceSignals | null;
+    analysis: ReturnType<typeof analyzeDepth> | null;
+    liq: ReturnType<typeof liquidity> | null;
+    sales: SalesSummary | null;
+    typical: number | null;
+    footer: string;
+    credits: string | null;
+    marketKey: string;
+  },
+): Promise<Reply> {
+  const icons = await iconImages(env.icons, [d.item.id], CARD_ICON_WAIT_MS, env.fetchIcon);
+  const { svg, line } = await tabSvg(env, u, tab, d, icons.get(d.item.id) ?? null);
+  const head = { name: d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name };
   const { files, ...image } = svg ? await cardImage(`${tab}.png`, svg) : {};
   return {
     ephemeral: true,
@@ -784,6 +814,8 @@ async function stockPage(
 /** /price as a picture: icon, verdict, big price, trend line and four numbers. One line of text, icon buttons. */
 async function priceCard(
   env: CommandEnv,
+  u: UserCtx,
+  pageData: Parameters<typeof stockPage>[3],
   d: {
     item: ItemRow;
     qty: number;
@@ -823,7 +855,10 @@ async function priceCard(
     footer: d.footer,
     read: d.read,
   });
-  const { files, ...image } = await cardImage(PRICE_CARD, svg);
+  // Everything on one picture: the summary, then the chart, signals, plan and order book.
+  // Shared copies keep only the summary (the plan shows your own position).
+  const board = d.share ? svg : await priceBoard(env, u, pageData, svg, d.read, icons.get(d.item.id) ?? null);
+  const { files, ...image } = await cardImage(PRICE_CARD, board);
   // The card has it all; the line keeps the exact prices (the card rounds) for typing into the game.
   const what = `${TONE_DOT[verdict.tone]} ${d.qty > 1 ? `${d.qty} × ` : ""}${d.item.name}`;
   const line = d.lowest === null ? `${what}: ${verdict.label.toLowerCase()}` : d.qty > 1 && d.total !== null ? `${what}: from **${g(d.lowest)}**, **${g(d.total)}** total` : `${what}: **${g(d.lowest)}** each`;
@@ -842,7 +877,7 @@ async function priceCard(
       {
         // No title: the card shows the name. Without the image the title comes back.
         title: image.image ? "" : d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name,
-        description: [d.guessed && `_Closest match for "${clip(d.query, 60)}"${d.others.length ? "; others below" : ""}._`, line, ...readLines, ...d.warnings, d.crossCheck && `-# ${clip(d.crossCheck, 300)}`, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
+        description: [d.guessed && `_Closest match for "${clip(d.query, 60)}"${d.others.length ? "; others below" : ""}._`, line, ...readLines, ...d.warnings, image.image && !d.share && "-# Tap the picture to open it full size.", d.crossCheck && `-# ${clip(d.crossCheck, 300)}`, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
         color: COLORS[verdict.tone === "good" ? "ok" : verdict.tone === "bad" ? "error" : verdict.tone === "watch" ? "warn" : "info"],
         ...image,
         // Without the image the footer carries the market and data age.
@@ -855,17 +890,46 @@ async function priceCard(
       : [
           // Other close matches, one tap away (no menu to open).
           ...(d.others.length ? [d.others.slice(0, 4).map((o): Control => ({ kind: "button", id: cid("pr", o.id, d.qty), label: clip(o.name, 80), emoji: "↪️", style: "secondary" }))] : []),
-          // Tabs: 🖼️ this summary (tap again to refresh), then the drill-down pages.
-          tabRow(id, d.qty, "summary"),
           [
+            { kind: "button", id: cid("pr", id, d.qty), label: "Refresh", emoji: "🔄", style: "secondary" },
             { kind: "button", id: cid("b", id, d.qty, d.buyAt), label: "Bought", emoji: "🛒", style: "success" },
             { kind: "button", id: cid("pq", id, d.qty), label: "Quantity", emoji: "🔢", style: "secondary" },
             { kind: "button", id: cid("tm", id, d.qty), label: "Best times", emoji: "⏰", style: "secondary" },
             { kind: "button", id: cid("v", "p", id, d.qty), label: "Details", emoji: "📋", style: "secondary" },
+          ],
+          [
             { kind: "button", id: cid("sh", "p", id, d.qty), label: "Share", emoji: "📣", style: "secondary" },
           ],
         ],
   };
+}
+
+/** The /price board: summary card, then chart, buy or sell, trade plan and order book, in one column. */
+async function priceBoard(env: CommandEnv, u: UserCtx, pd: Parameters<typeof stockPage>[3], summary: string, read: PriceRead, icon: string | null): Promise<string> {
+  // One footer for the board (on the summary); the pages drop theirs.
+  const page = async (tab: StockTab) => (await tabSvg(env, u, tab, { ...pd, footer: "" }, icon)).svg;
+  const [chart, signals, plan] = await Promise.all([page("chart"), page("signals"), page("plan")]);
+  const a = pd.analysis;
+  const book = bookPanelSvg({
+    levels: (a?.depth.levels ?? []).map((l) => ({ price: l.unitPrice, quantity: l.quantity, wall: l.wall })),
+    more: Math.max(0, (a?.depth.totalUnits ?? 0) - (a?.depth.levels ?? []).slice(0, 10).reduce((n, l) => n + l.quantity, 0)),
+    within5: read.within5,
+    yourLast: pd.quote.filled ? (pd.quote.marginalUnitPrice ?? null) : null,
+    quantity: pd.qty,
+    sellsIn: read.sellsIn,
+    bestTimes: read.bestTimes,
+    spread: read.spread,
+    competition: a && read.competition ? { ...read.competition, undercuts: a.competition.undercuts } : null,
+    totalUnits: a?.depth.totalUnits ?? 0,
+    typical: pd.typical,
+  });
+  const sections: DashboardSection[] = [{ title: "Price now", color: CARD.text, svg: summary }];
+  if (chart) sections.push({ title: "Price chart", color: CARD.blue, svg: chart, cropTop: PAGE_HEADER_H });
+  if (signals) sections.push({ title: "Buy or sell?", color: CARD.yellow, svg: signals, cropTop: PAGE_HEADER_H });
+  if (plan) sections.push({ title: "Trade plan", color: CARD.gold, svg: plan, cropTop: PAGE_HEADER_H });
+  sections.push({ title: "Order book", color: CARD.green, svg: book });
+  // One tall column, read top to bottom.
+  return dashboardSvg(sections, 1);
 }
 
 const TIMING_CHART = "best-times.png";
@@ -1105,7 +1169,7 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const ctx = await u.market.context(env.now());
   const { dealInputs, cash, lookup } = await engineInputs(env, u, ctx);
   const caps = planCaps(cash, u.settings, money(inv, "budget"));
-  const result = findDeals({ inputs: dealInputs, settings: u.settings, budget: Math.min(caps.budget, caps.positionCap || caps.budget), freshness: ctx.freshness, limit: 5 });
+  const result = findDeals({ inputs: dealInputs, settings: u.settings, budget: Math.min(caps.budget, caps.positionCap || caps.budget), freshness: ctx.freshness, limit: DEALS_ON_CARD });
   const perDeal = Math.min(caps.budget, caps.positionCap || caps.budget);
   const total = result.deals.reduce((n, d) => n + d.expectedProfit, 0);
   const budgetArg = money(inv, "budget");
@@ -1362,7 +1426,7 @@ async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
     controls: [
       [
         { kind: "button", id: cid("m", "deals"), label: "Deals now", emoji: "💰", style: "success" },
-        { kind: "button", id: cid("m", "menu"), label: "Menu", emoji: "🧭", style: "secondary" },
+        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
       ],
     ],
   };
@@ -1416,8 +1480,9 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
   const { lookup, dealInputs, unlisted, cash } = await engineInputs(env, u, ctx);
   const caps = planCaps(cash, u.settings, money(inv, "budget"));
   const dealResult = findDeals({ inputs: dealInputs, settings: u.settings, budget: caps.budget, freshness: ctx.freshness, limit: 25 });
+  const recipes = await getRecipes(env.db);
   const craftResult = findCraftOpportunities({
-    recipes: await getRecipes(env.db),
+    recipes,
     character: { professions: u.character.professions, knownRecipeIds: u.character.knownRecipeIds },
     holdings: unlisted,
     market: lookup,
@@ -1437,6 +1502,59 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
   });
   // Still the untouched starting bankroll: the plan is sized on a number the player never set.
   const defaultCash = cash === DEFAULT_STARTING_BANKROLL && u.preferences.startingBankrollCopper === DEFAULT_STARTING_BANKROLL;
+  if (inv.view !== "full" && plan.allocations.length) {
+    const outputOf = new Map(recipes.map((r) => [r.id, r.outputItemId]));
+    const iconId = (a: (typeof plan.allocations)[number]) => (a.kind === "craft" ? (outputOf.get(a.itemOrRecipeId) ?? null) : a.itemOrRecipeId);
+    const top = plan.allocations;
+    const icons = await iconImages(env.icons, top.slice(0, INVEST_ON_CARD).map(iconId).filter((x): x is number => x !== null), CARD_ICON_WAIT_MS, env.fetchIcon);
+    const svg = investCardSvg({
+      budget: plan.budget,
+      allocated: plan.allocated,
+      unallocated: plan.unallocated,
+      profit: plan.expectedProfit,
+      warning: !plan.actionable ? plan.explanation : defaultCash ? "Cash is still the default amount: set yours with /settings cash" : null,
+      footer: marketFooter(ctx, u.preferences.timezone),
+      rows: top.map((a) => {
+        const m = /^(.+?)\s+([\d,]+)\s*×\s*(.+?)(?:,.*)?$/.exec(a.label);
+        const id = iconId(a);
+        return {
+          verb: m?.[1] ?? (a.kind === "craft" ? "Craft" : "Buy"),
+          name: m?.[3] ?? a.label,
+          quantity: a.quantity,
+          icon: id !== null ? (icons.get(id) ?? null) : null,
+          bucket: a.bucket as InvestBucket,
+          capital: a.capital,
+          profit: a.expectedProfit,
+          note: shortReason(a.reason),
+        };
+      }),
+    });
+    const { files, ...image } = await cardImage(INVEST_CARD, svg);
+    const credits = creditsField(referenceCredits(lookup.referenceSources))?.value;
+    return withDashboard(env, {
+      ephemeral: true,
+      embeds: [
+        {
+          title: image.image ? "" : `🧭 Investment plan: ${signed(plan.expectedProfit)} est. profit`,
+          description: [
+            `🧭 Spend **${gs(plan.allocated)}** of ${g(plan.budget)} in this order · keeps ${g(plan.reserve)} in reserve`,
+            ...(image.image ? [] : plan.allocations.map((a, i) => `${i + 1}. ${a.label}: ${gs(a.capital)} → **${signed(a.expectedProfit)}**`)),
+            credits && `-# ${credits}`,
+          ].filter(Boolean).join("\n"),
+          color: plan.actionable ? COLORS.ok : COLORS.warn,
+          ...image,
+          ...(image.image ? {} : { footer: marketFooter(ctx, u.preferences.timezone) }),
+        },
+      ],
+      ...(files ? { files } : {}),
+      controls: [
+        [
+          { kind: "button", id: cid("m", "invest"), label: "Refresh", emoji: "🔄", style: "secondary" },
+          { kind: "button", id: cid("v", "i", money(inv, "budget") ?? undefined, int(inv, "horizon") ?? undefined), label: "Details", emoji: "📋", style: "secondary" },
+        ],
+      ],
+    });
+  }
   return withDashboard(env, {
     ephemeral: true,
     embeds: [
@@ -1467,7 +1585,22 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
         footer: marketFooter(ctx, u.preferences.timezone),
       },
     ],
+    ...(plan.allocations.length ? { controls: [[{ kind: "button", id: cid("m", "invest"), label: "Picture", emoji: "🖼️", style: "secondary" }]] } : {}),
   });
+}
+
+const INVEST_CARD = "invest.png";
+
+/** "Eligible (unverified); safe bet; 26 competing unit(s) listed." → "safe bet · 26 rivals" */
+function shortReason(reason: string): string {
+  return reason
+    .replace(/^Eligible( \(unverified\))?;\s*/i, "")
+    .replace(/(\d+) competing unit\(s\) listed/g, "$1 rivals")
+    .split(/;\s*|\.\s+/)
+    .map((p) => p.trim().replace(/\.$/, ""))
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(" · ");
 }
 
 const BUCKET_ICON: Record<string, string> = { crafting: "🔨", "liquid-materials": "🧱", consumables: "🧪", flips: "🔁" };
@@ -1792,20 +1925,20 @@ export function portfolioShareChoice(): Reply {
   };
 }
 
+/** 🧰 More: everything that isn't on the market board. */
 function menu(): Reply {
   return {
     ephemeral: true,
     embeds: [
       {
-        title: "🧭 Forever Gold Ledger",
-        description: "What do you want to do?\n🔎 **Search** an item's price · 🗂️ **Browse** a whole category (ores, bars, herbs) · 💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 🏦 **Economy** for inflation and gold value · 📒 **Portfolio** and 📈 **Profit** for what you hold and made.",
+        title: "🧰 More",
+        description: "💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 📒 **Portfolio** and 📈 **Profit** for what you hold and made · 📊 **Market** and 🏦 **Economy** for the big picture.",
         color: COLORS.info,
       },
     ],
     controls: [
       [
-        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "primary" },
-        { kind: "button", id: cid("m", "browse"), label: "Browse", emoji: "🗂️", style: "primary" },
+        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "primary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
         { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
         { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
@@ -1819,6 +1952,7 @@ function menu(): Reply {
       ],
       [
         { kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" },
+        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
         { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },
       ],
     ],
@@ -2213,11 +2347,13 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
   if (!auth.ok) return errorReply(auth.reason);
   try {
     if (inv.name === "ping") return await ping(env);
-    if (inv.name === "menu") return menu();
+    if (inv.name === "menu" && inv.subcommand === "more") return menu();
     if (inv.name === "help") return typeof inv.options.command === "string" && inv.options.command ? helpCard(inv.options.command) : helpOverview();
     if (inv.name === "search" && !str(inv, "item")) return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
     if (inv.name === "setup") return await setupStart(env, u);
+    // The market board is the starting screen: /menu, 🏠 Home and /browse with no category all open it.
+    if (inv.name === "menu") return await marketBoard(env, u);
     if (inv.name === "panel") return await createPanel(env, u, inv.caller.channelId, inv.caller.guildId, bool(inv, "gold"));
     switch (inv.name) {
       case "price":

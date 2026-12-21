@@ -37,32 +37,34 @@ export type ItemGroupKey =
 export interface ItemGroup {
   key: ItemGroupKey;
   label: string;
+  /** One word or two, for buttons and picture tiles. */
+  short: string;
   emoji: string;
 }
 
 /** In menu order. At most 25 (a Discord choice list and select menu hold 25). */
 export const ITEM_GROUPS: readonly ItemGroup[] = [
-  { key: "ore", label: "Ores", emoji: "⛏️" },
-  { key: "bar", label: "Bars", emoji: "🧱" },
-  { key: "stone", label: "Stone, flux and grinding stones", emoji: "🪨" },
-  { key: "gem", label: "Gems and pearls", emoji: "💎" },
-  { key: "herb", label: "Herbs", emoji: "🌿" },
-  { key: "cloth", label: "Cloth", emoji: "🧵" },
-  { key: "leather", label: "Leather and hides", emoji: "🐾" },
-  { key: "cooking", label: "Meat, fish and cooking", emoji: "🍖" },
-  { key: "elemental", label: "Elemental", emoji: "🔥" },
-  { key: "enchanting", label: "Enchanting dust, essences, shards", emoji: "✨" },
-  { key: "parts", label: "Engineering parts", emoji: "⚙️" },
-  { key: "potion", label: "Potions", emoji: "🧪" },
-  { key: "elixir", label: "Elixirs and flasks", emoji: "⚗️" },
-  { key: "food", label: "Food and drink", emoji: "🍞" },
-  { key: "bandage", label: "Bandages", emoji: "🩹" },
-  { key: "scroll", label: "Scrolls", emoji: "📜" },
-  { key: "enhance", label: "Sharpening stones, oils, armor kits", emoji: "🗡️" },
-  { key: "recipe", label: "Recipes and patterns", emoji: "📖" },
-  { key: "bag", label: "Bags", emoji: "🎒" },
-  { key: "weapon", label: "Weapons", emoji: "⚔️" },
-  { key: "armor", label: "Armor", emoji: "🛡️" },
+  { key: "ore", label: "Ores", short: "Ores", emoji: "⛏️" },
+  { key: "bar", label: "Bars", short: "Bars", emoji: "🧱" },
+  { key: "stone", label: "Stone, flux and grinding stones", short: "Stone", emoji: "🪨" },
+  { key: "gem", label: "Gems and pearls", short: "Gems", emoji: "💎" },
+  { key: "herb", label: "Herbs", short: "Herbs", emoji: "🌿" },
+  { key: "cloth", label: "Cloth", short: "Cloth", emoji: "🧵" },
+  { key: "leather", label: "Leather and hides", short: "Leather", emoji: "🐾" },
+  { key: "cooking", label: "Meat, fish and cooking", short: "Cooking", emoji: "🍖" },
+  { key: "elemental", label: "Elemental", short: "Elemental", emoji: "🔥" },
+  { key: "enchanting", label: "Enchanting dust, essences, shards", short: "Enchanting", emoji: "✨" },
+  { key: "parts", label: "Engineering parts", short: "Parts", emoji: "⚙️" },
+  { key: "potion", label: "Potions", short: "Potions", emoji: "🧪" },
+  { key: "elixir", label: "Elixirs and flasks", short: "Elixirs", emoji: "⚗️" },
+  { key: "food", label: "Food and drink", short: "Food", emoji: "🍞" },
+  { key: "bandage", label: "Bandages", short: "Bandages", emoji: "🩹" },
+  { key: "scroll", label: "Scrolls", short: "Scrolls", emoji: "📜" },
+  { key: "enhance", label: "Sharpening stones, oils, armor kits", short: "Stones & oils", emoji: "🗡️" },
+  { key: "recipe", label: "Recipes and patterns", short: "Recipes", emoji: "📖" },
+  { key: "bag", label: "Bags", short: "Bags", emoji: "🎒" },
+  { key: "weapon", label: "Weapons", short: "Weapons", emoji: "⚔️" },
+  { key: "armor", label: "Armor", short: "Armor", emoji: "🛡️" },
 ];
 
 const BY_KEY = new Map(ITEM_GROUPS.map((g) => [g.key, g]));

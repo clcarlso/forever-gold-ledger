@@ -48,7 +48,7 @@ const money = (name: string, description: string, required = true): OptionSpec =
 export const COMMANDS: CommandSpec[] = [
   { name: "ping", description: "Bot health and market data readiness", ephemeral: true, defer: false },
   { name: "setup", description: "Guided setup: auction house, character, gold and watchlist", ephemeral: true, defer: false },
-  { name: "menu", description: "Buttons for everything: search, deals, crafts, plan, portfolio", ephemeral: true, defer: false },
+  { name: "menu", description: "Start here: every category on one picture, tap to see prices", ephemeral: true, defer: true },
   {
     name: "search",
     description: "Type any part of an item's name (typos are fine) and see its price",
@@ -86,9 +86,9 @@ export const COMMANDS: CommandSpec[] = [
     name: "browse",
     description: "Prices for a whole category: all ores, bars, herbs, cloth, potions...",
     options: [
-      { name: "category", description: "What to list (leave out to pick from a menu)", type: "string", choices: ITEM_GROUPS.map((gr) => ({ name: gr.label, value: gr.key })) },
+      { name: "category", description: "What to list (leave out for the whole market board)", type: "string", choices: ITEM_GROUPS.map((gr) => ({ name: gr.label, value: gr.key })) },
       { name: "sort", description: "Order (default: cheapest first)", type: "string", choices: BROWSE_SORT_CHOICES },
-      { name: "page", description: "Page number, 20 items a page", type: "integer", min: 1, max: 500 },
+      { name: "page", description: "Page number, 10 items a page", type: "integer", min: 1, max: 500 },
     ],
     ephemeral: true,
     defer: true,
