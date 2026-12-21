@@ -52,10 +52,10 @@ import { createPanel } from "./panel";
 import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 import { dealTips, profitLine, tip } from "./render";
-import { iconImages, messageCard, renderCardPng } from "./card";
+import { WIDE_W, iconImages, messageCard, renderCardPng } from "./card";
 import { buyMeter, plan as tradePlan, tabRow, TAB_TITLE, type StockTab } from "./stock";
 import { chartPageSvg, depthPageSvg, planPageSvg, signalsPageSvg } from "./item-pages";
-import { dealsCardSvg, portfolioCardSvg, priceCardSvg, type PriceCardData, type PriceRead } from "./reply-cards";
+import { DEALS_ON_CARD, dealsCardSvg, portfolioCardSvg, priceCardSvg, type PriceCardData, type PriceRead } from "./reply-cards";
 
 export interface Caller {
   discordUserId: string;
@@ -585,7 +585,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       // Other close matches, one tap away (no menu to open).
       ...(others.length ? [others.slice(0, 4).map((o): Control => ({ kind: "button", id: cid("pr", o.item.id, qty), label: clip(o.item.name, 80), emoji: "↪️", style: "secondary" }))] : []),
       [
-        { kind: "button", id: cid("pr", item.id, qty), label: "Refresh", emoji: "🔄", style: "secondary" },
+        { kind: "button", id: cid("v", "p", item.id, qty), label: "Refresh", emoji: "🔄", style: "secondary" },
         { kind: "button", id: cid("pq", item.id, qty), label: "Quantity", emoji: "🔢", style: "secondary" },
         { kind: "button", id: cid("b", item.id, qty, quote.averageUnitPrice ?? quote.lowestUnitPrice ?? undefined), label: "I bought it", emoji: "🛒", style: "success" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
@@ -773,9 +773,9 @@ async function stockPage(
       tabRow(d.item.id, d.qty, tab),
       [
         { kind: "button", id: cid("b", d.item.id, d.qty, d.quote.averageUnitPrice ?? d.quote.lowestUnitPrice ?? undefined), label: "Bought", emoji: "🛒", style: "success" },
-        { kind: "button", id: cid("pq", d.item.id, d.qty), emoji: "🔢", style: "secondary" },
-        { kind: "button", id: cid("tm", d.item.id, d.qty), emoji: "⏰", style: "secondary" },
-        { kind: "button", id: cid("v", "p", d.item.id, d.qty), emoji: "📋", style: "secondary" },
+        { kind: "button", id: cid("pq", d.item.id, d.qty), label: "Quantity", emoji: "🔢", style: "secondary" },
+        { kind: "button", id: cid("tm", d.item.id, d.qty), label: "Best times", emoji: "⏰", style: "secondary" },
+        { kind: "button", id: cid("v", "p", d.item.id, d.qty), label: "Details", emoji: "📋", style: "secondary" },
       ],
     ],
   };
@@ -827,6 +827,14 @@ async function priceCard(
   // The card has it all; the line keeps the exact prices (the card rounds) for typing into the game.
   const what = `${TONE_DOT[verdict.tone]} ${d.qty > 1 ? `${d.qty} × ` : ""}${d.item.name}`;
   const line = d.lowest === null ? `${what}: ${verdict.label.toLowerCase()}` : d.qty > 1 && d.total !== null ? `${what}: from **${g(d.lowest)}**, **${g(d.total)}** total` : `${what}: **${g(d.lowest)}** each`;
+  // The market read in words, one short line each: why, the signal, how fast it sells, when to trade.
+  const r = d.read;
+  const readLines = [
+    r.reason && `📌 ${r.reason}`,
+    r.signal && `${TONE_DOT[r.signal.tone]} **${r.signal.label}**${r.signal.reason ? `: ${r.signal.reason}` : ""}`,
+    r.sellsIn && `⏳ Yours sell in ${r.sellsIn}`,
+    r.bestTimes && `⏰ Usually ${r.bestTimes}`,
+  ].filter(Boolean) as string[];
   const id = d.item.id;
   return {
     ephemeral: true,
@@ -834,7 +842,7 @@ async function priceCard(
       {
         // No title: the card shows the name. Without the image the title comes back.
         title: image.image ? "" : d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name,
-        description: [d.guessed && `_Closest match for "${clip(d.query, 60)}"${d.others.length ? "; others below" : ""}._`, line, ...d.warnings, d.crossCheck && `-# ${clip(d.crossCheck, 300)}`, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
+        description: [d.guessed && `_Closest match for "${clip(d.query, 60)}"${d.others.length ? "; others below" : ""}._`, line, ...readLines, ...d.warnings, d.crossCheck && `-# ${clip(d.crossCheck, 300)}`, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
         color: COLORS[verdict.tone === "good" ? "ok" : verdict.tone === "bad" ? "error" : verdict.tone === "watch" ? "warn" : "info"],
         ...image,
         // Without the image the footer carries the market and data age.
@@ -851,10 +859,10 @@ async function priceCard(
           tabRow(id, d.qty, "summary"),
           [
             { kind: "button", id: cid("b", id, d.qty, d.buyAt), label: "Bought", emoji: "🛒", style: "success" },
-            { kind: "button", id: cid("pq", id, d.qty), emoji: "🔢", style: "secondary" },
-            { kind: "button", id: cid("tm", id, d.qty), emoji: "⏰", style: "secondary" },
-            { kind: "button", id: cid("v", "p", id, d.qty), emoji: "📋", style: "secondary" },
-            { kind: "button", id: cid("sh", "p", id, d.qty), emoji: "📣", style: "secondary" },
+            { kind: "button", id: cid("pq", id, d.qty), label: "Quantity", emoji: "🔢", style: "secondary" },
+            { kind: "button", id: cid("tm", id, d.qty), label: "Best times", emoji: "⏰", style: "secondary" },
+            { kind: "button", id: cid("v", "p", id, d.qty), label: "Details", emoji: "📋", style: "secondary" },
+            { kind: "button", id: cid("sh", "p", id, d.qty), label: "Share", emoji: "📣", style: "secondary" },
           ],
         ],
   };
@@ -1145,7 +1153,7 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       },
     ]);
   controls.push([
-    { kind: "button", id: cid("dr", budgetArg), label: "Refresh", emoji: "🔄", style: "secondary" },
+    { kind: "button", id: cid("v", "d", budgetArg), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("dB"), label: "Change budget", emoji: "💰", style: "secondary" },
     { kind: "button", id: cid("m", "backtest"), label: "Track record", emoji: "🧪", style: "secondary" },
     { kind: "button", id: cid("dr", budgetArg), label: "Picture", emoji: "🖼️", style: "secondary" },
@@ -1188,18 +1196,18 @@ async function dealsCard(
     controls.push([{ kind: "select", id: cid("io"), placeholder: "📈 Open an item's chart and signals…", options: deals.map((x, i) => ({ label: clip(`${i + 1}. ${x.itemName}`, 100), value: String(x.itemId) })) }]);
   if (!d.share)
     controls.push([
-      { kind: "button", id: cid("dr", d.budgetArg), label: "", emoji: "🔄", style: "secondary" },
-      { kind: "button", id: cid("dB"), label: "", emoji: "💰", style: "secondary" },
-      { kind: "button", id: cid("m", "backtest"), label: "", emoji: "🧪", style: "secondary" },
-      { kind: "button", id: cid("v", "d", d.budgetArg), label: "", emoji: "📋", style: "secondary" },
-      ...(deals.length ? [{ kind: "button" as const, id: cid("sh", "d", d.budgetArg), label: "", emoji: "📣", style: "secondary" as const }] : []),
+      { kind: "button", id: cid("dr", d.budgetArg), label: "Refresh", emoji: "🔄", style: "secondary" },
+      { kind: "button", id: cid("dB"), label: "Budget", emoji: "💰", style: "secondary" },
+      { kind: "button", id: cid("m", "backtest"), label: "Track record", emoji: "🧪", style: "secondary" },
+      { kind: "button", id: cid("v", "d", d.budgetArg), label: "Details", emoji: "📋", style: "secondary" },
+      ...(deals.length ? [{ kind: "button" as const, id: cid("sh", "d", d.budgetArg), label: "Share", emoji: "📣", style: "secondary" as const }] : []),
     ]);
   if (!deals.length) {
     const tone = d.result.actionable ? "neutral" : "watch";
-    const { files, ...image } = await cardImage(DEALS_CARD, messageCard("No deals right now", d.result.explanation, tone, d.footer));
+    const { files, ...image } = await cardImage(DEALS_CARD, messageCard("No deals right now", d.result.explanation, tone, d.footer, WIDE_W));
     return withDashboard(env, {
       ephemeral: true,
-      embeds: [{ title: "💰 Deals", description: `${d.result.actionable ? "🔵" : "🟡"} ${d.result.explanation}`, color: d.result.actionable ? COLORS.info : COLORS.warn, ...image }],
+      embeds: [{ title: image.image ? "" : "💰 Deals", description: `${d.result.actionable ? "🔵" : "🟡"} ${d.result.explanation}`, color: d.result.actionable ? COLORS.info : COLORS.warn, ...image }],
       ...(files ? { files } : {}),
       controls,
     });
@@ -1232,7 +1240,8 @@ async function dealsCard(
   const { files, ...image } = await cardImage(DEALS_CARD, svg);
   const line = d.result.actionable ? "🟢 buy now · 🟡 worth a look · 🔴 risky" : `⚠️ ${d.result.explanation}`;
   // Without the image, the deals still have to be readable: one short line each.
-  const fallback = image.image ? [] : deals.map((x, i) => `${i + 1}. **${x.itemName}**: buy ≤ ${g(x.maxUnitPrice)}, list ${g(x.targetUnitPrice)}${d.share ? "" : `, ${signed(x.expectedProfit)}`}`);
+  // The card shows the best few; the rest get one short line each (and are in the menus above).
+  const fallback = (image.image ? deals.slice(DEALS_ON_CARD).map((x, i) => ({ x, i: i + DEALS_ON_CARD })) : deals.map((x, i) => ({ x, i }))).map(({ x, i }) => `${i + 1}. **${x.itemName}**: buy ≤ ${g(x.maxUnitPrice)}, list ${g(x.targetUnitPrice)}${d.share ? "" : `, ${signed(x.expectedProfit)}`}`);
   return withDashboard(env, {
     ephemeral: true,
     embeds: [
@@ -1630,7 +1639,7 @@ async function portfolio(env: CommandEnv, inv: Invocation): Promise<Reply> {
   });
 }
 
-const CARD_HOLDINGS = 5;
+const CARD_HOLDINGS = 4;
 
 /** /portfolio as a picture: what everything is worth, four numbers, and the top holdings with icons. */
 async function portfolioCard(env: CommandEnv, view: Awaited<ReturnType<typeof getPortfolioView>>, share: Invocation["share"]): Promise<Reply> {
@@ -1641,7 +1650,7 @@ async function portfolioCard(env: CommandEnv, view: Awaited<ReturnType<typeof ge
   const held = [...p.positions].filter((x) => x.quantity > 0).sort((a, b) => (b.projectedValue ?? b.totalCost) - (a.projectedValue ?? a.totalCost));
   const top = held.slice(0, CARD_HOLDINGS);
   const icons = await iconImages(env.icons, top.map((x) => x.itemId), CARD_ICON_WAIT_MS, env.fetchIcon);
-  const warning = view.reconciliation.ok ? null : "Ledger check failed: tap 📋 for details";
+  const warning = view.reconciliation.ok ? null : "Ledger check failed: tap Details to see why";
   const footer = dots(view.market.label, !hide && view.market.source, view.market.freshness.ageMs !== null && `prices ${formatAge(view.market.freshness.ageMs)} old`);
   const svg = portfolioCardSvg({
     worth: hide ? null : p.projected.netLiquidationValue,
@@ -1687,10 +1696,10 @@ async function portfolioCard(env: CommandEnv, view: Awaited<ReturnType<typeof ge
           ...(portfolioComponents(p.positions, active) ?? []).slice(0, -1),
           ...(held.length ? [[{ kind: "select" as const, id: cid("io"), placeholder: "📈 Open a holding's chart and signals…", options: held.slice(0, 25).map((x) => ({ label: clip(x.name, 100), value: String(x.itemId) })) }]] : []),
           [
-            { kind: "button", id: cid("po"), label: "", emoji: "🔄", style: "secondary" },
-            { kind: "button", id: cid("m", "profit"), label: "", emoji: "📈", style: "secondary" },
-            { kind: "button", id: cid("v", "o"), label: "", emoji: "📋", style: "secondary" },
-            { kind: "button", id: cid("shO"), label: "", emoji: "📣", style: "secondary" },
+            { kind: "button", id: cid("po"), label: "Refresh", emoji: "🔄", style: "secondary" },
+            { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
+            { kind: "button", id: cid("v", "o"), label: "Details", emoji: "📋", style: "secondary" },
+            { kind: "button", id: cid("shO"), label: "Share", emoji: "📣", style: "secondary" },
           ],
         ],
   });
@@ -1726,7 +1735,7 @@ function portfolioComponents(
       ]);
   }
   rows.push([
-    { kind: "button", id: cid("po"), label: "Refresh", emoji: "🔄", style: "secondary" },
+    { kind: "button", id: cid("v", "o"), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("m", "profit"), label: "Profit", emoji: "📈", style: "secondary" },
     { kind: "button", id: cid("po"), label: "Picture", emoji: "🖼️", style: "secondary" },
     { kind: "button", id: cid("shO"), label: "Share", emoji: "📣", style: "secondary" },

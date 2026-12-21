@@ -14,15 +14,15 @@ const ind = indicators(pts)!;
 describe("item pages", () => {
   it("chart page draws candles, averages, the band, floor and ceiling, and supply", () => {
     const svg = chartPageSvg({ ...head, ind, floor: 7600, ceiling: 10400, soldDaily: [5, 8, null, 12], timeZone: "America/Chicago" });
-    expect((svg.match(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="[\d.]+" fill="#(2fbf55|f0585a)" rx="1.5"/g) ?? []).length).toBe(30);
-    for (const s of ["floor", "ceiling", "LISTED", "SOLD / DAY (EST.)", "each candle = 1 day", "24 HOURS", "normal band"]) expect(svg, s).toContain(s);
+    expect((svg.match(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="[\d.]+" fill="#(2fbf55|f0585a)" rx="2"/g) ?? []).length).toBe(30);
+    for (const s of ["floor", "ceiling", "listed", "SOLD / DAY", "1 candle = 1 day", "24 HOURS", "normal band"]) expect(svg, s).toContain(s);
   });
 
   it("signals page has the buy-o-meter, RSI and range bars", () => {
     const meter = buyMeter({ trend: null, ind, signals: null, analysis: null, liq: { score: 80, label: "Sells fast", supplyDays: 1, frontDays: 0.1, behindDays: 2 } });
     expect(meter.reasons.map((r) => r.text)).toContain("Sells fast");
     const svg = signalsPageSvg({ ...head, ind, meter, swing: { label: "Some", pct: 6, tone: "neutral" }, signal: { label: "Buy signal", tone: "good", reason: "Under its floor." } });
-    for (const s of ["BUY-O-METER", "RSI", "30-DAY RANGE", "NORMAL BAND (BOLLINGER)", "Buy signal"]) expect(svg, s).toContain(s);
+    for (const s of ["BUY-O-METER", "RSI", "30-DAY RANGE", "NORMAL BAND", "Buy signal"]) expect(svg, s).toContain(s);
   });
 
   it("buy-o-meter leans buy when cheap and oversold, sell when pricey and overbought", () => {
@@ -35,12 +35,12 @@ describe("item pages", () => {
 
   it("depth page shows the climb, walls and the typical price", () => {
     const svg = depthPageSvg({ ...head, levels: [{ price: 7250, quantity: 4, wall: false }, { price: 7999, quantity: 220, wall: true }, { price: 8500, quantity: 25, wall: false }], typical: 9100, yourLast: 7999, quantity: 20, spread: { label: "Wide 20%", tone: "good", gapBps: 2000, next: 7999 }, competition: { label: "Busy", tone: "watch", near: 6, undercuts: 2, ladder: true }, within5: 4, totalUnits: 249 });
-    for (const s of ["wall 220", "typical 91s", "your 20", "Wide 20%", "2 undercuts since the last scan, prices stepping down"]) expect(svg, s).toContain(s);
+    for (const s of ["wall 220", "typical 91s", "your 20", "Wide 20%", "UNDERCUTS", "WITHIN 5%"]) expect(svg, s).toContain(s);
   });
 
   it("trade plan splits the sale into cost, AH cut, fees and profit, and shows your position", () => {
     const svg = planPageSvg({ ...head, quantity: 20, cost: 150_000, listAt: 9_100, cutBps: 500, allowance: 182, maxBuy: 6_800, targetRoiBps: 2500, sellsIn: "~5h", holding: { quantity: 30, averageCost: 12_000, worth: 260_000 } });
-    for (const s of ["IF YOU BUY 20 AND LIST THEM", "you pay", "AH cut", "fees/risk", "profit", "BREAK-EVEN", "Over your cap", "YOUR POSITION"]) expect(svg, s).toContain(s);
+    for (const s of ["IF YOU BUY 20 AND LIST THEM", "you pay", "AH cut", "fees/risk", "profit", "BREAK-EVEN", "Over your cap", "YOU HOLD", "WORTH NOW"]) expect(svg, s).toContain(s);
   });
 });
 
