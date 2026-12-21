@@ -91,7 +91,7 @@ export function invocationFromInteraction(i: ChatInputCommandInteraction): Invoc
     subcommand: sub,
     options,
     interactionId: i.id,
-    caller: { discordUserId: i.user.id, displayName: i.user.username, guildId: i.guildId },
+    caller: { discordUserId: i.user.id, displayName: i.user.username, guildId: i.guildId, channelId: i.channelId },
   };
 }
 
@@ -132,7 +132,9 @@ function controlRow(row: Control[]): ActionRowBuilder<ButtonBuilder | StringSele
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     ...row.slice(0, 5).flatMap((c) => {
       if (c.kind !== "button") return [];
-      const b = new ButtonBuilder().setCustomId(c.id).setLabel(c.label.slice(0, 80)).setStyle(BUTTON_STYLE[c.style]);
+      const b = new ButtonBuilder().setCustomId(c.id).setStyle(BUTTON_STYLE[c.style]);
+      // No label = an icon-only button (Discord needs a label or an emoji).
+      if (c.label || !c.emoji) b.setLabel((c.label || "·").slice(0, 80));
       if (c.emoji) b.setEmoji(c.emoji);
       return [b];
     }),

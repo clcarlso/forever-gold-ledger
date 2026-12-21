@@ -2,6 +2,7 @@ import { formatMoney } from "@fgl/core";
 import { authorize, execute, portfolioShareChoice, type Caller, type Invocation, type OptionValue } from "./handlers";
 import { cid, parseCid, responseMode, type Action } from "./ids";
 import { helpCard, helpOverview } from "./help";
+import { refreshPanel } from "./panel";
 import { COLORS, errorReply, type ModalSpec, type Reply } from "./render";
 
 /** A click, menu choice or form submission, independent of discord.js. */
@@ -31,6 +32,9 @@ export function formFor(customId: string, values: string[] = []): ModalSpec | nu
   switch (action) {
     case "s":
       return searchForm();
+    case "pS":
+      // From the pinned panel the answer must be a new private message, never an edit of the panel.
+      return { ...searchForm(), id: cid("pSF"), title: "Price check" };
     case "pq":
       return {
         id: cid("pqF", a[0]),
@@ -102,7 +106,10 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       if (!MENU_COMMANDS.has(`${args[0]}${args[1] ? ` ${args[1]}` : ""}`)) break;
       return run(args[0]!, {}, args[1]);
     case "sF":
+    case "pSF":
       return run("price", { item: f.query, quantity: f.quantity?.trim() ? wholeNumber(f.quantity) : 1 });
+    case "pR":
+      return (await refreshPanel(env, Number(args[0]))) ?? errorReply("This panel was replaced. Use the newest one, or post one with /panel.");
     case "pk":
       return run("price", { item: ev.values?.[0], quantity: n(args[0]) ?? 1 });
     case "pr":

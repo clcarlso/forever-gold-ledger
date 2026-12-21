@@ -41,6 +41,7 @@ import { trendPng } from "./chart";
 import { timingPng } from "./timing-chart";
 import { depthFields } from "./depth-render";
 import { helpCard, helpOverview } from "./help";
+import { createPanel } from "./panel";
 import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 import { dealTips, profitLine, tip } from "./render";
@@ -49,6 +50,8 @@ export interface Caller {
   discordUserId: string;
   displayName?: string;
   guildId: string | null;
+  /** Channel the command was used in (only /panel needs it). */
+  channelId?: string;
 }
 
 export interface CommandEnv {
@@ -1617,6 +1620,7 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
     if (inv.name === "search") return { ephemeral: true, embeds: [], modal: searchForm() };
     const u = await userCtx(env, inv.caller);
     if (inv.name === "setup") return await setupStart(env, u);
+    if (inv.name === "panel") return await createPanel(env, u, inv.caller.channelId, inv.caller.guildId, bool(inv, "gold"));
     switch (inv.name) {
       case "price":
         return await price(env, inv, u);

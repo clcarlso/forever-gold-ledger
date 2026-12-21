@@ -29,6 +29,13 @@
       "when": 1797803445617,
       "tag": "0003_sales_estimates",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797823518476,
+      "tag": "0004_panels",
+      "breakpoints": true
     }
   ]
 }
