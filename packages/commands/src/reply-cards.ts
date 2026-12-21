@@ -331,8 +331,8 @@ export interface InvestCardData {
   footer: string;
 }
 
-/** Plans on the picture: an even 2 × 5 grid at most. */
-export const INVEST_ON_CARD = 10;
+/** Steps on the picture (two per row); the plan rarely has more. */
+export const INVEST_ON_CARD = 20;
 const INV_CELL_H = 176;
 
 export function investCardSvg(d: InvestCardData): string {
@@ -401,5 +401,9 @@ export function investCardSvg(d: InvestCardData): string {
     }
   });
   y += Math.ceil(rows.length / 2) * (INV_CELL_H + 16);
+  if (d.rows.length > rows.length) {
+    body.push(text(L, y + 30, `+${d.rows.length - rows.length} smaller steps: tap Details`, { size: 28, fill: CARD.muted }));
+    y += 50;
+  }
   return frame(y + 10, body, CARD.blue, d.footer, W, FOOT);
 }

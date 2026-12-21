@@ -40,7 +40,7 @@ describe("item pages", () => {
 
   it("trade plan splits the sale into cost, AH cut, fees and profit, and shows your position", () => {
     const svg = planPageSvg({ ...head, quantity: 20, cost: 150_000, listAt: 9_100, cutBps: 500, allowance: 182, maxBuy: 6_800, targetRoiBps: 2500, sellsIn: "~5h", holding: { quantity: 30, averageCost: 12_000, worth: 260_000 } });
-    for (const s of ["IF YOU BUY 20 AND LIST THEM", "you pay", "AH cut", "fees/risk", "profit", "BREAK-EVEN", "Over your cap", "YOU HOLD", "WORTH NOW"]) expect(svg, s).toContain(s);
+    for (const s of ["BUY 20 NOW, RELIST AT", "you pay", "AH 5%", "deposit &amp; undercuts", "you keep", "BREAK-EVEN", "Over your cap", "YOU HOLD", "WORTH NOW"]) expect(svg, s).toContain(s);
   });
 });
 

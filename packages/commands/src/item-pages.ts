@@ -393,16 +393,16 @@ export function planPageSvg(d: PlanPageData): string {
     const profit = gross - cut - allowance - d.cost;
     const roi = Math.round((profit / d.cost) * 10_000);
     const good = profit >= 0;
-    body.push(text(L, y + 34, `IF YOU BUY ${q.toLocaleString("en-US")} AND LIST THEM`, { size: 28, bold: true, fill: CARD.muted }));
+    body.push(line(L, y + 34, 28, span(`BUY ${q.toLocaleString("en-US")} NOW, RELIST AT `, { bold: true, fill: CARD.muted }) + moneySpans(d.listAt, 28, { bold: true }) + span(" EACH, YOU MAKE:", { bold: true, fill: CARD.muted })));
     body.push(money(L, y + 120, profit, { size: 80, bold: true, sign: true, numberFill: good ? CARD.green : CARD.red }));
     body.push(text(R, y + 120, `${roi >= 0 ? "+" : ""}${Math.round(roi / 100)}% return`, { size: 48, bold: true, fill: good ? CARD.green : CARD.red, anchor: "end" }));
     y += 150;
     // Where the sale money goes: cost | AH cut | fees | profit.
     const parts = [
       { label: "you pay", v: d.cost, color: CARD.blue },
-      { label: "AH cut", v: cut, color: CARD.red },
-      { label: "fees/risk", v: allowance, color: CARD.yellow },
-      { label: "profit", v: Math.max(0, profit), color: CARD.green },
+      { label: `AH ${Math.round(d.cutBps / 100)}%`, v: cut, color: CARD.red },
+      { label: "deposit & undercuts", v: allowance, color: CARD.yellow },
+      { label: "you keep", v: Math.max(0, profit), color: CARD.green },
     ];
     const total = Math.max(gross, d.cost + cut + allowance);
     const w = R - L;
@@ -415,12 +415,18 @@ export function planPageSvg(d: PlanPageData): string {
     }
     body.push(`<rect x="${L}" y="${y}" width="${w}" height="56" rx="14" fill="none" stroke="${CARD.surface}" stroke-width="8"/>`);
     y += 56 + 46;
-    const lw = (R - L) / 4;
-    parts.forEach((p, i) => {
-      const lx = L + i * lw;
-      body.push(`<rect x="${lx}" y="${y - 22}" width="24" height="24" rx="6" fill="${p.color}"/>`);
+    // Legend flows left to right, each entry as wide as its text.
+    let lx = L;
+    for (const p of parts) {
+      const w = 34 + textWidth(`${p.label} `, 26) + textWidth(coinText(p.v), 26, true) + 36;
+      if (lx + w > R + 36 && lx > L) {
+        lx = L;
+        y += 40;
+      }
+      body.push(`<rect x="${f(lx)}" y="${y - 22}" width="24" height="24" rx="6" fill="${p.color}"/>`);
       body.push(line(lx + 34, y, 26, span(`${p.label} `, { fill: CARD.muted }) + moneySpans(p.v, 26, { bold: true })));
-    });
+      lx += w;
+    }
     y += 30;
     const breakEven = Math.ceil((d.cost / q + d.allowance) / (1 - d.cutBps / 10_000));
     body.push(
@@ -483,15 +489,30 @@ export interface BookPanelData {
   quantity: number;
   sellsIn: string | null;
   bestTimes: string | null;
+  /** Depth read, drawn as chips above the ladder. */
+  spread?: { label: string; tone: Tone } | null;
+  competition?: { label: string; tone: Tone; undercuts: number | null } | null;
+  totalUnits?: number;
+  typical?: number | null;
   footer?: string;
 }
 
-const BOOK_ROWS = 8;
+const BOOK_ROWS = 10;
 
 /** No header: the dashboard draws the section title. */
 export function bookPanelSvg(d: BookPanelData): string {
   const body: string[] = [];
   let y = 40;
+  const top: ChipItem[] = [];
+  if (d.spread) top.push({ caption: "spread", value: d.spread.label, valueFill: TONE_COLOR[d.spread.tone] });
+  if (d.competition) top.push({ caption: "rivals", value: d.competition.label, valueFill: TONE_COLOR[d.competition.tone] });
+  if (d.competition?.undercuts != null) top.push({ caption: "undercuts", value: String(d.competition.undercuts), valueFill: d.competition.undercuts ? CARD.yellow : CARD.muted });
+  if (d.typical != null) top.push({ caption: "typical", moneyCopper: d.typical });
+  if (d.totalUnits) top.push({ caption: "listed", value: compact(d.totalUnits) });
+  if (top.length) {
+    body.push(chipRow(L, y - 10, R - L, top, S));
+    y += chipHeight(S) + 10;
+  }
   const rows = d.levels.slice(0, BOOK_ROWS);
   if (!rows.length) {
     body.push(text(W / 2, y + 120, "Nothing listed right now", { size: 34, fill: CARD.muted, anchor: "middle" }));

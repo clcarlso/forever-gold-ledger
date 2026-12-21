@@ -904,28 +904,32 @@ async function priceCard(
   };
 }
 
-/** The /price board: summary card plus every detail page, two to a row. */
+/** The /price board: summary card, then chart, buy or sell, trade plan and order book, in one column. */
 async function priceBoard(env: CommandEnv, u: UserCtx, pd: Parameters<typeof stockPage>[3], summary: string, read: PriceRead, icon: string | null): Promise<string> {
   // One footer for the board (on the summary); the pages drop theirs.
   const page = async (tab: StockTab) => (await tabSvg(env, u, tab, { ...pd, footer: "" }, icon)).svg;
-  const [chart, signals, depth, plan] = await Promise.all([page("chart"), page("signals"), page("depth"), page("plan")]);
+  const [chart, signals, plan] = await Promise.all([page("chart"), page("signals"), page("plan")]);
   const a = pd.analysis;
   const book = bookPanelSvg({
     levels: (a?.depth.levels ?? []).map((l) => ({ price: l.unitPrice, quantity: l.quantity, wall: l.wall })),
-    more: Math.max(0, (a?.depth.totalUnits ?? 0) - (a?.depth.levels ?? []).slice(0, 8).reduce((n, l) => n + l.quantity, 0)),
+    more: Math.max(0, (a?.depth.totalUnits ?? 0) - (a?.depth.levels ?? []).slice(0, 10).reduce((n, l) => n + l.quantity, 0)),
     within5: read.within5,
     yourLast: pd.quote.filled ? (pd.quote.marginalUnitPrice ?? null) : null,
     quantity: pd.qty,
     sellsIn: read.sellsIn,
     bestTimes: read.bestTimes,
+    spread: read.spread,
+    competition: a && read.competition ? { ...read.competition, undercuts: a.competition.undercuts } : null,
+    totalUnits: a?.depth.totalUnits ?? 0,
+    typical: pd.typical,
   });
   const sections: DashboardSection[] = [{ title: "Price now", color: CARD.text, svg: summary }];
   if (chart) sections.push({ title: "Price chart", color: CARD.blue, svg: chart, cropTop: PAGE_HEADER_H });
   if (signals) sections.push({ title: "Buy or sell?", color: CARD.yellow, svg: signals, cropTop: PAGE_HEADER_H });
   if (plan) sections.push({ title: "Trade plan", color: CARD.gold, svg: plan, cropTop: PAGE_HEADER_H });
   sections.push({ title: "Order book", color: CARD.green, svg: book });
-  if (depth && a) sections.push({ title: "Order book depth", color: CARD.green, svg: depth, cropTop: PAGE_HEADER_H });
-  return dashboardSvg(sections);
+  // One tall column, read top to bottom.
+  return dashboardSvg(sections, 1);
 }
 
 const TIMING_CHART = "best-times.png";
@@ -1501,8 +1505,8 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
   if (inv.view !== "full" && plan.allocations.length) {
     const outputOf = new Map(recipes.map((r) => [r.id, r.outputItemId]));
     const iconId = (a: (typeof plan.allocations)[number]) => (a.kind === "craft" ? (outputOf.get(a.itemOrRecipeId) ?? null) : a.itemOrRecipeId);
-    const top = plan.allocations.slice(0, INVEST_ON_CARD);
-    const icons = await iconImages(env.icons, top.map(iconId).filter((x): x is number => x !== null), CARD_ICON_WAIT_MS, env.fetchIcon);
+    const top = plan.allocations;
+    const icons = await iconImages(env.icons, top.slice(0, INVEST_ON_CARD).map(iconId).filter((x): x is number => x !== null), CARD_ICON_WAIT_MS, env.fetchIcon);
     const svg = investCardSvg({
       budget: plan.budget,
       allocated: plan.allocated,
@@ -1526,7 +1530,6 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
       }),
     });
     const { files, ...image } = await cardImage(INVEST_CARD, svg);
-    const more = plan.allocations.slice(INVEST_ON_CARD).map((a, i) => `${i + INVEST_ON_CARD + 1}. ${a.label}: ${gs(a.capital)} → **${signed(a.expectedProfit)}**`);
     const credits = creditsField(referenceCredits(lookup.referenceSources))?.value;
     return withDashboard(env, {
       ephemeral: true,
@@ -1535,7 +1538,7 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
           title: image.image ? "" : `🧭 Investment plan: ${signed(plan.expectedProfit)} est. profit`,
           description: [
             `🧭 Spend **${gs(plan.allocated)}** of ${g(plan.budget)} in this order · keeps ${g(plan.reserve)} in reserve`,
-            ...(image.image ? more : plan.allocations.map((a, i) => `${i + 1}. ${a.label}: ${gs(a.capital)} → **${signed(a.expectedProfit)}**`)),
+            ...(image.image ? [] : plan.allocations.map((a, i) => `${i + 1}. ${a.label}: ${gs(a.capital)} → **${signed(a.expectedProfit)}**`)),
             credits && `-# ${credits}`,
           ].filter(Boolean).join("\n"),
           color: plan.actionable ? COLORS.ok : COLORS.warn,
