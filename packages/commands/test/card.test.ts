@@ -186,7 +186,7 @@ describe("picture-first replies", () => {
   });
 
   it("every button has an icon and a word, so it says what it does", async () => {
-    for (const [name, options] of [["price", { item: "Copper Bar", quantity: 5 }], ["deals", {}], ["portfolio", {}]] as const) {
+    for (const [name, options] of [["price", { item: "Copper Bar", quantity: 5 }], ["deals", {}], ["portfolio", {}], ["invest", {}]] as const) {
       const r = await execute(env, inv(name, options));
       const buttons = (r.controls ?? []).flat().filter((c) => c.kind === "button");
       expect(buttons.length, name).toBeGreaterThan(0);
@@ -196,7 +196,15 @@ describe("picture-first replies", () => {
       }
     }
     const price = renderText(await execute(env, inv("price", { item: "Copper Bar", quantity: 5 })));
-    for (const s of ["[🖼️ Summary]", "[📈 Chart]", "[📊 Signals]", "[📚 Depth]", "[🧮 Plan]", "[🛒 Bought]", "[📋 Details]"]) expect(price).toContain(s);
+    for (const s of ["[🔄 Refresh]", "[🛒 Bought]", "[📋 Details]", "[📣 Share]"]) expect(price).toContain(s);
+  });
+
+  it("/invest leads with a picture, with the full list behind Details", async () => {
+    const r = await execute(env, inv("invest", {}));
+    expect(r.files?.map((f) => f.name)).toEqual(["invest.png"]);
+    expect(r.embeds[0]!.fields ?? []).toHaveLength(0);
+    const full = await execute(env, inv("invest", {}, "full"));
+    expect(full.embeds[0]!.fields!.length).toBeGreaterThan(3);
   });
 
   it("no reply repeats a button id (Discord refuses the whole message)", async () => {

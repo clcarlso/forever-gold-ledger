@@ -149,6 +149,7 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       if (args[0] === "p") return run("price", { item: args[1], quantity: n(args[2]) ?? 1 }, undefined, "full");
       if (args[0] === "d") return run("deals", { budget: money(args[1]) }, undefined, "full");
       if (args[0] === "o") return run("portfolio", {}, undefined, "full");
+      if (args[0] === "i") return run("invest", { budget: money(args[1]), horizon: n(args[2]) }, undefined, "full");
       break;
     case "sh":
       return share(env, ev, args);
