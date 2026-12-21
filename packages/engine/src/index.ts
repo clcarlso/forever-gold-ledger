@@ -15,3 +15,4 @@ export * from "./backtest";
 export * from "./depth";
 export * from "./sales";
 export * from "./tips";
+export * from "./economy";

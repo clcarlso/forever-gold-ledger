@@ -53,3 +53,11 @@ export async function currentBook(marketKey: string, itemId: number) {
   if (!snap) return [];
   return getBook(env.db, snap.id, itemId, ctx.market.key);
 }
+
+/** The Forever Commodity Index and economy health for the user's auction house (last 30 days). */
+export async function economy(marketKey: string, timeZone: string) {
+  const { commandEnv: env } = await runtime();
+  const market = userMarket(env, { marketKey });
+  const ctx = await market.context(env.now());
+  return { ctx, report: await market.economy(ctx, timeZone, PRICE_DAYS) };
+}

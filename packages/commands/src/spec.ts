@@ -57,6 +57,7 @@ export const COMMANDS: CommandSpec[] = [
     defer: true,
   },
   { name: "market", description: "Market status, data age and top movers", ephemeral: true, defer: true },
+  { name: "economy", description: "Forever Commodity Index: inflation, gold buying power and economy health", ephemeral: true, defer: true },
   {
     name: "deals",
     description: "Ranked flips you can execute now within a budget",

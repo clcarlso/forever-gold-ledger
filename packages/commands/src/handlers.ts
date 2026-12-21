@@ -5,6 +5,9 @@ import {
   backtestDeals,
   analyzeDepth,
   DEFAULT_TRADING_SETTINGS,
+  HEALTH_LABELS,
+  SECTOR_LABELS,
+  type EconomyReport,
   findCraftOpportunities,
   findDeals,
   planCaps,
@@ -39,6 +42,7 @@ import { withNextSteps } from "./next-steps";
 import { searchForm } from "./interactions";
 import { trendPng } from "./chart";
 import { timingPng } from "./timing-chart";
+import { economyPng } from "./economy-chart";
 import { depthFields } from "./depth-render";
 import { helpCard, helpOverview } from "./help";
 import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
@@ -607,6 +611,100 @@ async function timing(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
       ],
     ],
   }, item.id);
+}
+
+const ECONOMY_CHART = "economy.png";
+
+/** "▲ 1.2%", "▼ 0.4%", "flat". */
+function move(bpsVal: number | null): string {
+  if (bpsVal === null) return "?";
+  if (Math.abs(bpsVal) < 5) return "➖ flat";
+  const p = Math.abs(bpsVal / 100);
+  return `${bpsVal > 0 ? "▲" : "▼"} ${p.toFixed(p < 10 ? 1 : 0)}%`;
+}
+
+function dayKeyLabel(key: string): string {
+  return new Date(`${key}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+}
+
+/** The inflation and buying-power lines of /economy, in plain words. */
+export function economyHeadline(r: EconomyReport): string[] {
+  const lines: string[] = [];
+  if (r.index === null || !r.baseDay) return lines;
+  const parts = [r.change1dBps !== null ? `${move(r.change1dBps)} today` : null, r.change7dBps !== null && r.weekDays > 1 ? `${move(r.change7dBps)} ${r.weekDays >= 7 ? "this week" : `in ${r.weekDays} days`}` : null].filter(Boolean);
+  if (parts.length) lines.push(`**${parts.join(" · ")}**`);
+  if (r.buyingPowerBps !== null) {
+    const loss = 10_000 - r.buyingPowerBps;
+    const since = dayKeyLabel(r.baseDay);
+    if (Math.abs(loss) < 10) lines.push(`🪙 A gold coin buys the same as on ${since}.`);
+    else {
+      const cost = Math.round(r.index);
+      lines.push(
+        `🪙 Gold buys **${Math.abs(loss / 100).toFixed(1)}% ${loss > 0 ? "less" : "more"}** than on ${since}${cost !== 100 ? `: what cost 100g then costs about **${cost}g** now` : ""}.`,
+      );
+    }
+  }
+  if (r.monthlyPaceBps !== null) {
+    const pace = r.monthlyPaceBps;
+    if (Math.abs(pace) < 100) lines.push("⚖️ Prices are steady: no real inflation lately.");
+    else if (pace > 0) lines.push(`🔥 **Inflation**: at this week's pace, prices rise about **${Math.round(pace / 100)}% a month**.`);
+    else lines.push(`🧊 **Deflation**: at this week's pace, prices fall about **${Math.round(-pace / 100)}% a month**. Gold is gaining value.`);
+  }
+  if (r.health) {
+    const h = HEALTH_LABELS[r.health.band];
+    lines.push(`🩺 Economy health: **${r.health.score}/100 ${h.name}** ${h.emoji}`);
+  }
+  return lines;
+}
+
+/** /economy: the Forever Commodity Index (inflation, gold buying power), sectors, drivers and economy health. */
+async function economy(env: CommandEnv, u: UserCtx): Promise<Reply> {
+  const ctx = await u.market.context(env.now());
+  const tz = u.preferences.timezone;
+  const r = await u.market.economy(ctx, tz);
+  const fields: EmbedField[] = [];
+  if (r.health) {
+    fields.push({ name: "🩺 Health check", value: r.health.parts.map((p) => `**${p.score}** ${p.label}: ${p.note}`).join("\n") });
+  }
+  if (r.sectors.length && r.change7dBps !== null) {
+    fields.push({
+      name: r.weekDays >= 7 ? "Sectors this week" : `Sectors, last ${r.weekDays} day${r.weekDays === 1 ? "" : "s"}`,
+      value: r.sectors.map((s) => `${SECTOR_LABELS[s.sector].emoji} ${SECTOR_LABELS[s.sector].name} ${move(s.change7dBps)}`).join("\n"),
+      inline: true,
+    });
+  }
+  const drivers = r.drivers.filter((d) => Math.abs(d.contributionBps) >= 1).slice(0, 4);
+  if (drivers.length) {
+    fields.push({
+      name: "Moving the index",
+      value: drivers.map((d) => `${SECTOR_LABELS[d.sector].emoji} ${d.name} ${move(d.changeBps)}`).join("\n"),
+      inline: true,
+    });
+  }
+  const description = [...economyHeadline(r)];
+  if (r.needs) description.push(`⏳ Still learning: ${r.needs}.${r.days.length ? "" : " Prices are stored every hour while the bot runs."}`);
+  const credit = ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}`;
+  const chart = await economyPng(r, { credit });
+  const band = r.health?.band;
+  return {
+    ephemeral: true,
+    embeds: [
+      {
+        title: r.index === null ? "📈 Forever Commodity Index" : `📈 Forever Commodity Index: ${r.index.toFixed(1)}`,
+        description: description.join("\n") || "No price history yet.",
+        color: band === "booming" || band === "healthy" ? COLORS.ok : band === "weak" || band === "stressed" ? COLORS.warn : COLORS.info,
+        fields,
+        footer: dots(
+          `Basket ${r.coveredItems} of ${r.basketSize} raw materials`,
+          r.weighting === "traded" ? "weighted by gold traded" : r.weighting === "listed" ? "weighted by gold listed" : "",
+          r.baseDay ? `100 = ${dayKeyLabel(r.baseDay)}` : "",
+          marketFooter(ctx, tz),
+        ),
+        ...(chart ? { image: ECONOMY_CHART } : {}),
+      },
+    ],
+    ...(chart ? { files: [{ name: ECONOMY_CHART, data: chart }] } : {}),
+  };
 }
 
 async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
@@ -1201,7 +1299,7 @@ function menu(): Reply {
     embeds: [
       {
         title: "🧭 Forever Gold Ledger",
-        description: "What do you want to do?\n🔎 **Search** an item's price · 💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 📒 **Portfolio** and 📈 **Profit** for what you hold and made.",
+        description: "What do you want to do?\n🔎 **Search** an item's price · 💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 🏦 **Economy** for inflation and gold value · 📒 **Portfolio** and 📈 **Profit** for what you hold and made.",
         color: COLORS.info,
       },
     ],
@@ -1220,6 +1318,7 @@ function menu(): Reply {
         { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
         { kind: "button", id: cid("h"), label: "Help", emoji: "❓", style: "secondary" },
       ],
+      [{ kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" }],
     ],
   };
 }
@@ -1624,6 +1723,8 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
         return await market(env, u);
       case "timing":
         return await timing(env, inv, u);
+      case "economy":
+        return await economy(env, u);
       case "deals":
         return await deals(env, inv, u);
       case "backtest":

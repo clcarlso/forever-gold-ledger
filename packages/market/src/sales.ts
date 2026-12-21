@@ -74,3 +74,42 @@ export async function getSalesPoints(db: DbOrTx, marketId: number, itemId: numbe
   const bySnap = new Map(sales.map((s) => [s.snapshotId, s]));
   return snaps.map((s) => ({ observedAt: s.observedAt, intervalMinutes: s.minutes!, soldQuantity: bySnap.get(s.id)?.sold ?? 0, soldCopper: bySnap.get(s.id)?.copper ?? 0 }));
 }
+
+/**
+ * getSalesPoints for many items at once (the economy index): every compared
+ * snapshot in [since, until] for every item, zero when it sold nothing.
+ */
+export async function getSalesPointsForItems(db: DbOrTx, marketId: number, itemIds: number[], since: Date, until: Date, exclude?: string[]): Promise<Map<number, SalesPoint[]>> {
+  const out = new Map<number, SalesPoint[]>();
+  if (!itemIds.length) return out;
+  const snaps = await db
+    .select({ id: sourceSnapshots.id, observedAt: sourceSnapshots.observedAt, minutes: sourceSnapshots.salesIntervalMinutes })
+    .from(sourceSnapshots)
+    .where(
+      and(
+        eq(sourceSnapshots.marketId, marketId),
+        isNotNull(sourceSnapshots.salesIntervalMinutes),
+        gte(sourceSnapshots.observedAt, since),
+        lte(sourceSnapshots.observedAt, until),
+        exclude?.length ? notInArray(sourceSnapshots.provider, exclude) : undefined,
+      ),
+    )
+    .orderBy(asc(sourceSnapshots.observedAt));
+  if (!snaps.length) return out;
+  const sales = await db
+    .select({ snapshotId: marketSales.snapshotId, itemId: marketSales.itemId, sold: marketSales.soldQuantity, copper: marketSales.soldCopper })
+    .from(marketSales)
+    .innerJoin(sourceSnapshots, eq(marketSales.snapshotId, sourceSnapshots.id))
+    .where(and(inArray(marketSales.itemId, itemIds), eq(sourceSnapshots.marketId, marketId), gte(sourceSnapshots.observedAt, since), lte(sourceSnapshots.observedAt, until)));
+  const byKey = new Map(sales.map((s) => [`${s.snapshotId}:${s.itemId}`, s]));
+  for (const id of itemIds) {
+    out.set(
+      id,
+      snaps.map((s) => {
+        const r = byKey.get(`${s.id}:${id}`);
+        return { observedAt: s.observedAt, intervalMinutes: s.minutes!, soldQuantity: r?.sold ?? 0, soldCopper: r?.copper ?? 0 };
+      }),
+    );
+  }
+  return out;
+}
