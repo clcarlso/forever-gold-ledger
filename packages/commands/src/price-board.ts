@@ -1,8 +1,8 @@
 import { CARD, text } from "./card";
 
 /**
- * /price on one picture: the summary card and every detail page side by side
- * in two columns, each with a colored title. Pages drawn with their own item
+ * /price on one picture: the summary card and every detail page, stacked in
+ * one column (or a grid), each with a colored title. Pages drawn with their own item
  * header get it cropped off (`cropTop`) so the name and price show once.
  */
 
