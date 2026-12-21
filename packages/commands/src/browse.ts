@@ -7,6 +7,13 @@ import { BROWSE_PAGE_SIZE, ITEM_GROUPS, browseGroup, itemGroup, type BrowseRow, 
 import type { CommandEnv, UserCtx } from "./handlers";
 import { cid } from "./ids";
 import { COLORS, clip, g, marketFooter, type Control, type Reply } from "./render";
+import { iconImages, renderCardPng } from "./card";
+import { browseCardSvg } from "./browse-card";
+
+const BROWSE_CARD = "browse.png";
+const CORNER: Record<BrowseSort, string> = { price: "Cheapest first", deal: "Most below usual first", supply: "Most listed first", name: "A to Z" };
+/** Icons inside the table wait this long in total; slower ones show a letter and are ready next time. */
+const ICON_WAIT_MS = 900;
 
 export const BROWSE_SORTS: { value: BrowseSort; label: string; emoji: string }[] = [
   { value: "price", label: "Cheapest", emoji: "💰" },
@@ -63,16 +70,33 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
   const ctx = await u.market.context(env.now());
   const r = await browseGroup(env.db, ctx, group.key, { sort, page: (opts.page ?? 1) - 1, exclude: u.market.ignoredProviders });
 
+  const sortLabel = BROWSE_SORTS.find((s) => s.value === sort)!;
+  const footer = marketFooter(ctx, u.preferences.timezone);
+
+  // The table picture; without it (renderer missing) the rows fall back to text lines.
+  let png: Buffer | null = null;
+  if (r.rows.length) {
+    const icons = await iconImages(env.icons, r.rows.map((x) => x.id), ICON_WAIT_MS, env.fetchIcon);
+    png = await renderCardPng(
+      browseCardSvg({
+        title: group.label,
+        subtitle: `${r.listed} on the AH`,
+        corner: [CORNER[sort], r.pages > 1 ? `page ${r.page + 1} of ${r.pages}` : ""].filter(Boolean).join(" · "),
+        rows: r.rows.map((x) => ({ name: x.name, icon: icons.get(x.id) ?? null, price: x.price!, quantity: x.quantity, vsUsualBps: x.vsUsualBps })),
+        footer,
+      }),
+    );
+  }
+
   const lines: string[] = [];
   if (!ctx.snapshot) lines.push(`⚠️ ${ctx.freshness.explanation}`);
   else if (!ctx.freshness.actionable) lines.push(`🟠 ${ctx.freshness.explanation}`);
-  if (r.rows.length) lines.push(...r.rows.map(rowLine));
+  if (r.rows.length && !png) lines.push(...r.rows.map(rowLine));
   else if (ctx.snapshot) lines.push(r.total ? "Nothing in this category is on the auction house right now." : "No items in this category yet.");
   if (r.notListed.length) {
     const names = r.notListed.slice(0, 12).join(", ");
     lines.push("", `🚫 **Not on the AH now:** ${names}${r.notListed.length > 12 ? ` and ${r.notListed.length - 12} more` : ""}`);
   }
-  const sortLabel = BROWSE_SORTS.find((s) => s.value === sort)!;
 
   const controls: Control[][] = [];
   if (r.rows.length) {
@@ -100,19 +124,23 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
     ephemeral: true,
     embeds: [
       {
-        title: `${group.emoji} ${group.label}: ${r.listed} on the AH`,
-        description: clip(lines.join("\n"), 4000),
+        title: png ? "" : `${group.emoji} ${group.label}: ${r.listed} on the AH`,
+        description: clip(lines.join("\n"), 4000) || undefined,
         color: ctx.freshness.actionable ? COLORS.info : COLORS.warn,
-        footer: [
-          `${sortLabel.emoji} ${sortLabel.label}`,
-          r.pages > 1 ? `page ${r.page + 1} of ${r.pages} (${BROWSE_PAGE_SIZE} a page)` : "",
-          "price = cheapest each, usual = last 7 days",
-          marketFooter(ctx, u.preferences.timezone),
-        ]
-          .filter(Boolean)
-          .join(" · "),
+        ...(png ? { image: BROWSE_CARD } : {}),
+        footer: png
+          ? "Price = cheapest each now · usual = last 7 days"
+          : [
+              `${sortLabel.emoji} ${sortLabel.label}`,
+              r.pages > 1 ? `page ${r.page + 1} of ${r.pages} (${BROWSE_PAGE_SIZE} a page)` : "",
+              "price = cheapest each, usual = last 7 days",
+              footer,
+            ]
+              .filter(Boolean)
+              .join(" · "),
       },
     ],
+    ...(png ? { files: [{ name: BROWSE_CARD, data: png }] } : {}),
     controls,
   };
 }

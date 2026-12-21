@@ -34,7 +34,7 @@ export interface BrowseResult {
   notListed: string[];
 }
 
-export const BROWSE_PAGE_SIZE = 20;
+export const BROWSE_PAGE_SIZE = 10;
 export const USUAL_DAYS = 7;
 /** "Best deals" ranks at most this many items (the most listed): enough for any material group. */
 const DEAL_RANK_LIMIT = 400;
