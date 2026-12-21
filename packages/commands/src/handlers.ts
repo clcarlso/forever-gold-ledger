@@ -18,6 +18,7 @@ import {
   weekdayName,
   salesBars,
   trustTip,
+  markupTip,
   viewItemMarket,
   type BacktestResult,
   type BacktestTrade,
@@ -45,7 +46,7 @@ import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWe
 import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 import { dealTips, profitLine, tip } from "./render";
 import { iconImages, messageCard, renderCardPng } from "./card";
-import { dealsCardSvg, portfolioCardSvg, priceCardSvg, type PriceCardData } from "./reply-cards";
+import { dealsCardSvg, portfolioCardSvg, priceCardSvg, type PriceCardData, type PriceRead } from "./reply-cards";
 
 export interface Caller {
   discordUserId: string;
@@ -508,7 +509,13 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   const chart = trend && inv.view === "full" ? await trendPng(trend, { signals, timeZone: u.preferences.timezone, credit: ctx.snapshot?.provider === "blizzard" ? "Data: Blizzard" : `Data: ${ctx.sourceLabel}` }) : null;
   if (inv.view !== "full") {
     const lowest = listings ? quote.lowestUnitPrice : (consensus ?? null);
+    const analysis = listings && quote.availableQuantity > 0 ? analyzeDepth(book, view.typicalPrice ?? consensus, await u.market.previousBook(ctx, item.id)) : null;
+    const timingInfo = trend && trend.samples >= 2 ? priceTiming(trend.points, u.preferences.timezone) : null;
+    const liq = sales && listings ? liquidity(sales.perDay, quote.availableQuantity, qty) : null;
+    const cross = fields.find((f) => f.name === "Cross-check")?.value ?? null;
     return priceCard(env, {
+      read: marketReadOf({ trend, signals, analysis, timing: timingInfo, liq }),
+      crossCheck: cross,
       item,
       qty,
       lowest,
@@ -591,6 +598,49 @@ async function cardImage(name: string, svg: string): Promise<Pick<Embed, "image"
   return png ? { image: name, files: [{ name, data: png }] } : {};
 }
 
+const CARD_SIGNAL: Record<PriceSignals["signal"], { label: string; tone: PriceCardData["verdict"]["tone"] } | null> = {
+  "buy-dip": { label: "Buy signal", tone: "good" },
+  falling: { label: "Dip, but still falling", tone: "watch" },
+  "sell-high": { label: "Sell signal", tone: "bad" },
+  "in-range": { label: "No signal: inside its usual range", tone: "neutral" },
+  unknown: null,
+};
+const CARD_SWING = { steady: ["Steady", "good"], moderate: ["Some", "neutral"], swingy: ["Swingy", "watch"], wild: ["Wild", "bad"] } as const;
+const CARD_SPREAD = { wide: ["Wide", "good"], "some room": ["Some room", "watch"], tight: ["Tight", "bad"], "above typical": ["Above typical", "neutral"] } as const;
+const CARD_COMPETITION = { low: ["Quiet", "good"], medium: ["Busy", "watch"], high: ["Crowded", "bad"] } as const;
+const BOOK_ROWS = 5;
+
+/** The market read for the /price card: why, signal, swing, spread, competition, order book, best times. */
+function marketReadOf(x: {
+  trend: PriceTrend | null;
+  signals: PriceSignals | null;
+  analysis: ReturnType<typeof analyzeDepth> | null;
+  timing: PriceTiming | null;
+  liq: ReturnType<typeof liquidity> | null;
+}): PriceRead {
+  const sig = x.signals && x.signals.current !== null ? CARD_SIGNAL[x.signals.signal] : null;
+  const vol = x.signals?.volatility;
+  const levels = x.analysis?.depth.levels ?? [];
+  const shown = levels.slice(0, BOOK_ROWS);
+  const s = x.analysis?.spread;
+  const c = x.analysis?.competition;
+  const times = x.timing ? timingHint(x.timing).replace(/^⏰ /, "") : "";
+  return {
+    reason: x.trend && x.trend.current !== null && x.trend.reason ? x.trend.reason : null,
+    signal: sig && x.signals ? { ...sig, reason: x.signals.reason } : null,
+    floor: x.signals?.levels.support ?? null,
+    ceiling: x.signals?.levels.resistance ?? null,
+    swing: vol && vol.level !== "unknown" && vol.dailySwingBps !== null ? { label: CARD_SWING[vol.level][0], tone: CARD_SWING[vol.level][1], pct: Math.max(1, Math.round(vol.dailySwingBps / 100)) } : null,
+    spread: s ? { label: `${CARD_SPREAD[s.label][0]}${s.gap > 0 ? ` ${Math.round(s.gapBps / 100)}%` : ""}`, tone: CARD_SPREAD[s.label][1], gapBps: s.gapBps } : null,
+    competition: c && c.listings ? { label: CARD_COMPETITION[c.level][0], tone: CARD_COMPETITION[c.level][1], near: c.nearFloorListings } : null,
+    sellsIn: x.liq && x.liq.frontDays !== null ? sellIn(x.liq.frontDays).replace(/ hours?$/, "h").replace(" days", "d").replace(" weeks", "wk") : x.liq ? "slow" : null,
+    book: shown.map((l) => ({ price: l.unitPrice, quantity: l.quantity, wall: l.wall })),
+    bookMore: levels.slice(BOOK_ROWS).reduce((n, l) => n + l.quantity, 0),
+    within5: x.analysis?.depth.bands[0]?.units ?? null,
+    bestTimes: times ? times.charAt(0).toUpperCase() + times.slice(1) : null,
+  };
+}
+
 /** /price as a picture: icon, verdict, big price, trend line and four numbers. One line of text, icon buttons. */
 async function priceCard(
   env: CommandEnv,
@@ -607,6 +657,8 @@ async function priceCard(
     credits: string | null;
     buyAt: number | undefined;
     share: boolean;
+    read: PriceRead;
+    crossCheck: string | null;
   },
 ): Promise<Reply> {
   const icons = await iconImages(env.icons, [d.item.id], CARD_ICON_WAIT_MS, env.fetchIcon);
@@ -625,6 +677,7 @@ async function priceCard(
     soldPerDay: d.soldPerDay,
     listed: d.listed,
     footer: d.footer,
+    read: d.read,
   });
   const { files, ...image } = await cardImage(PRICE_CARD, svg);
   // The card has it all; the line keeps the exact prices (the card rounds) for typing into the game.
@@ -637,7 +690,7 @@ async function priceCard(
       {
         // No title: the card shows the name. Without the image the title comes back.
         title: image.image ? "" : d.qty > 1 ? `${d.qty} × ${d.item.name}` : d.item.name,
-        description: [line, ...d.warnings, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
+        description: [line, ...d.warnings, d.crossCheck && `-# ${clip(d.crossCheck, 300)}`, d.credits && `-# ${d.credits}`].filter(Boolean).join("\n"),
         color: COLORS[verdict.tone === "good" ? "ok" : verdict.tone === "bad" ? "error" : verdict.tone === "watch" ? "warn" : "info"],
         ...image,
         // Without the image the footer carries the market and data age.
@@ -927,6 +980,13 @@ async function dealsCard(
       profit: d.share ? null : x.expectedProfit,
       roiBps: x.roiBps,
       quantity: d.share ? null : x.buyQuantity,
+      notes: dots(
+        x.kind === "vendor" ? "Sure thing" : trustTip(x.confidence).text,
+        markupTip(x.roiBps)?.text,
+        x.roiBps !== null && `${roi(x.roiBps)} return`,
+        x.market?.competition === "high" && "crowded",
+        x.market?.wall && `wall at ${gs(x.market.wall.unitPrice)}`,
+      ),
     })),
   });
   const { files, ...image } = await cardImage(DEALS_CARD, svg);

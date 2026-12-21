@@ -189,12 +189,17 @@ export function chipRow(x: number, y: number, width: number, items: ChipItem[]):
  * A trend line through `values` inside the box, with a soft fill under it and
  * an optional dashed reference (the normal price). The last point gets a dot.
  */
-export function sparkline(values: number[], box: { x: number; y: number; w: number; h: number }, o: { color?: string; reference?: number | null; endColor?: string } = {}): string {
+export function sparkline(
+  values: number[],
+  box: { x: number; y: number; w: number; h: number },
+  o: { color?: string; reference?: number | null; endColor?: string; levels?: { value: number; color: string; label: string }[] } = {},
+): string {
   const vals = values.filter((v) => Number.isFinite(v));
   if (vals.length < 2) return "";
   const color = o.color ?? CARD.blue;
-  let lo = Math.min(...vals, o.reference ?? Infinity);
-  let hi = Math.max(...vals, o.reference ?? -Infinity);
+  const levels = o.levels ?? [];
+  let lo = Math.min(...vals, o.reference ?? Infinity, ...levels.map((l) => l.value));
+  let hi = Math.max(...vals, o.reference ?? -Infinity, ...levels.map((l) => l.value));
   if (hi === lo) {
     hi += 1;
     lo -= 1;
@@ -209,6 +214,13 @@ export function sparkline(values: number[], box: { x: number; y: number; w: numb
   out.push(`<path d="M${pts.join("L")}L${f(px(vals.length - 1))},${f(box.y + box.h)}L${f(box.x)},${f(box.y + box.h)}Z" fill="${color}" fill-opacity="0.14"/>`);
   if (o.reference !== undefined && o.reference !== null) {
     out.push(`<line x1="${f(box.x)}" x2="${f(box.x + box.w)}" y1="${f(py(o.reference))}" y2="${f(py(o.reference))}" stroke="${CARD.muted}" stroke-width="2" stroke-dasharray="7 6"/>`);
+  }
+  // Dotted level lines (usual floor and ceiling), named inside the box on the left.
+  for (const l of levels) {
+    const ly = py(l.value);
+    out.push(`<line x1="${f(box.x)}" x2="${f(box.x + box.w)}" y1="${f(ly)}" y2="${f(ly)}" stroke="${l.color}" stroke-width="2.5" stroke-dasharray="2 6" stroke-linecap="round"/>`);
+    const above = ly - box.y > 26;
+    out.push(text(box.x + 8, above ? ly - 8 : ly + 24, l.label, { size: 18, bold: true, fill: l.color }));
   }
   out.push(`<path d="M${pts.join("L")}" fill="none" stroke="${color}" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>`);
   const last = vals[vals.length - 1]!;

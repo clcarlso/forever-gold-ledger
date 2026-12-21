@@ -1,4 +1,4 @@
-import { CARD, CARD_W, type ChipItem, TONE_COLOR, change, chipRow, coinText, fit, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, type Tone } from "./card";
+import { wrap, CARD, CARD_W, type ChipItem, TONE_COLOR, change, chipRow, coinText, fit, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, type Tone } from "./card";
 
 /**
  * The image cards at the top of /price, /deals and /portfolio. Each takes
@@ -32,6 +32,31 @@ export interface PriceCardData {
   soldPerDay: number | null;
   listed: number | null;
   footer: string;
+  /** The market read under the numbers. Each part is left out when there is no data for it. */
+  read?: PriceRead;
+}
+
+export interface PriceRead {
+  /** Why the verdict: "52% under the 2-day median; cheaper than 98% of hours." */
+  reason: string | null;
+  /** Buy or sell signal with its reason. */
+  signal: { label: string; tone: Tone; reason: string } | null;
+  /** Usual floor (support) and ceiling (resistance), drawn on the trend line. */
+  floor: number | null;
+  ceiling: number | null;
+  swing: { label: string; tone: Tone; pct: number } | null;
+  spread: { label: string; tone: Tone; gapBps: number } | null;
+  competition: { label: string; tone: Tone; near: number } | null;
+  /** How long your units take to sell: "~3 hours". */
+  sellsIn: string | null;
+  /** The cheapest price levels. */
+  book: { price: number; quantity: number; wall: boolean }[];
+  /** Units listed above the levels shown. */
+  bookMore: number;
+  /** Units within 5% of the cheapest. */
+  within5: number | null;
+  /** "cheapest 4–7 AM, priciest 7–10 PM" */
+  bestTimes: string | null;
 }
 
 export function priceCardSvg(d: PriceCardData): string {
@@ -59,7 +84,11 @@ export function priceCardSvg(d: PriceCardData): string {
   // Trend line.
   y += 28;
   if (d.trend.length >= 2) {
-    body.push(sparkline(d.trend, { x: L, y, w: R - L, h: 130 }, { color: CARD.blue, reference: d.normal, endColor: tone }));
+    const levels = [
+      ...(d.read?.floor != null ? [{ value: d.read.floor, color: CARD.green, label: `floor ${coinText(d.read.floor)}` }] : []),
+      ...(d.read?.ceiling != null ? [{ value: d.read.ceiling, color: CARD.red, label: `ceiling ${coinText(d.read.ceiling)}` }] : []),
+    ];
+    body.push(sparkline(d.trend, { x: L, y, w: R - L, h: 130 }, { color: CARD.blue, reference: d.normal, endColor: tone, levels }));
     if (d.trendSpan) body.push(text(L, y + 156, `last ${d.trendSpan}`, { size: 18, fill: CARD.muted }));
     y += 172;
   } else {
@@ -78,7 +107,80 @@ export function priceCardSvg(d: PriceCardData): string {
     chips.push({ caption: "7 days", value: p < 1 ? "▶ 0%" : `${d.change7dBps > 0 ? "▲" : "▼"} ${p}%`, valueFill: p < 1 ? CARD.muted : d.change7dBps > 0 ? CARD.red : CARD.green });
   }
   body.push(chipRow(L, y, R - L, chips.slice(0, 4)));
-  return frame(y + 78 + 20, body, tone, d.footer);
+  y += 78;
+  if (d.read) y = marketRead(body, y, d.read);
+  return frame(y + 20, body, tone, d.footer);
+}
+
+/** Section caption: small caps with a rule after it. */
+function caption(body: string[], y: number, label: string, right?: string): void {
+  body.push(text(L, y, label, { size: 18, bold: true, fill: CARD.muted }));
+  const w = textWidth(label, 18, true) + 14;
+  const rw = right ? textWidth(right, 18) + 14 : 0;
+  body.push(`<line x1="${L + w}" x2="${R - rw}" y1="${y - 6}" y2="${y - 6}" stroke="${CARD.line}" stroke-width="2"/>`);
+  if (right) body.push(text(R, y, right, { size: 18, fill: CARD.muted, anchor: "end" }));
+}
+
+/** Why the verdict, the buy/sell signal, four market chips, the order book and the best times. */
+function marketRead(body: string[], y: number, r: PriceRead): number {
+  const why = [r.reason, r.signal?.reason].filter(Boolean);
+  if (why.length || r.signal) {
+    y += 46;
+    caption(body, y, "WHY");
+    if (r.signal) {
+      y += 40;
+      body.push(status(L, y, r.signal.label, r.signal.tone, 26).svg);
+    }
+    for (const sentence of why) {
+      for (const l of wrap(sentence!, R - L, 22, 3)) {
+        y += 32;
+        body.push(text(L, y, l, { size: 22, fill: CARD.text }));
+      }
+    }
+  }
+  const chips: ChipItem[] = [];
+  if (r.swing) chips.push({ caption: "swing / day", value: `${r.swing.label} ${r.swing.pct}%`, valueFill: TONE_COLOR[r.swing.tone] });
+  if (r.spread) chips.push({ caption: "spread", value: `${r.spread.label}`, valueFill: TONE_COLOR[r.spread.tone] });
+  if (r.competition) chips.push({ caption: "rivals", value: r.competition.label, valueFill: TONE_COLOR[r.competition.tone] });
+  if (r.sellsIn) chips.push({ caption: "sells in", value: r.sellsIn });
+  if (chips.length) {
+    y += 18;
+    body.push(chipRow(L, y, R - L, chips));
+    y += 78;
+  }
+  if (r.book.length) {
+    y += 46;
+    caption(body, y, "ORDER BOOK", r.within5 !== null ? `${r.within5.toLocaleString("en-US")} within 5% of cheapest` : undefined);
+    const max = Math.max(...r.book.map((l) => l.quantity));
+    const priceW = 150;
+    const qtyW = 130;
+    const barX = L + priceW + 12;
+    const barW = R - qtyW - barX;
+    y += 14;
+    r.book.forEach((l, i) => {
+      const top = y + i * 38;
+      const w = Math.max(6, (l.quantity / max) * barW);
+      const fill = l.wall ? CARD.yellow : i === 0 ? CARD.green : CARD.blue;
+      body.push(money(L + priceW, top + 25, l.price, { size: 22, bold: i === 0, anchor: "end" }));
+      body.push(`<rect x="${barX}" y="${top + 6}" width="${barW}" height="24" rx="6" fill="${CARD.raised}"/>`);
+      body.push(`<rect x="${barX}" y="${top + 6}" width="${w.toFixed(1)}" height="24" rx="6" fill="${fill}" fill-opacity="${l.wall ? 0.9 : 0.75}"/>`);
+      body.push(text(R, top + 25, `${l.quantity.toLocaleString("en-US")}${l.wall ? " wall" : ""}`, { size: 20, bold: l.wall, fill: l.wall ? CARD.yellow : CARD.text, anchor: "end" }));
+    });
+    y += r.book.length * 38;
+    if (r.bookMore > 0) {
+      y += 26;
+      body.push(text(L + priceW, y, `+${r.bookMore.toLocaleString("en-US")} more above`, { size: 18, fill: CARD.muted, anchor: "end" }));
+    }
+  }
+  if (r.bestTimes) {
+    y += 46;
+    caption(body, y, "BEST TIMES");
+    for (const l of wrap(r.bestTimes, R - L, 22, 2)) {
+      y += 32;
+      body.push(text(L, y, l, { size: 22 }));
+    }
+  }
+  return y;
 }
 
 // ---------------------------------------------------------------------------
@@ -99,6 +201,8 @@ export interface DealCardRow {
   profit: number | null;
   roiBps: number | null;
   quantity: number | null;
+  /** Short plain notes: "Safe bet · good markup · wall at 1s 89c". */
+  notes?: string;
 }
 
 export interface DealsCardData {
@@ -111,6 +215,7 @@ export interface DealsCardData {
 }
 
 const ROW_H = 112;
+const NOTE_H = 30;
 
 export function dealsCardSvg(d: DealsCardData): string {
   const body: string[] = [];
@@ -140,7 +245,8 @@ export function dealsCardSvg(d: DealsCardData): string {
     const sw = textWidth(r.speed, 20);
     body.push(statusDot(R - sw - 16, top + 61, 8, r.tone));
     body.push(text(R, top + 68, r.speed, { size: 20, fill: CARD.muted, anchor: "end" }));
-    y += ROW_H;
+    if (r.notes) body.push(text(x, top + 98, fit(r.notes, R - x, 20), { size: 20, fill: TONE_COLOR[r.tone] }));
+    y += ROW_H + (r.notes ? NOTE_H : 0);
   }
   return frame(y + 8, body, CARD.green, d.footer);
 }

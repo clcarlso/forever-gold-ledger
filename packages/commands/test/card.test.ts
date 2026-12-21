@@ -90,6 +90,27 @@ describe("reply cards", () => {
     expect(png?.subarray(1, 4).toString()).toBe("PNG");
   });
 
+  it("price card carries the market read: why, signal, floor and ceiling, chips, order book, best times", () => {
+    const svg = priceCardSvg({
+      ...PRICE,
+      read: {
+        reason: "20% under the 30-day median.",
+        signal: { label: "Buy signal", tone: "good", reason: "Under its usual floor." },
+        floor: 76_00,
+        ceiling: 1_04_00,
+        swing: { label: "Some", tone: "neutral", pct: 6 },
+        spread: { label: "Wide 20%", tone: "good", gapBps: 2000 },
+        competition: { label: "Busy", tone: "watch", near: 6 },
+        sellsIn: "~5h",
+        book: [{ price: 72_50, quantity: 4, wall: false }, { price: 79_99, quantity: 220, wall: true }],
+        bookMore: 930,
+        within5: 22,
+        bestTimes: "Usually cheapest 4–7 AM, priciest 7–10 PM",
+      },
+    });
+    for (const s of ["WHY", "Buy signal", "20% under the 30-day median.", "floor 76s", "ceiling 1g 4s", "Some 6%", "Wide 20%", "Busy", "~5h", "ORDER BOOK", "220 wall", "+930 more above", "22 within 5% of cheapest", "BEST TIMES", "cheapest 4–7 AM"]) expect(svg, s).toContain(s);
+  });
+
   it("price card without history says when the line appears", () => {
     expect(priceCardSvg({ ...PRICE, trend: [], normal: null, change7dBps: null })).toContain("Trend line appears after 2 hourly prices");
   });
