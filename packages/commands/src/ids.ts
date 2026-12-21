@@ -60,13 +60,17 @@ export type Action =
    * Swap a picture card for the full text view (every number and source):
    * v:p:<itemId>:<qty> (price), v:d[:<budgetCopper>] (deals), v:o (portfolio).
    */
-  | "v";
+  | "v"
+  /** A drill-down page of an item, like a stock: it:<tab c|s|d|t>:<itemId>:<qty> (replaces the message). */
+  | "it"
+  /** Open an item's page picked from a menu (value = item id): io. Sends a new message. */
+  | "io";
 
 export function cid(action: Action, ...args: (string | number | undefined)[]): string {
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "v"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "v", "it", "io"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -102,6 +106,7 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "po":
     case "h":
     case "v":
+    case "it":
       return "update";
     default:
       return "new";

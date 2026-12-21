@@ -25,7 +25,7 @@ const BUTTON: Record<Step, Control> = {
 const NEXT: Record<string, Step[]> = {
   ping: ["market", "deals"],
   market: ["deals", "search", "plan"],
-  price: ["deals", "portfolio"],
+  price: ["search", "deals", "portfolio"],
   deals: ["plan", "crafts", "portfolio"],
   "craft opportunities": ["deals", "plan", "portfolio"],
   "craft record": ["portfolio", "crafts"],

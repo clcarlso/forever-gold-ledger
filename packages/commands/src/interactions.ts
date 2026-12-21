@@ -2,6 +2,7 @@ import { formatMoney } from "@fgl/core";
 import { authorize, execute, portfolioShareChoice, type Caller, type Invocation, type OptionValue } from "./handlers";
 import { cid, parseCid, responseMode, type Action } from "./ids";
 import { helpCard, helpOverview } from "./help";
+import { TAB_BY_CODE } from "./stock";
 import { COLORS, errorReply, type ModalSpec, type Reply } from "./render";
 
 /** A click, menu choice or form submission, independent of discord.js. */
@@ -127,6 +128,12 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return ev.values?.[0] ? helpCard(ev.values[0]) : helpOverview();
     case "shO":
       return portfolioShareChoice();
+    case "it":
+      if (!TAB_BY_CODE[args[0] ?? ""]) break;
+      return run("price", { item: args[1], quantity: n(args[2]) ?? 1 }, undefined, TAB_BY_CODE[args[0]!]);
+    case "io":
+      if (!ev.values?.[0]) break;
+      return run("price", { item: ev.values[0], quantity: 1 });
     case "v":
       if (args[0] === "p") return run("price", { item: args[1], quantity: n(args[2]) ?? 1 }, undefined, "full");
       if (args[0] === "d") return run("deals", { budget: money(args[1]) }, undefined, "full");

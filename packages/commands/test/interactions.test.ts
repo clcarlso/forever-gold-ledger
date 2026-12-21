@@ -118,7 +118,7 @@ describe("deals and portfolio", () => {
   it("portfolio offers sell and list menus for what you hold", async () => {
     const p = await interact(env, ev(cid("po")));
     const menus = (p.controls ?? []).map((row) => row[0]).filter((c) => c?.kind === "select").map((c) => c!.id);
-    expect(menus).toEqual([cid("sp"), cid("lp")]);
+    expect(menus).toEqual([cid("sp"), cid("lp"), cid("io")]);
     const sellForm = formFor(cid("sp"), ["2840:10:0"])!;
     expect(sellForm.fields.map((i) => (i.kind === "text" ? i.value : undefined))).toEqual(["10", undefined]);
     const listed = await interact(env, ev(formFor(cid("lp"), ["2840:10:0"])!.id, { fields: { quantity: "10", price: "2s", deposit: "" } }));
