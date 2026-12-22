@@ -83,62 +83,56 @@ docker compose logs --tail 30 bot
 To update later: `cd /opt/forever-gold-ledger && git pull && docker compose up -d --build`.
 To keep a copy of the backups on your PC: `scp -r root@<server ip>:/opt/forever-gold-ledger/backups .`
 
-## Option B: an always-on Windows PC (free)
+## Option B: a Windows PC at home (free)
 
+Best on a spare PC. Four double-click scripts in `deploy\windows` switch it between
+**Server Mode** (awake, bot running, back by itself after a restart) and **PC Mode** (normal desktop).
 
-### 1. Install Docker Desktop
+| Script | What it does |
+| --- | --- |
+| `Server Mode.cmd` | Saves your power settings, then turns off sleep and hibernate while plugged in (the screen still turns off after 10 minutes), adds a sign-in task that starts Docker Desktop and the bot, and builds and starts the stack now. Asks for admin once. Safe to run again. |
+| `PC Mode.cmd` | Stops the bot (data is kept), removes the sign-in task, puts your power settings back, and quits Docker Desktop. |
+| `Status.cmd` | Shows which mode the PC is in, whether each service is up, and the latest bot and worker logs. Changes nothing. |
+| `Update.cmd` | `git pull`, rebuild and restart, then refresh the slash commands in Discord. |
 
-1. Install [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) with the WSL 2 backend (the installer's default).
-2. Open Docker Desktop, then **Settings > General**: turn on **Start Docker Desktop when you sign in to your computer**.
-3. Check it works: `docker version` in PowerShell shows a Server section.
+### 1. One-time setup
 
-### 2. Keep the PC awake
+1. Install [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) (WSL 2 backend, the installer's default) and [Git for Windows](https://git-scm.com/download/win). Open Docker Desktop once and accept its terms.
+2. Clone the repo, e.g. in PowerShell: `cd ~; git clone https://github.com/clcarlso/forever-gold-ledger`
+3. Copy `.env` from the PC that ran the bot into the new repo folder (USB stick or network share), and add:
+   ```
+   POSTGRES_PASSWORD=<any long random string>
+   DISCORD_ALLOWED_GUILD_IDS=<your Discord server id>
+   ```
+   The image runs in production mode, which refuses to start without a guild allowlist. Keep
+   `DATABASE_URL=pglite://...` as it is: Docker replaces it with the Postgres address.
+4. So the bot comes back after a Windows Update restart or a power cut (the scripts can't set these):
+   - **Automatic sign-in:** run `netplwiz`, untick "Users must enter a user name and password", enter your password. If the box is missing, first turn off **Settings > Accounts > Sign-in options > "For improved security, only allow Windows Hello sign-in"**.
+   - **BIOS:** set **Restore on AC Power Loss** (or "After Power Failure") to **Power On**.
+   - Optional: **Settings > Windows Update > Advanced options > Active hours** so restarts happen overnight.
 
-- **Settings > System > Power**: set "When plugged in, put my device to sleep after" to **Never**. The screen can still turn off.
-- Docker Desktop starts when you sign in, so after a Windows Update restart the bot is down until someone signs in. Either sign in after updates, or set active hours under **Settings > Windows Update > Advanced options** so restarts happen when you are around.
+### 2. Bring your existing data over (once)
 
-### 3. Add two lines to `.env`
-
-In `C:\Users\<you>\GitHub\forever-gold-ledger\.env` (the same file the bot already uses):
-
-```
-POSTGRES_PASSWORD=<any long random string>
-DISCORD_ALLOWED_GUILD_IDS=<your server id>
-```
-
-The image runs in production mode, which refuses to start without a guild allowlist.
-Keep `DATABASE_URL=pglite://...` as it is: Docker replaces it with the Postgres address, and
-`pnpm bot` outside Docker keeps working with PGlite if you ever need it.
-
-If `MARKET_PROVIDER=blizzard`, the worker downloads the order books every hour at :05.
-`MARKET_INGEST_IN_BOT` is ignored in Docker (the worker always owns the download).
-
-### 4. Stop the old bot and start the stack
-
-Close the PowerShell window running `pnpm bot` (or press Ctrl+C), then in the repo folder:
-
-```powershell
-docker compose up -d --build
-docker compose ps          # db, bot, worker, backup: "Up"; migrate: "Exited (0)"
-docker compose logs -f bot # Ctrl+C stops following; the bot keeps running
-```
-
-The first build takes a few minutes.
-
-### 5. Bring your existing data over (once)
-
-Your characters, settings, ledger and stored Blizzard snapshots are in the PGlite folder `.data\pglite`.
-Copy them into Postgres while the bot is stopped:
+Your characters, settings, ledger and stored Blizzard snapshots are in the old PC's `.data\pglite`
+folder. Stop `pnpm bot` there, copy that folder into the new repo folder, and rename it `pglite-import`.
+Then, in PowerShell in the new repo folder:
 
 ```powershell
-docker compose stop bot worker
-pnpm db:copy --from pglite://./.data/pglite --to postgres://fgl:<POSTGRES_PASSWORD>@localhost:5432/fgl
-docker compose start bot worker
+docker compose up -d --build db migrate
+docker compose run --rm --no-deps -v ./pglite-import:/import migrate pnpm db:copy --from pglite:///import
 ```
 
-It prints each table and its row count. A fresh Postgres is simply filled. If the Postgres
-already has users (someone used the Docker bot before the copy), it stops and asks for `--replace`,
-which deletes what is in Postgres first. Keep `.data\pglite` until you have checked the bot in Discord.
+It prints each table and its row count. A fresh Postgres is simply filled; one that already has users
+asks for `--replace`, which deletes what is in it first. Node and pnpm are not needed on this PC.
+Don't run `pnpm bot` on the old PC again, or two copies of the bot will answer.
+
+### 3. Switch on Server Mode
+
+Double-click `deploy\windows\Server Mode.cmd`. When it says **SERVER MODE IS ON**, the bot is live.
+Turn the monitor off and leave the PC running. To look at logs, turn the monitor on or connect with
+Chrome Remote Desktop (free, works with the monitor off), then double-click `Status.cmd`.
+
+To use the PC normally again, double-click `PC Mode.cmd`; `Server Mode.cmd` brings the bot back.
 
 ## Everyday commands
 
