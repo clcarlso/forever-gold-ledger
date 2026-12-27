@@ -54,7 +54,8 @@ export interface Reply {
   post?: { reply: Reply; panelId: number; replacesMessageId: string | null };
 }
 
-export const COLORS = { ok: 0x2e8b57, warn: 0xd4a017, error: 0xc0392b, info: 0x3b6ea5 };
+/** Embed edge colors, from the game: uncommon green, quest gold, error red and frame bronze. */
+export const COLORS = { ok: 0x1eff00, warn: 0xffd100, error: 0xff4040, info: 0xb8954a };
 
 export const g = formatMoney;
 export const pct = formatBps;

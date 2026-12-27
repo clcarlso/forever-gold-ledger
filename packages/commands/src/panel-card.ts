@@ -7,24 +7,21 @@
  * The small drawing helpers at the top (icon tile, dot, sparkline, PNG) are
  * meant to be shared with the other picture replies.
  */
-import { esc, fonts } from "./chart";
+import { WOW, esc, heading, rasterize, svgOpen, tile, wowFrame } from "./wow";
 
 // ---------------------------------------------------------------------------
 // Shared card pieces
 // ---------------------------------------------------------------------------
 
-/** Dark surface that reads well in Discord's dark theme and as a card in the light one. */
 export const CARD = {
-  surface: "#1e1f22",
-  tile: "#2b2d31",
-  line: "#3a3c42",
-  text: "#f2f3f5",
-  muted: "#a3a6aa",
-  gold: "#f0b232",
-  good: "#23a55a",
-  watch: "#f0b232",
-  bad: "#f23f43",
-  blue: "#5865f2",
+  tile: WOW.raised,
+  line: WOW.line,
+  text: WOW.text,
+  muted: WOW.muted,
+  gold: WOW.gold,
+  good: WOW.green,
+  watch: WOW.gold,
+  bad: WOW.red,
 };
 
 export type DotKind = "good" | "watch" | "bad";
@@ -38,9 +35,9 @@ export function statusDot(x: number, y: number, r: number, kind: DotKind): strin
   return `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r * 1.7)}" fill="${c}" opacity="0.18"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${c}"/>`;
 }
 
-/** An item icon in a rounded tile; a colored first letter when there is no icon. */
-export function iconTile(x: number, y: number, size: number, dataUri: string | null, fallback: string, border = CARD.line): string {
-  const r = Math.round(size * 0.18);
+/** An item icon in a square bag slot; a gold first letter when there is no icon. */
+export function iconTile(x: number, y: number, size: number, dataUri: string | null, fallback: string, border: string = WOW.frame): string {
+  const r = Math.round(size * 0.07);
   const id = `clip${Math.round(x)}_${Math.round(y)}`;
   if (dataUri) {
     return [
@@ -51,8 +48,8 @@ export function iconTile(x: number, y: number, size: number, dataUri: string | n
   }
   const letter = (fallback.trim()[0] ?? "?").toUpperCase();
   return [
-    `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${r}" fill="${CARD.line}" stroke="${border}" stroke-width="3"/>`,
-    `<text x="${f(x + size / 2)}" y="${f(y + size * 0.67)}" text-anchor="middle" font-size="${Math.round(size * 0.5)}" font-weight="bold" fill="${CARD.text}">${esc(letter)}</text>`,
+    `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${r}" fill="${WOW.surface}" stroke="${border}" stroke-width="3"/>`,
+    `<text x="${f(x + size / 2)}" y="${f(y + size * 0.67)}" text-anchor="middle" font-size="${Math.round(size * 0.5)}" font-weight="bold" fill="${CARD.gold}">${esc(letter)}</text>`,
   ].join("");
 }
 
@@ -80,15 +77,9 @@ export function sparkline(values: readonly number[], x: number, y: number, w: nu
   ].join("");
 }
 
-/** SVG to PNG with the bundled DejaVu fonts; null if the renderer is unavailable. */
+/** SVG to PNG in the shared fonts; null if the renderer is unavailable. */
 export async function renderCardPng(svg: string, width: number): Promise<Buffer | null> {
-  try {
-    const { Resvg } = await import("@resvg/resvg-js");
-    const r = new Resvg(svg, { font: { loadSystemFonts: false, fontFiles: fonts(), defaultFontFamily: "DejaVu Sans" }, fitTo: { mode: "width", value: width } });
-    return Buffer.from(r.render().asPng());
-  } catch {
-    return null;
-  }
+  return rasterize(svg, width);
 }
 
 /** Icon picture bytes by URL, kept for the life of the process (icons never change). */
@@ -196,24 +187,24 @@ export function panelCardSvg(d: PanelCardData): string {
   const W = PANEL_W;
   const H = PANEL_H;
   const out: string[] = [];
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="DejaVu Sans">`);
-  out.push(`<rect width="${W}" height="${H}" rx="28" fill="${CARD.surface}"/>`);
+  out.push(svgOpen(W, H));
+  out.push(wowFrame(0, 0, W, H));
 
   // Header: coin + house on the left, updated time on the right.
   out.push(coin(52, 50, 20));
-  out.push(`<text x="86" y="60" font-size="28" font-weight="bold" fill="${CARD.text}">${esc(short(d.house, 30))}</text>`);
-  out.push(`<text x="${W - 36}" y="60" text-anchor="end" font-size="24" fill="${CARD.muted}">${esc(d.updated)}</text>`);
+  out.push(heading(86, 60, short(d.house, 30), 28));
+  out.push(`<text x="${W - 36}" y="60" text-anchor="end" font-size="27" fill="${CARD.muted}">${esc(d.updated)}</text>`);
 
   // Left tile: gold (if shown) and the market line.
   const lx = 32;
-  const ly = 96;
+  const ly = 88;
   const lw = 384;
   const lh = 404;
-  out.push(`<rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="22" fill="${CARD.tile}"/>`);
+  out.push(tile(lx, ly, lw, lh));
   let chartTop = ly + 150;
   if (d.goldCopper !== undefined && d.goldCopper !== null) {
     out.push(coin(lx + 46, ly + 62, 24));
-    out.push(`<text x="${lx + 84}" y="${ly + 82}" font-size="56" font-weight="bold" fill="${CARD.gold}">${esc(bigGold(d.goldCopper))}</text>`);
+    out.push(`<text x="${lx + 84}" y="${ly + 82}" font-size="63" font-weight="bold" fill="${CARD.gold}">${esc(bigGold(d.goldCopper))}</text>`);
   } else {
     chartTop = ly + 120;
   }
@@ -228,11 +219,11 @@ export function panelCardSvg(d: PanelCardData): string {
     const ay = d.goldCopper !== undefined && d.goldCopper !== null ? ly + 104 : ly + 34;
     if (change === 0) out.push(`<rect x="${lx + 28}" y="${ay + 20}" width="34" height="8" rx="4" fill="${CARD.muted}"/>`);
     else out.push(arrow(lx + 28, ay + 6, 34, change > 0, color));
-    out.push(`<text x="${lx + 76}" y="${ay + 38}" font-size="40" font-weight="bold" fill="${change === 0 ? CARD.text : color}">${Math.abs(change)}%</text>`);
-    out.push(`<text x="${lx + lw - 28}" y="${ay + 36}" text-anchor="end" font-size="22" fill="${CARD.muted}">prices · 48h</text>`);
+    out.push(`<text x="${lx + 76}" y="${ay + 38}" font-size="45" font-weight="bold" fill="${change === 0 ? CARD.text : color}">${Math.abs(change)}%</text>`);
+    out.push(`<text x="${lx + lw - 28}" y="${ay + 36}" text-anchor="end" font-size="25" fill="${CARD.muted}">prices · 48h</text>`);
     out.push(sparkline(m, lx + 30, chartTop + 30, lw - 60, ly + lh - chartTop - 70, color, 0.12));
   } else {
-    out.push(`<text x="${lx + lw / 2}" y="${chartTop + 120}" text-anchor="middle" font-size="24" fill="${CARD.muted}">building history…</text>`);
+    out.push(`<text x="${lx + lw / 2}" y="${chartTop + 120}" text-anchor="middle" font-size="27" fill="${CARD.muted}">building history…</text>`);
   }
 
   // Right column: the top three deals.
@@ -241,33 +232,33 @@ export function panelCardSvg(d: PanelCardData): string {
   const rowH = 124;
   const gap = 16;
   if (d.stale) {
-    out.push(`<rect x="${rx}" y="${ly}" width="${rw}" height="${lh}" rx="22" fill="${CARD.tile}"/>`);
+    out.push(tile(rx, ly, rw, lh));
     out.push(statusDot(rx + rw / 2, ly + 150, 22, "watch"));
-    out.push(`<text x="${rx + rw / 2}" y="${ly + 240}" text-anchor="middle" font-size="30" font-weight="bold" fill="${CARD.text}">Prices are ${esc(d.stale)} old</text>`);
-    out.push(`<text x="${rx + rw / 2}" y="${ly + 284}" text-anchor="middle" font-size="24" fill="${CARD.muted}">Deals come back with fresh data</text>`);
+    out.push(`<text x="${rx + rw / 2}" y="${ly + 240}" text-anchor="middle" font-size="34" font-weight="bold" fill="${CARD.text}">Prices are ${esc(d.stale)} old</text>`);
+    out.push(`<text x="${rx + rw / 2}" y="${ly + 284}" text-anchor="middle" font-size="27" fill="${CARD.muted}">Deals come back with fresh data</text>`);
   } else if (!d.deals.length) {
-    out.push(`<rect x="${rx}" y="${ly}" width="${rw}" height="${lh}" rx="22" fill="${CARD.tile}"/>`);
+    out.push(tile(rx, ly, rw, lh));
     out.push(`<circle cx="${rx + rw / 2}" cy="${ly + 150}" r="40" fill="none" stroke="${CARD.muted}" stroke-width="6"/>`);
     out.push(`<path d="M${rx + rw / 2} ${ly + 126} L${rx + rw / 2} ${ly + 152} L${rx + rw / 2 + 18} ${ly + 164}" fill="none" stroke="${CARD.muted}" stroke-width="6" stroke-linecap="round"/>`);
-    out.push(`<text x="${rx + rw / 2}" y="${ly + 250}" text-anchor="middle" font-size="30" font-weight="bold" fill="${CARD.text}">No deals right now</text>`);
+    out.push(`<text x="${rx + rw / 2}" y="${ly + 250}" text-anchor="middle" font-size="34" font-weight="bold" fill="${CARD.text}">No deals right now</text>`);
   } else {
     d.deals.slice(0, 3).forEach((deal, i) => {
       const y = ly + i * (rowH + gap);
-      out.push(`<rect x="${rx}" y="${y}" width="${rw}" height="${rowH}" rx="22" fill="${CARD.tile}"/>`);
+      out.push(tile(rx, y, rw, rowH));
       out.push(iconTile(rx + 18, y + 18, 88, deal.icon, deal.name, deal.dot === "good" ? CARD.good : CARD.watch));
-      out.push(`<text x="${rx + 126}" y="${y + 54}" font-size="26" fill="${CARD.text}">${esc(short(deal.name, 17))}</text>`);
-      out.push(`<text x="${rx + 126}" y="${y + 100}" font-size="38" font-weight="bold" fill="${deal.dot === "good" ? CARD.good : CARD.watch}">${esc(roiText(deal.roiBps))}</text>`);
+      out.push(`<text x="${rx + 126}" y="${y + 54}" font-size="29" fill="${CARD.text}">${esc(short(deal.name, 17))}</text>`);
+      out.push(`<text x="${rx + 126}" y="${y + 100}" font-size="43" font-weight="bold" fill="${deal.dot === "good" ? CARD.good : CARD.watch}">${esc(roiText(deal.roiBps))}</text>`);
       out.push(statusDot(rx + rw - 44, y + rowH / 2, 16, deal.dot));
     });
   }
 
   // Footer: what the dots mean, and the data credit.
-  const fy = H - 14;
+  const fy = H - 18;
   out.push(statusDot(lx + 10, fy - 8, 7, "good"));
-  out.push(`<text x="${lx + 26}" y="${fy}" font-size="20" fill="${CARD.muted}">buy</text>`);
+  out.push(`<text x="${lx + 26}" y="${fy}" font-size="22" fill="${CARD.muted}">buy</text>`);
   out.push(statusDot(lx + 92, fy - 8, 7, "watch"));
-  out.push(`<text x="${lx + 108}" y="${fy}" font-size="20" fill="${CARD.muted}">watch</text>`);
-  if (d.credit) out.push(`<text x="${W - 36}" y="${fy}" text-anchor="end" font-size="18" fill="${CARD.muted}">${esc(short(d.credit, 60))}</text>`);
+  out.push(`<text x="${lx + 108}" y="${fy}" font-size="22" fill="${CARD.muted}">watch</text>`);
+  if (d.credit) out.push(`<text x="${W - 36}" y="${fy}" text-anchor="end" font-size="20" fill="${CARD.muted}">${esc(short(d.credit, 60))}</text>`);
 
   out.push(`</svg>`);
   return out.join("");

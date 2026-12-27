@@ -3,7 +3,9 @@ import { execute, renderText, type CommandEnv, type Invocation } from "@fgl/comm
 import { openMigratedDb, type DbHandle } from "@fgl/db";
 import { Ledger } from "@fgl/ledger";
 import { FixtureAdapter, ItemIconCache, MarketService, seedFromFixture } from "@fgl/market";
-import { coinText, coins, fetchIconData, fit, iconImages, renderCardPng } from "../src/card";
+import { coinText, coins, fetchIconData, fit, iconImages, messageCard, renderCardPng, textWidth } from "../src/card";
+import { dashboardSvg } from "../src/price-board";
+import { WOW_FONT } from "../src/wow";
 import { dealsCardSvg, portfolioCardSvg, priceCardSvg } from "../src/reply-cards";
 import { trendSeries } from "../src/handlers";
 
@@ -222,5 +224,20 @@ describe("picture-first replies", () => {
     const r = await execute(env, inv("price", { item: "Copper Bar", quantity: 5 }, "full"));
     expect(r.embeds[0]!.fields!.length).toBeGreaterThan(3);
     expect((r.controls ?? []).flat().some((c) => c.kind === "button" && c.emoji === "🖼️")).toBe(true);
+  });
+});
+
+describe("WoW look", () => {
+  it("cards share the bronze frame, and /price lifts it off cropped sections and draws a new one", () => {
+    const card = messageCard("No deals", "Try later.", "watch");
+    expect(card.match(/<g class="frame">/g)).toHaveLength(1);
+    expect(card).toContain(`font-family="${WOW_FONT}"`);
+    const board = dashboardSvg([{ title: "Whole", svg: card }, { title: "Cropped", svg: card, cropTop: 50 }], 1);
+    expect(board.match(/<g class="frame">/g)).toHaveLength(2);
+  });
+
+  it("measures text close to its drawn width", () => {
+    expect(textWidth("▲ 12%", 20, true)).toBeGreaterThan(textWidth("12%", 20, true));
+    expect(textWidth("Peacebloom", 100, true) / 100).toBeCloseTo(5.9, 0);
   });
 });

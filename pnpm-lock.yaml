@@ -86,6 +86,12 @@ importers:
       '@fgl/market':
         specifier: workspace:*
         version: link:../../packages/market
+      '@fontsource/open-sans':
+        specifier: ^6.0.0
+        version: 6.0.0
+      '@fontsource/philosopher':
+        specifier: ^6.0.0
+        version: 6.0.0
       next:
         specifier: ^16.5.3
         version: 16.5.3(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -111,6 +117,12 @@ importers:
 
   packages/commands:
     dependencies:
+      '@expo-google-fonts/open-sans':
+        specifier: ^0.4.2
+        version: 0.4.2
+      '@expo-google-fonts/philosopher':
+        specifier: ^0.4.1
+        version: 0.4.1
       '@fgl/core':
         specifier: workspace:*
         version: link:../core
@@ -696,6 +708,18 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@expo-google-fonts/open-sans@0.4.2':
+    resolution: {integrity: sha512-gvhPqLXYnltWgll3iBwRGUwf5yN2HCh4mgQmFoQ8oU66LTs23oX4N7T3t0BDsKfP/1Z8F8+4c7wSkA11Nnk4kA==}
+
+  '@expo-google-fonts/philosopher@0.4.1':
+    resolution: {integrity: sha512-rwg+YbxyXvvqCA6Ex1hCn2tfx+Wf9VZ79S9iXUymwUNFrwX0Fi5z+K6qMfi8lEoS/a4hsr0LbXb8DY9TmE4MWQ==}
+
+  '@fontsource/open-sans@6.0.0':
+    resolution: {integrity: sha512-tI0dZ7bR+4yudOZlqBDViEOsSEaFtS/7ABFz5Vue9sJshM1UtsWidYqu4pAaCzbRLwIbtpxsXh7QPCLJsyko2Q==}
+
+  '@fontsource/philosopher@6.0.0':
+    resolution: {integrity: sha512-G40UpGAmtNcB2RUMVsowlB2AzvPczGmTYF6k8hMuyuXXNVbPfBlhmEspYjJq1jZJOaB0D8zPJFut1nkR8Wu7xg==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -2096,6 +2120,14 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@expo-google-fonts/open-sans@0.4.2': {}
+
+  '@expo-google-fonts/philosopher@0.4.1': {}
+
+  '@fontsource/open-sans@6.0.0': {}
+
+  '@fontsource/philosopher@6.0.0': {}
 
   '@img/colour@1.1.0':
     optional: true

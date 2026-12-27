@@ -59,10 +59,10 @@ function rowLine(r: BrowseRow): string {
  * select value "all:<sort>" opens one; the board lists them under the categories.
  */
 const ALL_VIEWS: { sort: BrowseSort; label: string; short: string; emoji: string; description: string }[] = [
-  { sort: "deal", label: "Cheap now, every category", short: "Cheap now", emoji: "🏷️", description: "Furthest under usual price: good to buy" },
-  { sort: "over", label: "Over usual now, every category", short: "Over usual", emoji: "📈", description: "Furthest over usual price: good to sell" },
+  { sort: "deal", label: "Cheap now, all items", short: "Cheap now", emoji: "🏷️", description: "Furthest under usual price: good to buy" },
+  { sort: "over", label: "Over usual, all items", short: "Over usual", emoji: "📈", description: "Furthest over usual price: good to sell" },
   { sort: "value", label: "Most gold on the AH", short: "Most gold", emoji: "🪙", description: "Where the money is: price × units" },
-  { sort: "supply", label: "Most listed, every category", short: "Most listed", emoji: "📦", description: "Most units up for sale" },
+  { sort: "supply", label: "Most listed, all items", short: "Most listed", emoji: "📦", description: "Most units up for sale" },
 ];
 function allView(sort: BrowseSort): Shown {
   const v = ALL_VIEWS.find((x) => x.sort === sort);

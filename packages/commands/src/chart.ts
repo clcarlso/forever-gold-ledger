@@ -1,28 +1,26 @@
-import { createRequire } from "node:module";
-import path from "node:path";
 import type { PriceSignals, PriceTrend, TrendVerdict } from "@fgl/engine";
+import { WOW, esc, rasterize, svgOpen, wowFrame } from "./wow";
 
 /**
  * Price trend chart for /price: hourly lowest buyout as a line, the normal range
  * (middle half of hours) as a band, the median as a dashed reference line and the
- * current price as a dot. Drawn as SVG and rasterized to PNG with resvg (bundled
- * DejaVu Sans, so it looks the same on Windows, Linux and in Docker).
+ * current price as a dot. Drawn as SVG and rasterized to PNG with resvg in the
+ * shared WoW look (wow.ts), so it looks the same on Windows, Linux and in Docker.
  */
 
 const W = 800;
 const H = 400;
-const PAD = { left: 96, right: 150, top: 24, bottom: 52 };
+const PAD = { left: 96, right: 150, top: 32, bottom: 52 };
 
-// Dark surface: reads well in Discord's dark theme and as a card in the light theme.
 const C = {
-  surface: "#1e1f22",
-  grid: "#34363c",
-  text: "#efefef",
-  muted: "#9c9c9c",
-  line: "#338ced",
-  band: "#338ced",
-  good: "#0aac23",
-  bad: "#eb6263",
+  surface: WOW.surface,
+  grid: WOW.line,
+  text: WOW.text,
+  muted: WOW.muted,
+  line: WOW.gold,
+  band: WOW.blue,
+  good: WOW.green,
+  bad: WOW.red,
 };
 
 const VERDICT_COLOR: Record<TrendVerdict, string> = {
@@ -58,7 +56,6 @@ function niceStep(range: number, ticks: number): number {
   return Math.round(10 * mag);
 }
 
-export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function dateLabel(d: Date, timeZone: string, withHour: boolean): string {
   return withHour
@@ -116,13 +113,13 @@ export function trendSvg(trend: PriceTrend, opts: ChartOptions = {}): string | n
   const f = (n: number) => n.toFixed(1);
 
   const out: string[] = [];
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="DejaVu Sans">`);
-  out.push(`<rect width="${W}" height="${H}" rx="12" fill="${C.surface}"/>`);
+  out.push(svgOpen(W, H));
+  out.push(wowFrame(0, 0, W, H));
 
   // Horizontal gridlines and price labels.
   for (let v = lo; v <= hi + 0.5; v += step) {
     out.push(`<line x1="${PAD.left}" x2="${PAD.left + pw}" y1="${f(y(v))}" y2="${f(y(v))}" stroke="${C.grid}" stroke-width="1"/>`);
-    out.push(`<text x="${PAD.left - 12}" y="${f(y(v) + 7)}" text-anchor="end" font-size="19" fill="${C.muted}">${esc(axisMoney(v))}</text>`);
+    out.push(`<text x="${PAD.left - 12}" y="${f(y(v) + 7)}" text-anchor="end" font-size="21" fill="${C.muted}">${esc(axisMoney(v))}</text>`);
   }
 
   // Normal range band (25th to 75th percentile of hours).
@@ -136,7 +133,7 @@ export function trendSvg(trend: PriceTrend, opts: ChartOptions = {}): string | n
   for (let i = 0; i < nLabels; i++) {
     const t = t0 + ((t1 - t0) * i) / (nLabels - 1);
     const anchor = i === 0 ? "start" : i === nLabels - 1 ? "end" : "middle";
-    out.push(`<text x="${f(x(t))}" y="${H - PAD.bottom + 32}" text-anchor="${anchor}" font-size="19" fill="${C.muted}">${esc(dateLabel(new Date(t), timeZone, withHour))}</text>`);
+    out.push(`<text x="${f(x(t))}" y="${H - PAD.bottom + 32}" text-anchor="${anchor}" font-size="21" fill="${C.muted}">${esc(dateLabel(new Date(t), timeZone, withHour))}</text>`);
   }
 
   // Median reference line, named at its end.
@@ -151,7 +148,7 @@ export function trendSvg(trend: PriceTrend, opts: ChartOptions = {}): string | n
     if (v === null) continue;
     const ly = y(v);
     out.push(`<line x1="${PAD.left}" x2="${PAD.left + pw}" y1="${f(ly)}" y2="${f(ly)}" stroke="${color}" stroke-opacity="0.8" stroke-width="1.5" stroke-dasharray="2 4"/>`);
-    out.push(`<text x="${PAD.left + 8}" y="${f(ly + dy)}" font-size="15" fill="${color}">${label}</text>`);
+    out.push(`<text x="${PAD.left + 8}" y="${f(ly + dy)}" font-size="17" fill="${color}">${label}</text>`);
   }
 
   // Hourly lowest price as a faint line, its rolling median (6h, or 12h over a week) bold
@@ -194,26 +191,16 @@ export function trendSvg(trend: PriceTrend, opts: ChartOptions = {}): string | n
     const dot = VERDICT_COLOR[trend.verdict];
     out.push(`<circle cx="${f(x(t1))}" cy="${f(y(cur))}" r="7" fill="${dot}" stroke="${C.surface}" stroke-width="2"/>`);
     out.push(`<circle cx="${lx + 6}" cy="${f(nowY - 22)}" r="6" fill="${dot}"/>`);
-    out.push(`<text x="${lx + 18}" y="${f(nowY - 16)}" font-size="17" fill="${C.muted}">now</text>`);
-    out.push(`<text x="${lx}" y="${f(nowY + 6)}" font-size="20" font-weight="bold" fill="${C.text}">${esc(axisMoney(cur))}</text>`);
+    out.push(`<text x="${lx + 18}" y="${f(nowY - 16)}" font-size="19" fill="${C.muted}">now</text>`);
+    out.push(`<text x="${lx}" y="${f(nowY + 6)}" font-size="22" font-weight="bold" fill="${C.text}">${esc(axisMoney(cur))}</text>`);
   }
   out.push(`<line x1="${lx}" x2="${lx + 14}" y1="${f(normalY - 22)}" y2="${f(normalY - 22)}" stroke="${C.muted}" stroke-width="1.5" stroke-dasharray="4 3"/>`);
-  out.push(`<text x="${lx + 18}" y="${f(normalY - 16)}" font-size="17" fill="${C.muted}">normal</text>`);
-  out.push(`<text x="${lx}" y="${f(normalY + 6)}" font-size="20" fill="${C.text}">${esc(axisMoney(trend.median))}</text>`);
+  out.push(`<text x="${lx + 18}" y="${f(normalY - 16)}" font-size="19" fill="${C.muted}">normal</text>`);
+  out.push(`<text x="${lx}" y="${f(normalY + 6)}" font-size="22" fill="${C.text}">${esc(axisMoney(trend.median))}</text>`);
 
-  if (opts.credit) out.push(`<text x="${W - 14}" y="${H - 12}" text-anchor="end" font-size="14" fill="${C.muted}">${esc(opts.credit)}</text>`);
+  if (opts.credit) out.push(`<text x="${W - 26}" y="${H - 20}" text-anchor="end" font-size="16" fill="${C.muted}">${esc(opts.credit)}</text>`);
   out.push(`</svg>`);
   return out.join("");
-}
-
-let fontFiles: string[] | null = null;
-export function fonts(): string[] {
-  if (!fontFiles) {
-    const require = createRequire(import.meta.url);
-    const dir = path.join(path.dirname(require.resolve("dejavu-fonts-ttf/package.json")), "ttf");
-    fontFiles = [path.join(dir, "DejaVuSans.ttf"), path.join(dir, "DejaVuSans-Bold.ttf")];
-  }
-  return fontFiles;
 }
 
 /**
@@ -223,11 +210,5 @@ export function fonts(): string[] {
 export async function trendPng(trend: PriceTrend, opts: ChartOptions = {}): Promise<Buffer | null> {
   const svg = trendSvg(trend, opts);
   if (!svg) return null;
-  try {
-    const { Resvg } = await import("@resvg/resvg-js");
-    const r = new Resvg(svg, { font: { loadSystemFonts: false, fontFiles: fonts(), defaultFontFamily: "DejaVu Sans" }, fitTo: { mode: "width", value: W } });
-    return Buffer.from(r.render().asPng());
-  } catch {
-    return null;
-  }
+  return rasterize(svg, W * 2);
 }

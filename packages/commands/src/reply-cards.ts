@@ -1,4 +1,5 @@
-import { CARD, TONE_COLOR, WIDE_W, change, chipHeight, chipRow, coinText, fit, fitSize, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, type ChipItem, type Tone } from "./card";
+import { CARD, TONE_COLOR, WIDE_W, change, chipHeight, chipRow, coinText, fit, fitSize, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, tile, type ChipItem, type Tone } from "./card";
+import { WOW, heading, headingWidth } from "./wow";
 
 /**
  * The pictures at the top of /price, /deals and /portfolio. Wide (1200 px) and
@@ -91,7 +92,7 @@ export function priceCardSvg(d: PriceCardData): string {
     body.push(sparkline(d.trend, box, { color: CARD.blue, reference: d.normal, endColor: tone, levels, s: 1.4 }));
     if (d.trendSpan) body.push(text(R, box.y + box.h + 36, `last ${d.trendSpan}`, { size: 26, fill: CARD.muted, anchor: "end" }));
   } else {
-    body.push(`<rect x="${box.x}" y="${box.y + 60}" width="${box.w}" height="120" rx="20" fill="${CARD.raised}"/>`);
+    body.push(tile(box.x, box.y + 60, box.w, 120));
     body.push(text(box.x + box.w / 2, box.y + 132, "Trend line after 2 hourly prices", { size: 28, fill: CARD.muted, anchor: "middle" }));
   }
 
@@ -150,9 +151,9 @@ export function dealsCardSvg(d: DealsCardData): string {
   const body: string[] = [];
   const rows = d.rows.slice(0, DEALS_ON_CARD);
   const head = `${d.rows.length} deal${d.rows.length === 1 ? "" : "s"}`;
-  body.push(text(L, 80, head, { size: 56, bold: true }));
+  body.push(heading(L, 80, head, 56));
   if (d.perDeal !== undefined && d.perDeal !== null) {
-    body.push(line(L + textWidth(head, 56, true) + 30, 78, 30, span("up to ", { fill: CARD.muted }) + moneySpans(d.perDeal, 30, { numberFill: CARD.muted }) + span(" each", { fill: CARD.muted })));
+    body.push(line(L + headingWidth(head, 56) + 30, 78, 30, span("up to ", { fill: CARD.muted }) + moneySpans(d.perDeal, 30, { numberFill: CARD.muted }) + span(" each", { fill: CARD.muted })));
   }
   if (d.total !== null) {
     body.push(text(R - textWidth(coinText(d.total, true), 60, true) - 24, 80, "est. profit", { size: 28, fill: CARD.muted, anchor: "end" }));
@@ -168,7 +169,7 @@ export function dealsCardSvg(d: DealsCardData): string {
     const x0 = L + (wide ? 0 : (i % 2) * (colW + 30));
     const y0 = top0 + (one ? 0 : Math.floor(i / 2)) * (CELL_H + 16);
     const c = TONE_COLOR[r.tone];
-    body.push(`<rect x="${x0}" y="${y0}" width="${f(colW)}" height="${CELL_H}" rx="22" fill="${CARD.raised}"/>`);
+    body.push(tile(x0, y0, colW, CELL_H));
     body.push(iconTile(x0 + 22, y0 + 22, 84, r.icon, r.name, c));
     const x = x0 + 22 + 84 + 20;
     const right = x0 + colW - 22;
@@ -227,7 +228,7 @@ export interface PortfolioCardData {
 export function portfolioCardSvg(d: PortfolioCardData): string {
   const body: string[] = [];
   const hidden = d.worth === null;
-  body.push(text(L, 66, "PORTFOLIO", { size: 30, bold: true, fill: CARD.muted }));
+  body.push(heading(L, 66, "PORTFOLIO", 32));
   let y: number;
   if (!hidden) {
     body.push(line(L, 156, 84, moneySpans(d.worth!, 84, { bold: true }) + span("  if sold now", { size: 32, fill: CARD.muted })));
@@ -264,7 +265,7 @@ export function portfolioCardSvg(d: PortfolioCardData): string {
     const x0 = L + (i % 2) * (colW + 30);
     const y0 = y + Math.floor(i / 2) * (cellH + 14);
     const tone: Tone = r.changeBps === null ? "neutral" : r.changeBps >= 0 ? "good" : "bad";
-    body.push(`<rect x="${x0}" y="${y0}" width="${f(colW)}" height="${cellH}" rx="20" fill="${CARD.raised}"/>`);
+    body.push(tile(x0, y0, colW, cellH));
     body.push(iconTile(x0 + 18, y0 + 16, 80, r.icon, r.name, TONE_COLOR[tone]));
     const x = x0 + 18 + 80 + 18;
     const right = x0 + colW - 20;
@@ -304,7 +305,7 @@ export type InvestBucket = "crafting" | "liquid-materials" | "consumables" | "fl
 export const BUCKET_STYLE: Record<InvestBucket, { label: string; color: string }> = {
   crafting: { label: "Crafting", color: CARD.blue },
   "liquid-materials": { label: "Materials", color: CARD.copper },
-  consumables: { label: "Consumables", color: "#b48cf2" },
+  consumables: { label: "Consumables", color: CARD.purple },
   flips: { label: "Flips", color: CARD.green },
 };
 
@@ -337,10 +338,10 @@ const INV_CELL_H = 176;
 
 export function investCardSvg(d: InvestCardData): string {
   const body: string[] = [];
-  body.push(text(L, 64, "INVESTMENT PLAN", { size: 30, bold: true, fill: CARD.muted }));
+  body.push(heading(L, 64, "INVESTMENT PLAN", 32));
   body.push(money(L, 150, d.profit, { size: 84, bold: true, sign: true, numberFill: d.profit >= 0 ? CARD.green : CARD.red }));
   body.push(text(L, 194, "est. profit if everything sells", { size: 28, fill: CARD.muted }));
-  body.push(text(R, 64, "SPEND", { size: 30, bold: true, fill: CARD.muted, anchor: "end" }));
+  body.push(heading(R, 64, "SPEND", 32, { anchor: "end" }));
   body.push(money(R, 128, d.allocated, { size: 56, bold: true, anchor: "end" }));
   body.push(line(R, 176, 30, span("of ", { fill: CARD.muted }) + moneySpans(d.budget, 30, { numberFill: CARD.muted }) + span(" budget", { fill: CARD.muted }), "end"));
   let y = 230;
@@ -354,7 +355,7 @@ export function investCardSvg(d: InvestCardData): string {
   const total = Math.max(1, d.budget);
   let x = L;
   const barW = R - L;
-  body.push(`<rect x="${L}" y="${y}" width="${barW}" height="44" rx="14" fill="${CARD.raised}"/>`);
+  body.push(tile(L, y, barW, 44, { rx: 6 }));
   const legend: string[] = [];
   for (const [b, v] of [...byBucket].sort((a, c) => c[1] - a[1])) {
     const w = Math.max(6, (barW * v) / total);
@@ -362,19 +363,21 @@ export function investCardSvg(d: InvestCardData): string {
     x += w;
     legend.push(`${b}`);
   }
-  body.push(`<rect x="${L}" y="${y}" width="${barW}" height="44" rx="14" fill="none" stroke="${CARD.surface}" stroke-width="6"/>`);
+  body.push(`<rect x="${L}" y="${y}" width="${barW}" height="44" rx="6" fill="none" stroke="${WOW.frame}" stroke-width="4"/>`);
   y += 84;
+  const entries = [
+    ...(legend as InvestBucket[]).map((b) => ({ color: BUCKET_STYLE[b].color, label: BUCKET_STYLE[b].label, amount: byBucket.get(b)! })),
+    ...(d.unallocated > 0 ? [{ color: CARD.raised as string, label: "kept", amount: d.unallocated }] : []),
+  ];
+  // One line, however many kinds there are: the type shrinks to fit.
+  const entryW = (e: (typeof entries)[number], size: number) => 34 + textWidth(`${e.label} `, size) + textWidth(coinText(e.amount), size, true) + 30;
+  let ls = 26;
+  while (ls > 18 && entries.reduce((n, e) => n + entryW(e, ls), -30) > R - L) ls -= 1;
   let lx = L;
-  for (const b of legend as InvestBucket[]) {
-    const st = BUCKET_STYLE[b];
-    body.push(`<rect x="${f(lx)}" y="${y - 22}" width="24" height="24" rx="6" fill="${st.color}"/>`);
-    const label = `${st.label} `;
-    body.push(line(lx + 34, y, 26, span(label, { fill: CARD.muted }) + moneySpans(byBucket.get(b)!, 26, { bold: true })));
-    lx += 34 + textWidth(label, 26) + textWidth(coinText(byBucket.get(b)!), 26, true) + 40;
-  }
-  if (d.unallocated > 0) {
-    body.push(`<rect x="${f(lx)}" y="${y - 22}" width="24" height="24" rx="6" fill="${CARD.raised}"/>`);
-    body.push(line(lx + 34, y, 26, span("kept ", { fill: CARD.muted }) + moneySpans(d.unallocated, 26, { bold: true })));
+  for (const e of entries) {
+    body.push(`<rect x="${f(lx)}" y="${y - 22}" width="24" height="24" rx="4" fill="${e.color}" stroke="${WOW.frame}" stroke-width="1.5"/>`);
+    body.push(line(lx + 34, y, ls, span(`${e.label} `, { fill: CARD.muted }) + moneySpans(e.amount, ls, { bold: true })));
+    lx += entryW(e, ls);
   }
   y += 34;
   const rows = d.rows.slice(0, INVEST_ON_CARD);
@@ -385,7 +388,7 @@ export function investCardSvg(d: InvestCardData): string {
     const x0 = L + (wide ? 0 : (i % 2) * (halfW + 30));
     const y0 = y + Math.floor(i / 2) * (INV_CELL_H + 16);
     const c = BUCKET_STYLE[r.bucket].color;
-    body.push(`<rect x="${f(x0)}" y="${y0}" width="${f(colW)}" height="${INV_CELL_H}" rx="22" fill="${CARD.raised}"/>`);
+    body.push(tile(x0, y0, colW, INV_CELL_H));
     body.push(text(x0 + 22 + 41, y0 + 42, `${i + 1}`, { size: 28, bold: true, fill: CARD.muted, anchor: "middle" }));
     body.push(iconTile(x0 + 22, y0 + 56, 82, r.icon, r.name, c));
     const tx = x0 + 22 + 82 + 20;
