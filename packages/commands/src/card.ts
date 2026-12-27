@@ -252,7 +252,7 @@ export function change(x: number, y: number, bps: number, o: { size?: number; go
   return text(x, y, flat ? "▶ 0%" : `${up ? "▲" : "▼"} ${p.toLocaleString("en-US")}%`, { size: o.size ?? 24, bold: true, fill, anchor: o.anchor });
 }
 
-/** The whole card: a bronze-framed navy window with a colored strip on the left. */
+/** The whole card: a bronze-framed dark window with a colored strip on the left. */
 export function frame(height: number, body: string[], accent: string = CARD.blue, footer?: string, width: number = CARD_W, footerSize = 17): string {
   const h = Math.ceil(height + (footer ? footerSize * 2 + width / 100 : width / 100));
   const out = [

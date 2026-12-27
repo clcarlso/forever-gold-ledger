@@ -1,18 +1,18 @@
 /*
  * World of Warcraft look, shared with the bot's pictures (packages/commands/src/wow.ts):
- * navy frames, bronze borders, gold headings and the game's own text colors.
+ * dark brown windows, bronze borders, gold headings and the game's own text colors.
  * Headings, tabs and buttons use Philosopher, an open font close to the game's
  * Friz Quadrata; everything you read is in Open Sans.
  */
 :root {
-  --bg:#05070f; --panel:#0a0f1f; --panel-top:#141b33; --raised:#1a2240; --line:#2b3354;
-  --text:#fff; --muted:#b4b4c4; --gold:#ffd100; --ok:#1eff00; --bad:#ff4040; --blue:#4a9bf0;
+  --bg:#080706; --panel:#120f0c; --panel-top:#2b241c; --raised:#211b15; --line:#3d3429;
+  --text:#fff; --muted:#c4bcae; --gold:#ffd100; --ok:#1eff00; --bad:#ff4040; --blue:#4a9bf0;
   --frame:#b8954a; --frame-dark:#5a4a2c; --frame-light:#e2c77f;
   --window:linear-gradient(var(--panel-top),var(--panel));
   --font:"Open Sans",system-ui,sans-serif; --title:"Philosopher","Friz Quadrata TT",Georgia,serif;
 }
 * { box-sizing: border-box; }
-body { margin:0; font-family:var(--font); line-height:1.5; background:radial-gradient(120% 60rem at 50% 0,#17203f 0,var(--bg) 75%) no-repeat var(--bg); color:var(--text); min-height:100vh; }
+body { margin:0; font-family:var(--font); line-height:1.5; background:radial-gradient(120% 60rem at 50% 0,#2a2118 0,var(--bg) 75%) no-repeat var(--bg); color:var(--text); min-height:100vh; }
 h1, h2, h3, header a.brand, header nav a { font-family:var(--title); }
 h1, h2, h3, th, header a.brand { color:var(--gold); text-shadow:1px 1px 0 #000; }
 h2 { font-size:1.55rem; line-height:1.2; }
@@ -30,14 +30,14 @@ main { padding:1.5rem; max-width:1100px; margin:0 auto; }
 table { width:100%; border-collapse:collapse; margin-bottom:1.5rem; font-size:.92rem; }
 th, td { text-align:left; padding:.45rem .5rem; border-bottom:1px solid var(--line); }
 th { font-weight:700; }
-tbody tr:nth-child(even) { background:rgba(74,155,240,.05); }
+tbody tr:nth-child(even) { background:rgba(226,199,127,.04); }
 tbody tr:hover { background:rgba(255,209,0,.08); }
 tr:last-child td { border-bottom:none; }
 .muted { color:var(--muted); }
 .pos { color:var(--ok); } .neg { color:var(--bad); }
 .warn { background:#1a1408; color:var(--gold); border:1px solid var(--frame); padding:.6rem .8rem; border-radius:6px; margin-bottom:1rem; }
 form.inline { display:flex; gap:.5rem; flex-wrap:wrap; align-items:end; margin-bottom:1rem; }
-input, select, button, textarea { background:#05070f; color:var(--text); border:1px solid var(--frame-dark); border-radius:4px; padding:.4rem .55rem; font:inherit; }
+input, select, button, textarea { background:#080706; color:var(--text); border:1px solid var(--frame-dark); border-radius:4px; padding:.4rem .55rem; font:inherit; }
 input, select { color-scheme:dark; }
 input:focus, select:focus { outline:none; border-color:var(--gold); box-shadow:0 0 6px rgba(255,209,0,.45); }
 /* The game's red panel button with gold lettering. */

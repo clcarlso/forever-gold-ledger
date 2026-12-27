@@ -7,7 +7,7 @@ import { optionalSession } from "../lib/server";
 import { NavTabs } from "./components/nav-tabs";
 
 export const metadata = { title: "Forever Gold Ledger", robots: { index: false } };
-export const viewport = { width: "device-width", initialScale: 1, themeColor: "#0a0f1f" };
+export const viewport = { width: "device-width", initialScale: 1, themeColor: "#120f0c" };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const session = await optionalSession();

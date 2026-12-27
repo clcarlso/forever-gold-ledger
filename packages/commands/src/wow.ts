@@ -4,20 +4,20 @@ import { fileURLToPath } from "node:url";
 
 /**
  * The shared World of Warcraft look for every picture the bot draws: the
- * game's text colors on a deep navy panel, bronze double borders with corner
+ * game's text colors on the dark brown of its windows, bronze double borders with corner
  * studs, square item slots, and headings in Philosopher, an open font close to
  * the game's own Friz Quadrata. The dashboard uses the same values (apps/web globals.css).
  */
 
 export const WOW = {
-  surface: "#0a0f1f",
-  surfaceTop: "#141b33",
+  surface: "#120f0c",
+  surfaceTop: "#2b241c",
   /** Panels inside a card (rows, tiles, chips). */
-  raised: "#1a2240",
-  raisedEdge: "#4a4130",
-  line: "#2b3354",
+  raised: "#211b15",
+  raisedEdge: "#5a4a2c",
+  line: "#3d3429",
   text: "#ffffff",
-  muted: "#b4b4c4",
+  muted: "#c4bcae",
   /** Quest-title gold, for headings and money. */
   gold: "#ffd100",
   silver: "#c7c7cf",
@@ -54,7 +54,7 @@ export function svgOpen(width: number, height: number): string {
 }
 
 /**
- * Navy panel with a bronze double border and a stud in each corner. `accent`
+ * Dark brown panel with a bronze double border and a stud in each corner. `accent`
  * lights the inside of the left edge (green = good, red = bad...). It is one
  * <g class="frame"> so the /price board can lift it off and draw a new one.
  */
@@ -80,7 +80,7 @@ export function wowFrame(x: number, y: number, w: number, h: number, accent?: st
   return out.join("");
 }
 
-/** A panel inside a card: a lighter navy with a thin dark-bronze edge. */
+/** A panel inside a card: a darker inset with a thin dark-bronze edge. */
 export function tile(x: number, y: number, w: number, h: number, o: { rx?: number; opacity?: number } = {}): string {
   return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx ?? 8}" fill="${WOW.raised}" stroke="${WOW.raisedEdge}" stroke-width="2"${o.opacity ? ` opacity="${o.opacity}"` : ""}/>`;
 }

@@ -23,7 +23,7 @@ const C = {
   title: WOW.gold,
   index: WOW.gold,
   health: WOW.green,
-  band: "#121933",
+  band: "#2a2219",
 };
 
 /** Health score color like the game's text: green good, gold so-so, red bad. */
