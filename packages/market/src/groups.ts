@@ -67,6 +67,77 @@ export const ITEM_GROUPS: readonly ItemGroup[] = [
   { key: "armor", label: "Armor", short: "Armor", emoji: "🛡️" },
 ];
 
+export interface ItemSubtype {
+  /** Blizzard item subclass within the group's class. */
+  sub: number;
+  label: string;
+}
+
+/**
+ * Finer filters inside a category, by Blizzard item subclass: weapon type,
+ * armor type, which profession a recipe is for, kind of bag, elixir or flask.
+ * Only groups whose items all come from one item class have them.
+ */
+export const GROUP_SUBTYPES: Partial<Record<ItemGroupKey, readonly ItemSubtype[]>> = {
+  weapon: [
+    { sub: 7, label: "One-hand swords" },
+    { sub: 8, label: "Two-hand swords" },
+    { sub: 0, label: "One-hand axes" },
+    { sub: 1, label: "Two-hand axes" },
+    { sub: 4, label: "One-hand maces" },
+    { sub: 5, label: "Two-hand maces" },
+    { sub: 15, label: "Daggers" },
+    { sub: 13, label: "Fist weapons" },
+    { sub: 6, label: "Polearms" },
+    { sub: 10, label: "Staves" },
+    { sub: 2, label: "Bows" },
+    { sub: 3, label: "Guns" },
+    { sub: 18, label: "Crossbows" },
+    { sub: 16, label: "Thrown" },
+    { sub: 19, label: "Wands" },
+    { sub: 20, label: "Fishing poles" },
+    { sub: 14, label: "Other weapons" },
+  ],
+  armor: [
+    { sub: 1, label: "Cloth armor" },
+    { sub: 2, label: "Leather armor" },
+    { sub: 3, label: "Mail armor" },
+    { sub: 4, label: "Plate armor" },
+    { sub: 6, label: "Shields" },
+    { sub: 0, label: "Rings, necks, trinkets" },
+    { sub: 7, label: "Librams" },
+    { sub: 8, label: "Idols" },
+    { sub: 9, label: "Totems" },
+  ],
+  recipe: [
+    { sub: 6, label: "Alchemy" },
+    { sub: 4, label: "Blacksmithing" },
+    { sub: 5, label: "Cooking" },
+    { sub: 8, label: "Enchanting" },
+    { sub: 3, label: "Engineering" },
+    { sub: 7, label: "First aid" },
+    { sub: 9, label: "Fishing" },
+    { sub: 1, label: "Leatherworking" },
+    { sub: 2, label: "Tailoring" },
+    { sub: 0, label: "Books" },
+  ],
+  bag: [
+    { sub: 0, label: "Bags" },
+    { sub: 1, label: "Soul bags" },
+    { sub: 2, label: "Herb bags" },
+    { sub: 3, label: "Enchanting bags" },
+    { sub: 4, label: "Engineering bags" },
+  ],
+  elixir: [
+    { sub: 2, label: "Elixirs" },
+    { sub: 3, label: "Flasks" },
+  ],
+};
+
+export function itemSubtype(group: string, sub: number): ItemSubtype | undefined {
+  return GROUP_SUBTYPES[group as ItemGroupKey]?.find((t) => t.sub === sub);
+}
+
 const BY_KEY = new Map(ITEM_GROUPS.map((g) => [g.key, g]));
 export function itemGroup(key: string): ItemGroup | undefined {
   return BY_KEY.get(key as ItemGroupKey);
