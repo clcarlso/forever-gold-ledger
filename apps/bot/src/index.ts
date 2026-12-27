@@ -13,6 +13,7 @@ import { ingestInBot, ingestOne, startHourlyIngest } from "./ingest-schedule";
 import { log } from "./log";
 import { postPanel, startPanelRefresh } from "./panel";
 
+log("info", "Opening the database, this can take a minute");
 const { env, commandEnv, handle } = await createRuntime();
 if (!env.DISCORD_TOKEN) {
   console.error("DISCORD_TOKEN is not set. See README: Discord setup.");
@@ -34,7 +35,7 @@ client.once(Events.ClientReady, (c) => {
   stopPanels = startPanelRefresh(c, commandEnv);
   if (ingestInBot(env, commandEnv.market)) {
     log("info", "market ingest runs in the bot", { provider: commandEnv.market.adapter!.provider });
-    stopIngest = startHourlyIngest(commandEnv.market, handle.db, alertCheck(commandEnv));
+    stopIngest = startHourlyIngest(commandEnv.market, handle, alertCheck(commandEnv));
     // A user switched to a house nobody had picked: download it now instead of at the next :05.
     commandEnv.onMarketSelected = (m) => void ingestOne(m).catch((err) => log("error", "ingest failed", { error: String(err) }));
   }

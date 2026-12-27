@@ -4,7 +4,7 @@ import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { PGlite } from "@electric-sql/pglite";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
-import type { ExtractTablesWithRelations } from "drizzle-orm";
+import { sql, type ExtractTablesWithRelations } from "drizzle-orm";
 import pg from "pg";
 import path from "node:path";
 import { mkdirSync } from "node:fs";
@@ -50,6 +50,16 @@ export async function openDb(url: string): Promise<DbHandle> {
 export async function migrateDb(handle: DbHandle, migrationsFolder = MIGRATIONS_DIR): Promise<void> {
   if (handle.kind === "pglite") await migratePglite(handle.db as unknown as PgliteDatabase<Schema>, { migrationsFolder });
   else await migratePg(handle.db as unknown as NodePgDatabase<Schema>, { migrationsFolder });
+}
+
+/**
+ * Flush PGlite's changes to its tables, so its write-ahead log can be reused.
+ * PGlite has no background checkpointer: without this the log grows for as long
+ * as the process runs, and after an unclean stop the next start replays all of
+ * it before anything else can happen. A Postgres server does this by itself.
+ */
+export async function checkpointDb(handle: DbHandle): Promise<void> {
+  if (handle.kind === "pglite") await handle.db.execute(sql`checkpoint`);
 }
 
 /** Open and migrate in one step. */
