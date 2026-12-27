@@ -1,4 +1,5 @@
-import { CARD, fit, fitSize, frame, iconTile, money, statusDot, text, textWidth, type Tone } from "./card";
+import { CARD, fit, fitSize, frame, iconTile, money, statusDot, text, textWidth, tile, type Tone } from "./card";
+import { heading } from "./wow";
 
 /**
  * The /browse picture: a table with one row per item (icon, name, price now,
@@ -56,7 +57,7 @@ export function usualCell(bps: number | null): { label: string; tone: Tone | "no
 export function browseCardSvg(d: BrowseCardData): string {
   const body: string[] = [];
   const ts = fitSize(d.title, 560, 50, 34, true);
-  body.push(text(L + 10, 76, d.title, { size: ts, bold: true }));
+  body.push(heading(L + 10, 76, d.title, ts));
   const subX = L + 10 + textWidth(d.title, ts, true) + 24;
   body.push(text(subX, 74, d.subtitle, { size: 30, fill: CARD.muted }));
   const cornerMax = Math.max(300, R - (subX + textWidth(d.subtitle, 30) + 30));
@@ -64,7 +65,7 @@ export function browseCardSvg(d: BrowseCardData): string {
 
   // Column headings.
   const hy = 136;
-  const head = { size: 22, bold: true, fill: CARD.muted } as const;
+  const head = { size: 22, bold: true, fill: CARD.gold } as const;
   body.push(text(NAME_X, hy, "ITEM", head));
   body.push(text(PRICE_R, hy, "PRICE NOW", { ...head, anchor: "end" }));
   body.push(text(USUAL_R, hy, "USUAL", { ...head, anchor: "end" }));
@@ -75,7 +76,7 @@ export function browseCardSvg(d: BrowseCardData): string {
   const top = hy + 24;
   d.rows.forEach((r, i) => {
     const y0 = top + i * ROW_H;
-    if (i % 2 === 0) body.push(`<rect x="${L}" y="${y0}" width="${R - L}" height="${ROW_H - 4}" rx="12" fill="${CARD.raised}"/>`);
+    if (i % 2 === 0) body.push(tile(L, y0, R - L, ROW_H - 4));
     const mid = y0 + (ROW_H - 4) / 2;
     const base = mid + 11;
     body.push(iconTile(L + 20, mid - ICON / 2, ICON, r.icon, r.name));

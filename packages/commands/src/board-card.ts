@@ -1,4 +1,5 @@
-import { CARD, fit, fitSize, frame, iconTile, statusDot, text, textWidth } from "./card";
+import { CARD, fit, fitSize, frame, iconTile, statusDot, text, textWidth, tile } from "./card";
+import { heading } from "./wow";
 
 /**
  * The market board: the whole auction house on one picture, a tile per
@@ -47,7 +48,7 @@ export function boardMood(bps: number | null): { label: string; color: string; t
 export function boardCardSvg(d: BoardCardData): string {
   const body: string[] = [];
   const ts = fitSize(d.title, 640, 50, 36, true);
-  body.push(text(L + 10, 78, d.title, { size: ts, bold: true }));
+  body.push(heading(L + 10, 78, d.title, ts));
   body.push(text(R, 76, fit(d.subtitle, R - L - textWidth(d.title, ts, true) - 50, 30), { size: 30, fill: CARD.muted, anchor: "end" }));
 
   const top = 112;
@@ -56,7 +57,7 @@ export function boardCardSvg(d: BoardCardData): string {
     const y = top + Math.floor(i / COLS) * (TILE_H + GAP);
     const none = t.listed === 0;
     const mood = boardMood(none ? null : t.vsUsualBps);
-    body.push(`<rect x="${x}" y="${y}" width="${TILE_W}" height="${TILE_H}" rx="16" fill="${CARD.raised}"${none ? ` opacity="0.55"` : ""}/>`);
+    body.push(tile(x, y, TILE_W, TILE_H, { opacity: none ? 0.55 : undefined }));
     if (!none && mood.tone !== "neutral") body.push(`<rect x="${x}" y="${y + 14}" width="6" height="${TILE_H - 28}" rx="3" fill="${mood.color}"/>`);
     body.push(iconTile(x + 20, y + (TILE_H - ICON) / 2, ICON, t.icon, t.label));
     const tx = x + 20 + ICON + 18;

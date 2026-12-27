@@ -1,9 +1,12 @@
+import "@fontsource/philosopher/400.css";
+import "@fontsource/philosopher/700.css";
 import "./globals.css";
 import type { ReactNode } from "react";
 import { optionalSession } from "../lib/server";
+import { NavTabs } from "./components/nav-tabs";
 
 export const metadata = { title: "Forever Gold Ledger", robots: { index: false } };
-export const viewport = { width: "device-width", initialScale: 1, themeColor: "#14161a" };
+export const viewport = { width: "device-width", initialScale: 1, themeColor: "#0a0f1f" };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const session = await optionalSession();
@@ -13,13 +16,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <header>
           <a href="/" className="brand">Forever Gold Ledger</a>
           {session && (
-            <nav>
-              <a href="/">Overview</a>
-              <a href="/ledger">Ledger</a>
-              <a href="/market">Prices</a>
-              <a href="/economy">Economy</a>
-              <a href="/data">Import / export</a>
-            </nav>
+            <NavTabs />
           )}
           {session && (
             <span className="who">

@@ -90,7 +90,7 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
           {view.credits.map((c, i) => (
             <span key={c.text}>
               {i > 0 && ", "}
-              <a href={c.url} rel={c.nofollow ? "nofollow noopener" : "noopener"} target="_blank" style={{ color: "var(--gold)" }}>
+              <a href={c.url} rel={c.nofollow ? "nofollow noopener" : "noopener"} target="_blank">
                 {c.text}
               </a>
             </span>

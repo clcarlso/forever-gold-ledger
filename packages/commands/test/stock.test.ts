@@ -14,7 +14,7 @@ const ind = indicators(pts)!;
 describe("item pages", () => {
   it("chart page draws candles, averages, the band, floor and ceiling, and supply", () => {
     const svg = chartPageSvg({ ...head, ind, floor: 7600, ceiling: 10400, soldDaily: [5, 8, null, 12], timeZone: "America/Chicago" });
-    expect((svg.match(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="[\d.]+" fill="#(2fbf55|f0585a)" rx="2"/g) ?? []).length).toBe(30);
+    expect((svg.match(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="[\d.]+" fill="#(1eff00|ff4040)" rx="2"/g) ?? []).length).toBe(30);
     for (const s of ["floor", "ceiling", "listed", "SOLD / DAY", "1 candle = 1 day", "24 HOURS", "normal band"]) expect(svg, s).toContain(s);
   });
 
@@ -73,9 +73,9 @@ describe("tabs under /price", () => {
     for (const t of ["220 wall", "+30 more above", "4 within 5% of cheapest", "YOURS SELL IN", "BEST TIMES"]) expect(book, t).toContain(t);
     const chart = chartPageSvg({ ...head, ind, floor: 7600, ceiling: 10400, soldDaily: [], timeZone: "UTC" });
     const svg = dashboardSvg([
-      { title: "Price now", color: "#fff", svg: book },
-      { title: "Price chart", color: "#fff", svg: chart, cropTop: PAGE_HEADER_H },
-      { title: "Order book", color: "#fff", svg: book },
+      { title: "Price now", svg: book },
+      { title: "Price chart", svg: chart, cropTop: PAGE_HEADER_H },
+      { title: "Order book", svg: book },
     ]);
     for (const t of ["PRICE NOW", "PRICE CHART", "ORDER BOOK"]) expect(svg, t).toContain(t);
     expect(svg).toMatch(/^<svg[^>]+width="2484"/);

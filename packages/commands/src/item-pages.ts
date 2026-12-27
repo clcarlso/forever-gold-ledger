@@ -1,5 +1,6 @@
 import type { Indicators, RsiZone } from "@fgl/engine";
-import { CARD, TONE_COLOR, WIDE_W, chipHeight, chipRow, coinText, fit, fitSize, frame, iconTile, line, money, moneySpans, span, status, statusDot, text, textWidth, wrap, type ChipItem, type Tone } from "./card";
+import { CARD, TONE_COLOR, WIDE_W, chipHeight, chipRow, coinText, fit, fitSize, frame, iconTile, line, money, moneySpans, span, status, statusDot, text, textWidth, tile, wrap, type ChipItem, type Tone } from "./card";
+import { WOW } from "./wow";
 
 /**
  * The drill-down pages behind /price, one wide picture each, like a stock app:
@@ -143,7 +144,7 @@ export function chartPageSvg(d: ChartPageData): string {
   });
   for (const [series, color] of [
     [ind.maShort.slice(off), CARD.yellow],
-    [ind.maLong.slice(off), "#b48cf2"],
+    [ind.maLong.slice(off), CARD.purple],
   ] as const) {
     const pts = series.map((v, i) => (v !== null ? `${f(px(i))},${f(py(v))}` : null)).filter(Boolean);
     if (pts.length >= 2) body.push(`<path d="M${pts.join("L")}" fill="none" stroke="${color}" stroke-width="4" stroke-linejoin="round"/>`);
@@ -153,7 +154,7 @@ export function chartPageSvg(d: ChartPageData): string {
   const hrs = (n: number) => (n * ind.periodHours >= 24 ? `${(n * ind.periodHours) / 24}d` : `${n * ind.periodHours}h`);
   const legend: [string, string][] = [
     [CARD.yellow, `avg ${hrs(4)}`],
-    ["#b48cf2", `avg ${hrs(12)}`],
+    [CARD.purple, `avg ${hrs(12)}`],
     [CARD.blue, "normal band"],
     [CARD.muted, "listed"],
   ];
@@ -209,8 +210,8 @@ function gauge(cx: number, cy: number, r: number, value: number, zones: { to: nu
 function rangeBar(x: number, y: number, w: number, caption: string, captionFill: string, left: string, right: string, pos: number, color: string): string {
   const out = [text(x, y, caption, { size: 28, bold: true, fill: captionFill })];
   const by = y + 18;
-  out.push(`<rect x="${x}" y="${by}" width="${f(w)}" height="20" rx="10" fill="${CARD.raised}"/>`);
-  out.push(`<rect x="${x}" y="${by}" width="${f(Math.max(20, w * pos))}" height="20" rx="10" fill="${color}" fill-opacity="0.35"/>`);
+  out.push(tile(x, by, Math.round(w), 20, { rx: 4 }));
+  out.push(`<rect x="${x}" y="${by}" width="${f(Math.max(20, w * pos))}" height="20" rx="4" fill="${color}" fill-opacity="0.35"/>`);
   out.push(`<circle cx="${f(x + w * pos)}" cy="${by + 10}" r="17" fill="${color}" stroke="${CARD.surface}" stroke-width="4"/>`);
   out.push(text(x, by + 56, left, { size: 24, fill: CARD.muted }));
   out.push(text(x + w, by + 56, right, { size: 24, fill: CARD.muted, anchor: "end" }));
@@ -413,7 +414,7 @@ export function planPageSvg(d: PlanPageData): string {
       body.push(`<rect x="${f(x)}" y="${y}" width="${f(pw)}" height="56" fill="${p.color}" fill-opacity="0.85"/>`);
       x += pw;
     }
-    body.push(`<rect x="${L}" y="${y}" width="${w}" height="56" rx="14" fill="none" stroke="${CARD.surface}" stroke-width="8"/>`);
+    body.push(`<rect x="${L}" y="${y}" width="${w}" height="56" rx="6" fill="none" stroke="${WOW.frame}" stroke-width="4"/>`);
     y += 56 + 46;
     // Legend flows left to right, each entry as wide as its text.
     let lx = L;
@@ -529,8 +530,8 @@ export function bookPanelSvg(d: BookPanelData): string {
       if (d.yourLast !== null && r.price >= d.yourLast) yoursDone = true;
       const color = r.wall ? CARD.yellow : mine ? CARD.blue : CARD.green;
       body.push(money(L, y + 36, r.price, { size: 34, bold: true }));
-      body.push(`<rect x="${barX}" y="${y + 10}" width="${barW}" height="34" rx="10" fill="${CARD.raised}"/>`);
-      body.push(`<rect x="${barX}" y="${y + 10}" width="${f(Math.max(12, (barW * r.quantity) / maxQ))}" height="34" rx="10" fill="${color}"${r.wall || mine ? "" : ` fill-opacity="0.75"`}/>`);
+      body.push(tile(barX, y + 10, barW, 34, { rx: 4 }));
+      body.push(`<rect x="${barX}" y="${y + 10}" width="${f(Math.max(12, (barW * r.quantity) / maxQ))}" height="34" rx="4" fill="${color}"${r.wall || mine ? "" : ` fill-opacity="0.75"`}/>`);
       body.push(text(R, y + 38, `${compact(r.quantity)}${r.wall ? " wall" : ""}`, { size: 32, bold: true, fill: r.wall ? CARD.yellow : CARD.text, anchor: "end" }));
       y += rowH;
     }

@@ -1,5 +1,5 @@
 import { hourLabel, weekdayName, type PriceTiming, type TimingPattern, type TimingSlot } from "@fgl/engine";
-import { esc, fonts } from "./chart";
+import { WOW, esc, heading, rasterize, svgOpen, wowFrame } from "./wow";
 
 /**
  * Best-times chart for /timing: typical price by hour of day (top) and by
@@ -10,17 +10,16 @@ import { esc, fonts } from "./chart";
 
 const W = 800;
 const H = 500;
-const PAD = { left: 74, right: 24 };
+const PAD = { left: 88, right: 30 };
 
-// Same dark surface and blue / red as the /price chart; a blue ↔ red diverging pair.
+// A blue ↔ red diverging pair.
 const C = {
-  surface: "#1e1f22",
-  grid: "#34363c",
-  text: "#efefef",
-  muted: "#9c9c9c",
-  cheaper: "#338ced",
-  pricier: "#eb6263",
-  empty: "#383838",
+  grid: WOW.line,
+  text: WOW.text,
+  muted: WOW.muted,
+  cheaper: WOW.blue,
+  pricier: WOW.red,
+  empty: WOW.raised,
 };
 
 /** "+8%", "−5%", "0%". */
@@ -40,14 +39,14 @@ interface Panel {
 
 function panel(out: string[], p: Panel, scale: number): void {
   const pw = W - PAD.left - PAD.right;
-  out.push(`<text x="${PAD.left}" y="${p.top}" font-size="19" font-weight="bold" fill="${C.text}">${esc(p.title)}</text>`);
+  out.push(heading(PAD.left, p.top, p.title, 20));
   const top = p.top + 22; // room for window labels
   const plotH = p.height - 22 - 30;
   const mid = top + plotH / 2;
   const f = (n: number) => n.toFixed(1);
   if (!p.slots) {
     out.push(`<rect x="${PAD.left}" y="${top}" width="${pw}" height="${plotH}" rx="8" fill="${C.empty}" fill-opacity="0.5"/>`);
-    out.push(`<text x="${PAD.left + pw / 2}" y="${f(mid + 7)}" text-anchor="middle" font-size="18" fill="${C.muted}">${esc(p.empty)}</text>`);
+    out.push(`<text x="${PAD.left + pw / 2}" y="${f(mid + 7)}" text-anchor="middle" font-size="20" fill="${C.muted}">${esc(p.empty)}</text>`);
     return;
   }
   const n = p.slots.length;
@@ -58,9 +57,9 @@ function panel(out: string[], p: Panel, scale: number): void {
   // Gridlines at ±scale and the "normal" baseline.
   for (const v of [scale, -scale]) {
     out.push(`<line x1="${PAD.left}" x2="${PAD.left + pw}" y1="${f(y(v))}" y2="${f(y(v))}" stroke="${C.grid}" stroke-width="1"/>`);
-    out.push(`<text x="${PAD.left - 10}" y="${f(y(v) + 6)}" text-anchor="end" font-size="16" fill="${C.muted}">${pctLabel(v)}</text>`);
+    out.push(`<text x="${PAD.left - 10}" y="${f(y(v) + 6)}" text-anchor="end" font-size="18" fill="${C.muted}">${pctLabel(v)}</text>`);
   }
-  out.push(`<text x="${PAD.left - 10}" y="${f(mid + 6)}" text-anchor="end" font-size="16" fill="${C.muted}">normal</text>`);
+  out.push(`<text x="${PAD.left - 10}" y="${f(mid + 6)}" text-anchor="end" font-size="18" fill="${C.muted}">normal</text>`);
 
   // Buy / list windows: a faint column behind the bars and a name above.
   const windows = [
@@ -74,7 +73,7 @@ function panel(out: string[], p: Panel, scale: number): void {
       out.push(`<rect x="${f(PAD.left + s * slotW)}" y="${top}" width="${f(len * slotW)}" height="${plotH}" rx="6" fill="${color}" fill-opacity="0.12"/>`);
     }
     const [s, len] = segments[0]!;
-    out.push(`<text x="${f(PAD.left + (s + len / 2) * slotW)}" y="${top - 4}" text-anchor="middle" font-size="15" font-weight="bold" fill="${C.text}">${name}</text>`);
+    out.push(`<text x="${f(PAD.left + (s + len / 2) * slotW)}" y="${top - 4}" text-anchor="middle" font-size="17" font-weight="bold" fill="${C.text}">${name}</text>`);
   }
 
   for (const slot of p.slots) {
@@ -95,7 +94,7 @@ function panel(out: string[], p: Panel, scale: number): void {
       out.push(`<path d="${d}" fill="${color}"/>`);
     }
     if (p.showLabel(slot.key)) {
-      out.push(`<text x="${f(x + barW / 2)}" y="${f(top + plotH + 24)}" text-anchor="middle" font-size="16" fill="${C.muted}">${esc(p.label(slot.key))}</text>`);
+      out.push(`<text x="${f(x + barW / 2)}" y="${f(top + plotH + 24)}" text-anchor="middle" font-size="18" fill="${C.muted}">${esc(p.label(slot.key))}</text>`);
     }
   }
   out.push(`<line x1="${PAD.left}" x2="${PAD.left + pw}" y1="${f(mid)}" y2="${f(mid)}" stroke="${C.muted}" stroke-width="1.5"/>`);
@@ -112,13 +111,13 @@ export function timingSvg(timing: PriceTiming, opts: { credit?: string } = {}): 
   if (!timing.hours) return null;
   const scale = scaleFor(timing);
   const out: string[] = [];
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="DejaVu Sans">`);
-  out.push(`<rect width="${W}" height="${H}" rx="12" fill="${C.surface}"/>`);
+  out.push(svgOpen(W, H));
+  out.push(wowFrame(0, 0, W, H));
   panel(
     out,
     {
-      top: 34,
-      height: 230,
+      top: 42,
+      height: 224,
       title: "By hour (your time)",
       slots: timing.hours,
       pattern: timing.hourly,
@@ -132,7 +131,7 @@ export function timingSvg(timing: PriceTiming, opts: { credit?: string } = {}): 
     out,
     {
       top: 306,
-      height: 180,
+      height: 170,
       title: "By day of week",
       slots: timing.weekdays,
       pattern: timing.weekly,
@@ -142,7 +141,7 @@ export function timingSvg(timing: PriceTiming, opts: { credit?: string } = {}): 
     },
     scale,
   );
-  if (opts.credit) out.push(`<text x="${W - 14}" y="${H - 10}" text-anchor="end" font-size="14" fill="${C.muted}">${esc(opts.credit)}</text>`);
+  if (opts.credit) out.push(`<text x="${W - 28}" y="${H - 20}" text-anchor="end" font-size="16" fill="${C.muted}">${esc(opts.credit)}</text>`);
   out.push(`</svg>`);
   return out.join("");
 }
@@ -151,11 +150,5 @@ export function timingSvg(timing: PriceTiming, opts: { credit?: string } = {}): 
 export async function timingPng(timing: PriceTiming, opts: { credit?: string } = {}): Promise<Buffer | null> {
   const svg = timingSvg(timing, opts);
   if (!svg) return null;
-  try {
-    const { Resvg } = await import("@resvg/resvg-js");
-    const r = new Resvg(svg, { font: { loadSystemFonts: false, fontFiles: fonts(), defaultFontFamily: "DejaVu Sans" }, fitTo: { mode: "width", value: W } });
-    return Buffer.from(r.render().asPng());
-  } catch {
-    return null;
-  }
+  return rasterize(svg, W * 2);
 }

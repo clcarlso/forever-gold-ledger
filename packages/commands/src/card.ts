@@ -1,10 +1,10 @@
-import { fonts, esc } from "./chart";
+import { FONT_SCALE, WOW, esc, rasterize, svgOpen, textWidth, tile, wowFrame } from "./wow";
 
 /**
  * Picture-first reply cards. Each reply leads with one image drawn as SVG and
- * rasterized with resvg (bundled DejaVu Sans, so it looks the same everywhere):
- * big numbers, item icons, colored dots and a small trend line, sized to stay
- * readable when Discord on a phone shrinks the image to the screen width.
+ * rasterized with resvg in the shared WoW look (wow.ts): big numbers, item
+ * icons, colored dots and a small trend line, sized to stay readable when
+ * Discord on a phone shrinks the image to the screen width.
  *
  * These are the shared pieces; price-card.ts, deals-card.ts and
  * portfolio-card.ts lay them out for each command.
@@ -16,18 +16,19 @@ export const CARD_W = 720;
 export const WIDE_W = 1200;
 
 export const CARD = {
-  surface: "#1e1f22",
-  raised: "#2b2d31",
-  line: "#3a3c42",
-  text: "#f2f3f5",
-  muted: "#a3a6aa",
-  blue: "#4a9bf0",
-  green: "#2fbf55",
-  yellow: "#f0b232",
-  red: "#f0585a",
-  gold: "#f2c94c",
-  silver: "#c9ccd1",
-  copper: "#d0824a",
+  surface: WOW.surface,
+  raised: WOW.raised,
+  line: WOW.line,
+  text: WOW.text,
+  muted: WOW.muted,
+  blue: WOW.blue,
+  green: WOW.green,
+  yellow: WOW.gold,
+  red: WOW.red,
+  purple: WOW.purple,
+  gold: WOW.gold,
+  silver: WOW.silver,
+  copper: WOW.copper,
 } as const;
 
 export type Tone = "good" | "watch" | "bad" | "neutral";
@@ -35,13 +36,6 @@ export type Tone = "good" | "watch" | "bad" | "neutral";
 export const TONE_COLOR: Record<Tone, string> = { good: CARD.green, watch: CARD.yellow, bad: CARD.red, neutral: CARD.blue };
 
 const f = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-
-/** Rough rendered width of DejaVu Sans text (average advance ~0.6em, bold ~0.66em). */
-export function textWidth(s: string, size: number, bold = false): number {
-  let w = 0;
-  for (const ch of s) w += ch === " " ? 0.32 : /[il.,:;'|!]/.test(ch) ? 0.3 : /[mwMW@%]/.test(ch) ? 0.9 : /[A-Z0-9]/.test(ch) ? 0.68 : 0.58;
-  return w * size * (bold ? 1.1 : 1);
-}
 
 /** Cut text to fit a width, ending with an ellipsis. */
 export function fit(s: string, maxWidth: number, size: number, bold = false): string {
@@ -65,8 +59,11 @@ export interface TextOpts {
   anchor?: "start" | "middle" | "end";
 }
 
+/** Drawn size of a nominal text size. */
+const px = (size: number) => f(size * FONT_SCALE);
+
 export function text(x: number, y: number, s: string, o: TextOpts = {}): string {
-  return `<text x="${f(x)}" y="${f(y)}" font-size="${o.size ?? 24}"${o.bold ? ` font-weight="bold"` : ""} fill="${o.fill ?? CARD.text}"${o.anchor && o.anchor !== "start" ? ` text-anchor="${o.anchor}"` : ""}>${esc(s)}</text>`;
+  return `<text x="${f(x)}" y="${f(y)}" font-size="${px(o.size ?? 24)}"${o.bold ? ` font-weight="bold"` : ""} fill="${o.fill ?? CARD.text}"${o.anchor && o.anchor !== "start" ? ` text-anchor="${o.anchor}"` : ""}>${esc(s)}</text>`;
 }
 
 /** Split copper into WoW coin parts, rounded for reading: drops copper from 1g and silver from 100g. */
@@ -104,19 +101,19 @@ export function moneySpans(copper: number, size: number, o: { sign?: boolean; nu
   return (
     (prefix ? `<tspan fill="${fill}"${w}>${prefix}</tspan>` : "") +
     coins(copper)
-      .map((p, i) => `<tspan fill="${fill}"${w}>${i ? " " : ""}${p.n.toLocaleString("en-US")}</tspan><tspan fill="${COIN_COLOR[p.unit]}"${w} font-size="${f(size * 0.8)}">${p.unit}</tspan>`)
+      .map((p, i) => `<tspan fill="${fill}"${w}>${i ? " " : ""}${p.n.toLocaleString("en-US")}</tspan><tspan fill="${COIN_COLOR[p.unit]}"${w} font-size="${px(size * 0.8)}">${p.unit}</tspan>`)
       .join("")
   );
 }
 
 /** Plain words as a tspan, for lines that mix words and money. */
 export function span(s: string, o: { fill?: string; bold?: boolean; size?: number } = {}): string {
-  return `<tspan fill="${o.fill ?? CARD.text}"${o.bold ? ` font-weight="bold"` : ""}${o.size ? ` font-size="${o.size}"` : ""}>${esc(s)}</tspan>`;
+  return `<tspan fill="${o.fill ?? CARD.text}"${o.bold ? ` font-weight="bold"` : ""}${o.size ? ` font-size="${px(o.size)}"` : ""}>${esc(s)}</tspan>`;
 }
 
 /** A line of mixed tspans (see moneySpans and span). */
 export function line(x: number, y: number, size: number, spans: string, anchor?: TextOpts["anchor"]): string {
-  return `<text x="${f(x)}" y="${f(y)}" font-size="${size}"${anchor && anchor !== "start" ? ` text-anchor="${anchor}"` : ""}>${spans}</text>`;
+  return `<text x="${f(x)}" y="${f(y)}" font-size="${px(size)}"${anchor && anchor !== "start" ? ` text-anchor="${anchor}"` : ""}>${spans}</text>`;
 }
 
 /** Money on its own line. */
@@ -139,22 +136,25 @@ export function status(x: number, y: number, label: string, tone: Tone, size = 2
 let clipSeq = 0;
 
 /**
- * An item icon in a rounded tile. Without an image (no Blizzard client, or it
- * hasn't arrived yet) the tile shows the item's first letter instead.
+ * An item icon in a square bag slot with a beveled edge. Without an image (no
+ * Blizzard client, or it hasn't arrived yet) the slot shows the item's first
+ * letter instead.
  */
 export function iconTile(x: number, y: number, size: number, dataUri: string | null, name: string, ring?: string): string {
-  const r = Math.round(size * 0.18);
+  const r = Math.max(3, Math.round(size * 0.07));
   const out: string[] = [];
   if (dataUri) {
     const id = `ic${++clipSeq}`;
     out.push(`<clipPath id="${id}"><rect x="${f(x)}" y="${f(y)}" width="${size}" height="${size}" rx="${r}"/></clipPath>`);
     out.push(`<image x="${f(x)}" y="${f(y)}" width="${size}" height="${size}" href="${dataUri}" clip-path="url(#${id})" preserveAspectRatio="xMidYMid slice"/>`);
   } else {
-    out.push(`<rect x="${f(x)}" y="${f(y)}" width="${size}" height="${size}" rx="${r}" fill="${CARD.raised}"/>`);
+    out.push(`<rect x="${f(x)}" y="${f(y)}" width="${size}" height="${size}" rx="${r}" fill="${WOW.surface}"/>`);
     const letter = (name.trim()[0] ?? "?").toUpperCase();
-    out.push(text(x + size / 2, y + size * 0.68, letter, { size: Math.round(size * 0.5), bold: true, fill: CARD.muted, anchor: "middle" }));
+    out.push(text(x + size / 2, y + size * 0.69, letter, { size: Math.round(size * 0.5), bold: true, fill: CARD.gold, anchor: "middle" }));
   }
-  out.push(`<rect x="${f(x + 1)}" y="${f(y + 1)}" width="${size - 2}" height="${size - 2}" rx="${r}" fill="none" stroke="${ring ?? CARD.line}" stroke-width="${ring ? 3 : 2}"/>`);
+  const b = ring ? 4 : 3;
+  out.push(`<rect x="${f(x)}" y="${f(y)}" width="${size}" height="${size}" rx="${r}" fill="none" stroke="${ring ?? WOW.frame}" stroke-width="${b}"/>`);
+  out.push(`<rect x="${f(x + b)}" y="${f(y + b)}" width="${size - 2 * b}" height="${size - 2 * b}" rx="${Math.max(1, r - 2)}" fill="none" stroke="${WOW.shadow}" stroke-opacity="0.6" stroke-width="2"/>`);
   return out.join("");
 }
 
@@ -168,7 +168,7 @@ export interface ChipItem {
   valueFill?: string;
 }
 
-/** A small labelled number: caption above, value below, on a raised pill. The value shrinks to fit. */
+/** A small labelled number: caption above, value below, on a raised panel. The value shrinks to fit. */
 export function chip(x: number, y: number, it: ChipItem, width?: number, s = 1): { svg: string; width: number } {
   const valueText = it.moneyCopper !== undefined ? coinText(it.moneyCopper, it.sign) : (it.value ?? "");
   const w = width ?? (Math.max(textWidth(it.caption, 17), textWidth(valueText, 28, true)) + 32) * s;
@@ -177,11 +177,11 @@ export function chip(x: number, y: number, it: ChipItem, width?: number, s = 1):
   let size = 28 * s;
   while (size > 18 * s && textWidth(valueText, size, true) > room) size -= 1;
   const h = chipHeight(s);
-  const out = [`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${f(14 * s)}" fill="${CARD.raised}"/>`];
+  const out = [tile(Math.round(x), Math.round(y), Math.round(w), Math.round(h))];
   const caption = it.caption.toUpperCase();
   let capSize = 17 * s;
   while (capSize > 13 * s && textWidth(caption, capSize) > room) capSize -= 1;
-  out.push(text(x + pad, y + 28 * s, fit(caption, room, capSize), { size: capSize, fill: CARD.muted }));
+  out.push(text(x + pad, y + 28 * s, fit(caption, room, capSize), { size: capSize, fill: CARD.gold }));
   out.push(
     it.moneyCopper !== undefined
       ? money(x + pad, y + 62 * s, it.moneyCopper, { size, bold: true, sign: it.sign, numberFill: it.valueFill })
@@ -255,31 +255,24 @@ export function change(x: number, y: number, bps: number, o: { size?: number; go
   return text(x, y, flat ? "▶ 0%" : `${up ? "▲" : "▼"} ${p.toLocaleString("en-US")}%`, { size: o.size ?? 24, bold: true, fill, anchor: o.anchor });
 }
 
-/** The whole card: a rounded dark surface with a colored strip on the left. */
+/** The whole card: a bronze-framed navy window with a colored strip on the left. */
 export function frame(height: number, body: string[], accent: string = CARD.blue, footer?: string, width: number = CARD_W, footerSize = 17): string {
-  const h = Math.ceil(height + (footer ? footerSize * 2 : 0));
+  const h = Math.ceil(height + (footer ? footerSize * 2 + width / 100 : width / 100));
   const out = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="0 0 ${width} ${h}" font-family="DejaVu Sans">`,
-    `<rect width="${width}" height="${h}" rx="${Math.round(width / 33)}" fill="${CARD.surface}"/>`,
-    `<rect x="0" y="0" width="${Math.round(width / 72)}" height="${h}" rx="5" fill="${accent}"/>`,
+    svgOpen(width, h),
+    wowFrame(0, 0, width, h, accent),
     ...body,
   ];
-  if (footer) out.push(text(width - footerSize * 1.4, h - footerSize, fit(footer, width - 60, footerSize), { size: footerSize, fill: CARD.muted, anchor: "end" }));
+  if (footer) out.push(text(width - width / 27, h - footerSize * 0.55 - width / 72, fit(footer, width - 60, footerSize), { size: footerSize, fill: CARD.muted, anchor: "end" }));
   out.push("</svg>");
   return out.join("");
 }
 
 /** Rasterize a card. Null when the renderer is unavailable (the reply's short text line still works). */
 export async function renderCardPng(svg: string, width?: number): Promise<Buffer | null> {
-  try {
-    const { Resvg } = await import("@resvg/resvg-js");
-    // Small cards render at twice their size so they stay sharp; wide ones (1200+) already are.
-    const w = width ?? Number(/width="(\d+)"/.exec(svg)?.[1] ?? CARD_W);
-    const r = new Resvg(svg, { font: { loadSystemFonts: false, fontFiles: fonts(), defaultFontFamily: "DejaVu Sans" }, fitTo: { mode: "width", value: w >= 1200 ? w : w * 2 } });
-    return Buffer.from(r.render().asPng());
-  } catch {
-    return null;
-  }
+  // Small cards render at twice their size so they stay sharp; wide ones (1200+) already are.
+  const w = width ?? Number(/width="(\d+)"/.exec(svg)?.[1] ?? CARD_W);
+  return rasterize(svg, width ?? (w >= 1200 ? w : w * 2));
 }
 
 // ---------------------------------------------------------------------------
@@ -368,7 +361,7 @@ export function statusDot(cx: number, cy: number, r: number, tone: Tone): string
   return dot(cx, cy, r, TONE_COLOR[tone]);
 }
 
-export { esc };
+export { esc, textWidth, tile };
 
 /** Break text into lines that fit a width (by the same rough measure as fit). */
 export function wrap(s: string, maxWidth: number, size: number, maxLines = 3): string[] {

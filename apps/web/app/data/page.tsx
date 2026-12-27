@@ -10,7 +10,7 @@ export default async function DataPage({ searchParams }: { searchParams: Promise
       {msg && <p className="warn">{msg}</p>}
       <h2>Export</h2>
       <p>Download your profile and full transaction history as JSON. It contains no secrets.</p>
-      <p><a href="/api/export" style={{ color: "var(--gold)" }}>Download export</a></p>
+      <p><a href="/api/export">Download export</a></p>
       <h2>Import</h2>
       <p className="muted">An export can be imported once, into a ledger with no transactions yet. Every row is replayed through the normal ledger rules.</p>
       <form action="/api/import" method="post" encType="multipart/form-data" className="inline">

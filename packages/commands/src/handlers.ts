@@ -718,7 +718,7 @@ async function tabSvg(
   if (tab === "chart") {
     if (ind) {
       svg = chartPageSvg({ ...head, ind, floor: read.floor, ceiling: read.ceiling, soldDaily: d.sales?.daily ?? [], timeZone: u.preferences.timezone });
-      line = "📈 Candles: green closed higher, red lower · yellow and purple lines are averages · blue band is the normal range";
+      line = "📈 Candles: green closed higher, red lower · gold and purple lines are averages · blue band is the normal range";
     } else line = "📈 The chart starts after two hourly prices are stored.";
   } else if (tab === "signals") {
     if (ind) {
@@ -739,7 +739,7 @@ async function tabSvg(
       within5: read.within5,
       totalUnits: a?.depth.totalUnits ?? 0,
     });
-    line = "📚 Every unit listed, cheapest on the left. A steep climb means lots for sale at that price; yellow marks a wall.";
+    line = "📚 Every unit listed, cheapest on the left. A steep climb means lots for sale at that price; gold marks a wall.";
   } else {
     const p = tradePlan({ book: d.book, quote: d.quote, typical: d.typical, qty: d.qty, settings: u.settings, marketKey: d.marketKey });
     const pos = (await env.ledger.positions(u.userId)).find((x) => x.itemId === d.item.id);
@@ -923,11 +923,11 @@ async function priceBoard(env: CommandEnv, u: UserCtx, pd: Parameters<typeof sto
     totalUnits: a?.depth.totalUnits ?? 0,
     typical: pd.typical,
   });
-  const sections: DashboardSection[] = [{ title: "Price now", color: CARD.text, svg: summary }];
-  if (chart) sections.push({ title: "Price chart", color: CARD.blue, svg: chart, cropTop: PAGE_HEADER_H });
-  if (signals) sections.push({ title: "Buy or sell?", color: CARD.yellow, svg: signals, cropTop: PAGE_HEADER_H });
-  if (plan) sections.push({ title: "Trade plan", color: CARD.gold, svg: plan, cropTop: PAGE_HEADER_H });
-  sections.push({ title: "Order book", color: CARD.green, svg: book });
+  const sections: DashboardSection[] = [{ title: "Price now", svg: summary }];
+  if (chart) sections.push({ title: "Price chart", svg: chart, cropTop: PAGE_HEADER_H });
+  if (signals) sections.push({ title: "Buy or sell?", svg: signals, cropTop: PAGE_HEADER_H });
+  if (plan) sections.push({ title: "Trade plan", svg: plan, cropTop: PAGE_HEADER_H });
+  sections.push({ title: "Order book", svg: book });
   // One tall column, read top to bottom.
   return dashboardSvg(sections, 1);
 }
