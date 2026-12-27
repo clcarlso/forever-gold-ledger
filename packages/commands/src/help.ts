@@ -98,7 +98,7 @@ export function helpOverview(): Reply {
     controls: [
       picker(),
       [
-        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
+        { kind: "button", id: cid("hm"), label: "Browse", emoji: "🗂️", style: "primary" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "primary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
       ],

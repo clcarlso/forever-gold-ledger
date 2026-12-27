@@ -36,8 +36,11 @@ export interface CommandSpec {
 
 const BROWSE_SORT_CHOICES = [
   { name: "Cheapest first", value: "price" },
+  { name: "Priciest first", value: "priceDesc" },
   { name: "Most below usual price", value: "deal" },
+  { name: "Most over usual price", value: "over" },
   { name: "Most listed", value: "supply" },
+  { name: "Most gold listed", value: "value" },
   { name: "A to Z", value: "name" },
 ];
 
@@ -86,7 +89,7 @@ export const COMMANDS: CommandSpec[] = [
     name: "browse",
     description: "Prices for a whole category: all ores, bars, herbs, cloth, potions...",
     options: [
-      { name: "category", description: "What to list (leave out for the whole market board)", type: "string", choices: ITEM_GROUPS.map((gr) => ({ name: gr.label, value: gr.key })) },
+      { name: "category", description: "What to list (leave out for the whole market board)", type: "string", choices: [...ITEM_GROUPS.map((gr) => ({ name: gr.label, value: gr.key })), { name: "Every item, all categories", value: "all" }] },
       { name: "sort", description: "Order (default: cheapest first)", type: "string", choices: BROWSE_SORT_CHOICES },
       { name: "page", description: "Page number, 10 items a page", type: "integer", min: 1, max: 500 },
     ],

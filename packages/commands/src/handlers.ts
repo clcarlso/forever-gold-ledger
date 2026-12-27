@@ -37,7 +37,7 @@ import {
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
 import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
 import { findCommand } from "./spec";
-import { browse, marketBoard } from "./browse";
+import { browse, marketBoard, withCategory } from "./browse";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
@@ -545,7 +545,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       };
     // Old messages may still have the tab buttons.
     if (inv.view) return stockPage(env, u, inv.view, pageData);
-    return priceCard(env, u, pageData, {
+    const card = await priceCard(env, u, pageData, {
       read: marketReadOf({ trend, signals, analysis, timing: timingInfo, liq }),
       crossCheck: cross,
       item,
@@ -564,6 +564,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
       guessed,
       others: others.map((o) => o.item),
     });
+    return inv.share ? card : withCategory(card, item);
   }
   if (listings && quote.availableQuantity > 0) {
     const analysis = analyzeDepth(book, view.typicalPrice ?? consensus, await u.market.previousBook(ctx, item.id));
@@ -1426,7 +1427,7 @@ async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
     controls: [
       [
         { kind: "button", id: cid("m", "deals"), label: "Deals now", emoji: "💰", style: "success" },
-        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
+        { kind: "button", id: cid("hm"), label: "Browse", emoji: "🗂️", style: "primary" },
       ],
     ],
   };
@@ -1938,7 +1939,7 @@ function menu(): Reply {
     ],
     controls: [
       [
-        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "primary" },
+        { kind: "button", id: cid("hm"), label: "Browse", emoji: "🗂️", style: "primary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
         { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
         { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },

@@ -65,9 +65,10 @@ export function withWelcome(reply: Reply, firstRun: boolean): Reply {
   };
   const start: Control = { kind: "button", id: SETUP_START, label: "Start setup", emoji: "🚀", style: "success" };
   const rows = (reply.controls ?? []).map((r) => [...r]);
-  const last = rows[rows.length - 1];
-  // Beside the reply's own last buttons when they leave room, else in a row of its own.
-  if (rows.length >= 4 && last && last.length < 5 && !last.some((c) => c.kind === "select")) last.push(start);
+  // In a row of its own when there is one to spare, else beside the reply's own buttons where they leave room.
+  const roomy = [...rows].reverse().find((r) => r.length < 5 && !r.some((c) => c.kind === "select"));
+  if (rows.length < 4) rows.push([start]);
+  else if (roomy) roomy.push(start);
   else rows.splice(3, rows.length, [start]);
   return { ...reply, embeds: [...reply.embeds.slice(0, 9), welcome], controls: rows };
 }
@@ -207,7 +208,7 @@ function doneCard(u: UserCtx, p: Progress, notice?: string): Reply {
     controls: [
       [
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
-        { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
+        { kind: "button", id: cid("hm"), label: "Browse", emoji: "🗂️", style: "primary" },
         { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
       ],
     ],
