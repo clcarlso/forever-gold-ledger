@@ -71,7 +71,7 @@ export type Action =
   | "it"
   /** Open an item's page picked from a menu (value = item id): io. Sends a new message. */
   | "io"
-  /** Browse a category: br:<sort>[:<group>:<page>] (a select's value = group, page 1) */
+  /** Browse a category: br:<sort>[:<group>:<page>] (a select's value = group, or "all:<sort>", page 1) */
   | "br"
   /**
    * Item picked from a browse list (value = item id): bp[:<sort>:<group>:<page>].
@@ -79,13 +79,15 @@ export type Action =
    */
   | "bp"
   /** The market board (the starting screen), replacing the message: hm; the 🧰 More menu: hm:more. */
-  | "hm";
+  | "hm"
+  /** Re-sort a browse table from its "Sort by" list: bs:<group> (value = sort), page 1. */
+  | "bs";
 
 export function cid(action: Action, ...args: (string | number | undefined)[]): string {
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp", "hm"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp", "hm", "bs"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -127,6 +129,7 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "br":
     case "bp":
     case "hm":
+    case "bs":
       return "update";
     default:
       return "new";

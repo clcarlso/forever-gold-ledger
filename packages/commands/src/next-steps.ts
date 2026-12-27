@@ -19,8 +19,9 @@ const BUTTON: Record<Step, Control> = {
   market: { kind: "button", id: cid("m", "market"), label: "Market", emoji: "📊", style: "secondary" },
   economy: { kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" },
   settings: { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
-  // Home is the market board and replaces the message, like the Back buttons.
-  menu: { kind: "button", id: cid("hm"), label: "Home", emoji: "🏠", style: "secondary" },
+  // Browse is the market board (every category, tap to dive in). It is on
+  // every reply, last, and replaces the message like the Back buttons.
+  menu: { kind: "button", id: cid("hm"), label: "Browse", emoji: "🗂️", style: "primary" },
 };
 
 /** Where each command naturally leads, most useful first. Menu is always last. */
@@ -50,7 +51,9 @@ const NEXT: Record<string, Step[]> = {
   error: ["search"],
 };
 
-/** Discord shows five rows; one is kept for the dashboard link. */
+const MORE_ID = cid("hm", "more");
+
+/** Discord shows five rows; one is kept for the dashboard link when there is one. */
 const MAX_ROWS = 4;
 
 /**
@@ -61,6 +64,8 @@ const MAX_ROWS = 4;
 export function withNextSteps(command: string, subcommand: string | undefined, reply: Reply): Reply {
   // The board and the More menu carry their own buttons.
   if (reply.modal || command === "menu") return reply;
+  // /browse with no category is the board too (its 🧰 More button gives it away).
+  if ((reply.controls ?? []).some((r) => r.some((c) => c.id === MORE_ID))) return reply;
   const full = subcommand ? `${command} ${subcommand}` : command;
   const key = reply.embeds[0]?.title === "Couldn't do that" ? "error" : NEXT[full] ? full : command;
   const steps = [...(NEXT[key] ?? []), "menu" as const];
@@ -69,13 +74,21 @@ export function withNextSteps(command: string, subcommand: string | undefined, r
   let rows = (reply.controls ?? []).map((r) => r.filter((c) => c.id !== menuId)).filter((r) => r.length);
   const present = new Set(rows.flat().map((c) => c.id));
   const add = steps.map((s) => BUTTON[s]).filter((b) => !present.has(b.id));
-  if (rows.length < MAX_ROWS) rows.push(add.slice(-5));
-  else {
-    rows = (reply.controls ?? []).map((r) => [...r]);
-    const last = rows[rows.length - 1]!;
-    if (last.some((c) => c.kind === "select")) return reply;
-    const fresh = add.filter((b) => !last.some((c) => c.id === b.id));
-    last.push(...fresh.slice(0, 5 - last.length));
+  const browse = BUTTON.menu;
+  if (rows.length < MAX_ROWS) {
+    rows.push(add.slice(-5));
+    return { ...reply, controls: rows };
   }
+  // No row to spare: Browse still goes on, the other follow-ups only where there is room.
+  const last = rows[rows.length - 1]!;
+  if (last.some((c) => c.kind === "select")) {
+    // Discord allows five rows; the fifth is free when there is no link row.
+    if (rows.length < MAX_ROWS + 1 && !reply.links?.length) rows.push(add.slice(-5));
+    return { ...reply, controls: rows };
+  }
+  const fresh = add.filter((b) => b.id !== browse.id && !last.some((c) => c.id === b.id));
+  const room = 5 - last.length;
+  if (room > 0) last.push(...fresh.slice(0, room - 1), browse);
+  else last.splice(4, 1, browse);
   return { ...reply, controls: rows };
 }

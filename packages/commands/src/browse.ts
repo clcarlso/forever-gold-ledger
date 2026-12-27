@@ -4,7 +4,7 @@
  * an item's price card, with a Back button at each step. All taps, no typing:
  * Search is there for the odd item, but never needed.
  */
-import { BROWSE_PAGE_SIZE, ITEM_GROUPS, browseGroup, itemGroup, marketOverview, type BrowseGroupKey, type BrowseRow, type BrowseSort, type ItemGroupKey } from "@fgl/market";
+import { BROWSE_PAGE_SIZE, ITEM_GROUPS, browseGroup, groupOf, itemGroup, marketOverview, type BrowseGroupKey, type BrowseRow, type BrowseSort, type ItemGroupKey } from "@fgl/market";
 import type { CommandEnv, UserCtx } from "./handlers";
 import { cid } from "./ids";
 import { COLORS, clip, g, marketFooter, type Control, type Reply } from "./render";
@@ -14,15 +14,27 @@ import { boardCardSvg } from "./board-card";
 
 const BROWSE_CARD = "browse.png";
 const BOARD_CARD = "market.png";
-const CORNER: Record<BrowseSort, string> = { price: "Cheapest first", deal: "Most below usual first", supply: "Most listed first", name: "A to Z" };
+const CORNER: Record<BrowseSort, string> = {
+  price: "Cheapest first",
+  priceDesc: "Priciest first",
+  deal: "Most under usual first",
+  over: "Most over usual first",
+  supply: "Most listed first",
+  value: "Most gold listed first",
+  name: "A to Z",
+};
 /** Icons inside the table wait this long in total; slower ones show a letter and are ready next time. */
 const ICON_WAIT_MS = 900;
 
-export const BROWSE_SORTS: { value: BrowseSort; label: string; emoji: string }[] = [
-  { value: "price", label: "Cheapest", emoji: "💰" },
-  { value: "deal", label: "Below usual", emoji: "🏷️" },
-  { value: "supply", label: "Most listed", emoji: "📦" },
-  { value: "name", label: "A to Z", emoji: "🔤" },
+/** Every way a table can be ordered, as offered in its "Sort by" list. */
+export const BROWSE_SORTS: { value: BrowseSort; label: string; emoji: string; description: string }[] = [
+  { value: "price", label: "Cheapest", emoji: "💰", description: "Lowest price first" },
+  { value: "priceDesc", label: "Priciest", emoji: "💎", description: "Highest price first" },
+  { value: "deal", label: "Under usual", emoji: "🏷️", description: "Cheapest compared with the last 7 days: good to buy" },
+  { value: "over", label: "Over usual", emoji: "📈", description: "Dearest compared with the last 7 days: good to sell" },
+  { value: "supply", label: "Most listed", emoji: "📦", description: "Most units on the AH" },
+  { value: "value", label: "Most gold listed", emoji: "🪙", description: "Price × units: where the money is" },
+  { value: "name", label: "A to Z", emoji: "🔤", description: "By name" },
 ];
 const isSort = (v: unknown): v is BrowseSort => BROWSE_SORTS.some((s) => s.value === v);
 
@@ -42,21 +54,47 @@ function rowLine(r: BrowseRow): string {
   return parts.join(" · ");
 }
 
-function categorySelect(sort: BrowseSort, current?: string): Control {
+/**
+ * Whole-market lists (every category at once), by how they are sorted. A
+ * select value "all:<sort>" opens one; the board lists them under the categories.
+ */
+const ALL_VIEWS: { sort: BrowseSort; label: string; short: string; emoji: string; description: string }[] = [
+  { sort: "deal", label: "Cheap now, every category", short: "Cheap now", emoji: "🏷️", description: "Furthest under usual price: good to buy" },
+  { sort: "over", label: "Over usual now, every category", short: "Over usual", emoji: "📈", description: "Furthest over usual price: good to sell" },
+  { sort: "value", label: "Most gold on the AH", short: "Most gold", emoji: "🪙", description: "Where the money is: price × units" },
+  { sort: "supply", label: "Most listed, every category", short: "Most listed", emoji: "📦", description: "Most units up for sale" },
+];
+function allView(sort: BrowseSort): Shown {
+  const v = ALL_VIEWS.find((x) => x.sort === sort);
+  if (v) return { key: "all", label: v.label, short: v.short, emoji: v.emoji };
+  const s = BROWSE_SORTS.find((x) => x.value === sort)!;
+  return { key: "all", label: `Every item, ${s.label.toLowerCase()}`, short: "Every item", emoji: "🌐" };
+}
+type Shown = { key: BrowseGroupKey; label: string; short: string; emoji: string };
+
+/** Categories, then the whole-market lists: one list to jump anywhere. Values are "<group>" or "all:<sort>". */
+function categoryOptions(current: { group?: string; sort?: BrowseSort } = {}, describe?: (key: ItemGroupKey) => string) {
+  return [
+    ...ITEM_GROUPS.map((gr) => ({ label: gr.label, value: gr.key, emoji: gr.emoji, selected: gr.key === current.group, ...(describe ? { description: clip(describe(gr.key), 100) } : {}) })),
+    ...ALL_VIEWS.map((v) => ({ label: v.label, value: `all:${v.sort}`, emoji: v.emoji, description: v.description, selected: current.group === "all" && current.sort === v.sort })),
+  ].slice(0, 25);
+}
+
+function categorySelect(sort: BrowseSort, current: Shown): Control {
+  return { kind: "select", id: cid("br", sort), placeholder: "📂 Switch category…", options: categoryOptions({ group: current.key, sort }) };
+}
+
+function sortSelect(group: BrowseGroupKey, sort: BrowseSort): Control {
   return {
     kind: "select",
-    id: cid("br", sort),
-    placeholder: "Pick a category",
-    options: ITEM_GROUPS.map((gr) => ({ label: gr.label, value: gr.key, emoji: gr.emoji, selected: gr.key === current })),
+    id: cid("bs", group),
+    placeholder: "↕️ Sort by…",
+    options: BROWSE_SORTS.map((s) => ({ label: `Sort: ${s.label}`, value: s.value, emoji: s.emoji, description: s.description, selected: s.value === sort })),
   };
 }
 
 /** The categories that get their own one-tap button on the board (the rest are in the list above them). */
-export const QUICK_GROUPS: ItemGroupKey[] = ["ore", "bar", "herb", "cloth", "leather", "enchanting", "elemental", "stone", "potion", "elixir"];
-
-/** "Cheap now": every category, items furthest under usual first. */
-const ALL = { key: "all" as const, label: "Cheap right now, every category", short: "Cheap now", emoji: "🏷️" };
-type Shown = { key: BrowseGroupKey; label: string; short: string; emoji: string };
+export const QUICK_GROUPS: ItemGroupKey[] = ["ore", "bar", "herb", "cloth", "leather", "enchanting", "elemental", "stone", "potion"];
 
 /** Ids for opening a category from the board, so every way in lands on the same table. */
 export const openGroupId = (key: BrowseGroupKey, sort: BrowseSort = key === "all" ? "deal" : "price") => cid("br", sort, key, 1);
@@ -127,17 +165,18 @@ export async function marketBoard(env: CommandEnv, u: UserCtx): Promise<Reply> {
         {
           kind: "select",
           id: cid("br", "price"),
-          placeholder: "📂 Every category…",
-          options: ITEM_GROUPS.map((gr) => ({ label: gr.label, value: gr.key, emoji: gr.emoji, description: clip(desc(gr.key), 100) })),
+          placeholder: "📂 Every category and more lists…",
+          options: categoryOptions({}, desc),
         },
       ],
       QUICK_GROUPS.slice(0, 5).map(quick),
-      QUICK_GROUPS.slice(5, 10).map(quick),
+      // Four here, so a first-run Setup button still fits.
+      QUICK_GROUPS.slice(5, 9).map(quick),
       [
-        { kind: "button", id: openGroupId("all"), label: "Cheap now", emoji: "🏷️", style: "success" },
+        { kind: "button", id: openGroupId("all", "deal"), label: "Cheap now", emoji: "🏷️", style: "success" },
+        { kind: "button", id: openGroupId("all", "over"), label: "Over usual", emoji: "📈", style: "secondary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "secondary" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
-        // Four, so a first-run Setup button still fits beside them.
         { kind: "button", id: cid("hm", "more"), label: "More", emoji: "🧰", style: "secondary" },
       ],
     ],
@@ -146,15 +185,16 @@ export async function marketBoard(env: CommandEnv, u: UserCtx): Promise<Reply> {
 
 /** The Back button an item's price card gets when it was opened from a category table. */
 export function backToGroup(group: string | undefined, sort: string | undefined, page: string | undefined): Control | null {
-  const shown: Shown | undefined = group === "all" ? ALL : group ? itemGroup(group) : undefined;
+  const s: BrowseSort = isSort(sort) ? sort : group === "all" ? "deal" : "price";
+  const shown: Shown | undefined = group === "all" ? allView(s) : group ? itemGroup(group) : undefined;
   if (!shown) return null;
-  return { kind: "button", id: cid("br", isSort(sort) ? sort : "price", shown.key, Number(page) || 1), label: `Back to ${shown.short}`, emoji: "◀️", style: "primary" };
+  return { kind: "button", id: cid("br", s, shown.key, Number(page) || 1), label: `Back to ${shown.short}`, emoji: "◀️", style: "primary" };
 }
 
 export async function browse(env: CommandEnv, opts: { category?: string; sort?: string; page?: number }, u: UserCtx): Promise<Reply> {
-  const group: Shown | undefined = opts.category === "all" ? ALL : opts.category ? itemGroup(opts.category) : undefined;
+  const sort: BrowseSort = isSort(opts.sort) ? opts.sort : opts.category === "all" ? "deal" : "price";
+  const group: Shown | undefined = opts.category === "all" ? allView(sort) : opts.category ? itemGroup(opts.category) : undefined;
   if (!group) return marketBoard(env, u);
-  const sort: BrowseSort = isSort(opts.sort) ? opts.sort : group.key === "all" ? "deal" : "price";
   const ctx = await u.market.context(env.now());
   const r = await browseGroup(env.db, ctx, group.key, { sort, page: (opts.page ?? 1) - 1, exclude: u.market.ignoredProviders });
 
@@ -201,17 +241,13 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
       },
     ]);
   }
-  // "Cheap now" spans every category, so it has no category list to switch within.
-  if (group.key !== "all") controls.push([categorySelect(sort, group.key)]);
-  const buttons: Control[] = [{ kind: "button", id: cid("hm", "b"), label: "All categories", emoji: "◀️", style: "primary" }];
-  if (r.pages > 1 && r.page > 0) buttons.push({ kind: "button", id: cid("br", sort, group.key, r.page), label: "Back", emoji: "◀️", style: "secondary" });
-  if (r.pages > 1 && r.page < r.pages - 1) buttons.push({ kind: "button", id: cid("br", sort, group.key, r.page + 2), label: "More", emoji: "▶️", style: "secondary" });
-  for (const s of BROWSE_SORTS) {
-    if (buttons.length >= 5) break;
-    if (s.value === sort) continue;
-    buttons.push({ kind: "button", id: cid("br", s.value, group.key, 1), label: s.label, emoji: s.emoji, style: "secondary" });
-  }
-  controls.push(buttons);
+  controls.push([categorySelect(sort, group)]);
+  controls.push([sortSelect(group.key, sort)]);
+  // Paging; the follow-up buttons (Search, Deals, Browse) join this row.
+  const buttons: Control[] = [];
+  if (r.pages > 1 && r.page > 0) buttons.push({ kind: "button", id: cid("br", sort, group.key, r.page), label: "Previous page", emoji: "◀️", style: "secondary" });
+  if (r.pages > 1 && r.page < r.pages - 1) buttons.push({ kind: "button", id: cid("br", sort, group.key, r.page + 2), label: "Next page", emoji: "▶️", style: "primary" });
+  if (buttons.length) controls.push(buttons);
 
   return {
     ephemeral: true,
@@ -236,4 +272,29 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
     ...(png ? { files: [{ name: BROWSE_CARD, data: png }] } : {}),
     controls,
   };
+}
+
+/**
+ * Put a Back button first in the reply's last row of buttons (a new row when
+ * that one is full and there is room; Discord shows five rows and one may be
+ * the dashboard link).
+ */
+export function withBack(reply: Reply, back: Control | null): Reply {
+  if (!back || reply.modal) return reply;
+  // One way back at a time: a card's "All Ores" button gives way to "Back to Ores".
+  const rows = (reply.controls ?? []).map((r) => r.filter((c) => c.id !== back.id && !(c.kind === "button" && c.id.startsWith(`${cid("br")}:`)))).filter((r) => r.length);
+  const last = rows[rows.length - 1];
+  if (last && last.length < 5 && !last.some((c) => c.kind === "select")) last.unshift(back);
+  else if (rows.length < 4) rows.push([back]);
+  else if (last && !last.some((c) => c.kind === "select")) last.splice(0, 1, back);
+  else rows[rows.length - 1] = [back];
+  return { ...reply, controls: rows };
+}
+
+/** "🗂️ All Ores" on an item's price card: the item's whole category, one tap away. */
+export function withCategory(reply: Reply, item: { name: string; itemClass: number | null; itemSubclass: number | null }): Reply {
+  const key = groupOf(item);
+  const gr = key ? itemGroup(key) : undefined;
+  if (!gr) return reply;
+  return withBack(reply, { kind: "button", id: openGroupId(gr.key), label: `All ${gr.short}`, emoji: gr.emoji, style: "secondary" });
 }
