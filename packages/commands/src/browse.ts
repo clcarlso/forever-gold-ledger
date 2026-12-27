@@ -4,7 +4,7 @@
  * an item's price card, with a Back button at each step. All taps, no typing:
  * Search is there for the odd item, but never needed.
  */
-import { BROWSE_PAGE_SIZE, ITEM_GROUPS, browseGroup, groupOf, itemGroup, marketOverview, type BrowseGroupKey, type BrowseRow, type BrowseSort, type ItemGroupKey } from "@fgl/market";
+import { BROWSE_PAGE_SIZE, GROUP_SUBTYPES, ITEM_GROUPS, browseGroup, groupOf, itemGroup, itemSubtype, marketOverview, type BrowseGroupKey, type BrowseRow, type BrowseSort, type ItemGroupKey } from "@fgl/market";
 import type { CommandEnv, UserCtx } from "./handlers";
 import { cid } from "./ids";
 import { COLORS, clip, g, marketFooter, type Control, type Reply } from "./render";
@@ -84,7 +84,7 @@ function categorySelect(sort: BrowseSort, current: Shown): Control {
   return { kind: "select", id: cid("br", sort), placeholder: "📂 Switch category…", options: categoryOptions({ group: current.key, sort }) };
 }
 
-function sortSelect(group: BrowseGroupKey, sort: BrowseSort): Control {
+function sortSelect(group: string, sort: BrowseSort): Control {
   return {
     kind: "select",
     id: cid("bs", group),
@@ -183,20 +183,56 @@ export async function marketBoard(env: CommandEnv, u: UserCtx): Promise<Reply> {
   };
 }
 
+/**
+ * What a table shows, from its id: "ore" (a category), "weapon.8" (a category
+ * narrowed to one item subclass, e.g. two-hand swords) or "all" (every category).
+ * `ref` is the same string back, for the table's own ids.
+ */
+function resolveTable(category: string | undefined, sort: BrowseSort): { shown: Shown; ref: string; subclass: number | null } | null {
+  if (category === "all") return { shown: allView(sort), ref: "all", subclass: null };
+  const [base, sub] = (category ?? "").split(".");
+  const gr = base ? itemGroup(base) : undefined;
+  if (!gr) return null;
+  const st = sub !== undefined && /^\d+$/.test(sub) ? itemSubtype(gr.key, Number(sub)) : undefined;
+  if (!st) return { shown: gr, ref: gr.key, subclass: null };
+  return { shown: { key: gr.key, label: `${gr.short}: ${st.label}`, short: st.label, emoji: gr.emoji }, ref: `${gr.key}.${st.sub}`, subclass: st.sub };
+}
+
+/** The "Type" list for categories that can be narrowed (weapon type, armor type, profession...). Values are "<group>" or "<group>.<subclass>". */
+function subtypeSelect(sort: BrowseSort, group: Shown, subclass: number | null, counts: Map<number, number>): Control | null {
+  const types = group.key === "all" ? undefined : GROUP_SUBTYPES[group.key as ItemGroupKey];
+  if (!types) return null;
+  const listed = types.filter((t) => (counts.get(t.sub) ?? 0) > 0 || t.sub === subclass);
+  if (!listed.length) return null;
+  const gr = itemGroup(group.key)!;
+  const all = [...counts.values()].reduce((a, b) => a + b, 0);
+  return {
+    kind: "select",
+    // Not the category list's id: Discord needs each control's id to be different.
+    id: cid("br", sort, "t"),
+    placeholder: `🔽 Filter ${gr.short.toLowerCase()} by type…`,
+    options: [
+      { label: `All ${gr.short.toLowerCase()}`, value: gr.key, emoji: gr.emoji, description: `${all} up`, selected: subclass === null },
+      ...listed.slice(0, 24).map((t) => ({ label: t.label, value: `${gr.key}.${t.sub}`, description: `${counts.get(t.sub) ?? 0} up`, selected: t.sub === subclass })),
+    ],
+  };
+}
+
 /** The Back button an item's price card gets when it was opened from a category table. */
 export function backToGroup(group: string | undefined, sort: string | undefined, page: string | undefined): Control | null {
   const s: BrowseSort = isSort(sort) ? sort : group === "all" ? "deal" : "price";
-  const shown: Shown | undefined = group === "all" ? allView(s) : group ? itemGroup(group) : undefined;
-  if (!shown) return null;
-  return { kind: "button", id: cid("br", s, shown.key, Number(page) || 1), label: `Back to ${shown.short}`, emoji: "◀️", style: "primary" };
+  const t = resolveTable(group, s);
+  if (!t) return null;
+  return { kind: "button", id: cid("br", s, t.ref, Number(page) || 1), label: `Back to ${t.shown.short}`, emoji: "◀️", style: "primary" };
 }
 
 export async function browse(env: CommandEnv, opts: { category?: string; sort?: string; page?: number }, u: UserCtx): Promise<Reply> {
   const sort: BrowseSort = isSort(opts.sort) ? opts.sort : opts.category === "all" ? "deal" : "price";
-  const group: Shown | undefined = opts.category === "all" ? allView(sort) : opts.category ? itemGroup(opts.category) : undefined;
-  if (!group) return marketBoard(env, u);
+  const table = resolveTable(opts.category, sort);
+  if (!table) return marketBoard(env, u);
+  const { shown: group, ref } = table;
   const ctx = await u.market.context(env.now());
-  const r = await browseGroup(env.db, ctx, group.key, { sort, page: (opts.page ?? 1) - 1, exclude: u.market.ignoredProviders });
+  const r = await browseGroup(env.db, ctx, group.key, { sort, page: (opts.page ?? 1) - 1, exclude: u.market.ignoredProviders, subclass: table.subclass });
 
   const sortLabel = BROWSE_SORTS.find((s) => s.value === sort)!;
   const footer = marketFooter(ctx, u.preferences.timezone);
@@ -231,7 +267,7 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
     controls.push([
       {
         kind: "select",
-        id: cid("bp", sort, group.key, r.page + 1),
+        id: cid("bp", sort, ref, r.page + 1),
         placeholder: "🔍 Tap an item for its price card…",
         options: r.rows.map((x) => ({
           label: clip(x.name, 100),
@@ -242,11 +278,13 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
     ]);
   }
   controls.push([categorySelect(sort, group)]);
-  controls.push([sortSelect(group.key, sort)]);
+  const types = subtypeSelect(sort, group, r.subclass, r.subtypeCounts);
+  if (types) controls.push([types]);
+  controls.push([sortSelect(ref, sort)]);
   // Paging; the follow-up buttons (Search, Deals, Browse) join this row.
   const buttons: Control[] = [];
-  if (r.pages > 1 && r.page > 0) buttons.push({ kind: "button", id: cid("br", sort, group.key, r.page), label: "Previous page", emoji: "◀️", style: "secondary" });
-  if (r.pages > 1 && r.page < r.pages - 1) buttons.push({ kind: "button", id: cid("br", sort, group.key, r.page + 2), label: "Next page", emoji: "▶️", style: "primary" });
+  if (r.pages > 1 && r.page > 0) buttons.push({ kind: "button", id: cid("br", sort, ref, r.page), label: "Previous page", emoji: "◀️", style: "secondary" });
+  if (r.pages > 1 && r.page < r.pages - 1) buttons.push({ kind: "button", id: cid("br", sort, ref, r.page + 2), label: "Next page", emoji: "▶️", style: "primary" });
   if (buttons.length) controls.push(buttons);
 
   return {
@@ -296,5 +334,8 @@ export function withCategory(reply: Reply, item: { name: string; itemClass: numb
   const key = groupOf(item);
   const gr = key ? itemGroup(key) : undefined;
   if (!gr) return reply;
+  // A sword's card opens "All one-hand swords", not every weapon.
+  const st = item.itemSubclass !== null ? itemSubtype(gr.key, item.itemSubclass) : undefined;
+  if (st) return withBack(reply, { kind: "button", id: cid("br", "price", `${gr.key}.${st.sub}`, 1), label: clip(`All ${st.label.toLowerCase()}`, 80), emoji: gr.emoji, style: "secondary" });
   return withBack(reply, { kind: "button", id: openGroupId(gr.key), label: `All ${gr.short}`, emoji: gr.emoji, style: "secondary" });
 }

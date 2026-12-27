@@ -1,6 +1,6 @@
 import { and, eq, gte, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 import { items, marketPrices, sourceSnapshots, type DbOrTx } from "@fgl/db";
-import { ITEM_GROUPS, groupOf, type ItemGroupKey } from "./groups";
+import { GROUP_SUBTYPES, ITEM_GROUPS, groupOf, type ItemGroupKey } from "./groups";
 import type { MarketContext } from "./service";
 
 /**
@@ -38,6 +38,10 @@ export interface BrowseResult {
   rows: BrowseRow[];
   /** Names of items in the group with nothing listed now (only on the last page). */
   notListed: string[];
+  /** The subtype filter applied (item subclass), if any. */
+  subclass: number | null;
+  /** Items listed now per subtype of the whole group (before the filter), for groups that have subtypes. */
+  subtypeCounts: Map<number, number>;
 }
 
 export const BROWSE_PAGE_SIZE = 10;
@@ -112,18 +116,19 @@ export async function browseGroup(
   db: DbOrTx,
   ctx: Pick<MarketContext, "market" | "snapshot" | "now">,
   group: BrowseGroupKey,
-  opts: { sort?: BrowseSort; page?: number; exclude?: string[] } = {},
+  opts: { sort?: BrowseSort; page?: number; exclude?: string[]; subclass?: number | null } = {},
 ): Promise<BrowseResult> {
   const sort = opts.sort ?? "price";
   const all = await db
     .select({ id: items.id, name: items.name, itemClass: items.itemClass, itemSubclass: items.itemSubclass })
     .from(items)
     .where(ne(items.category, "quest"));
-  const members = all.filter((i) => !i.name.startsWith("Item ") && (group === "all" ? groupOf(i) !== null : groupOf(i) === group));
+  const inGroup = all.filter((i) => !i.name.startsWith("Item ") && (group === "all" ? groupOf(i) !== null : groupOf(i) === group));
+  const subclass = group !== "all" && GROUP_SUBTYPES[group] && typeof opts.subclass === "number" ? opts.subclass : null;
 
   const now = new Map<number, { price: number; quantity: number }>();
-  if (ctx.snapshot && members.length) {
-    for (const part of chunks(members.map((m) => m.id), 1000)) {
+  if (ctx.snapshot && inGroup.length) {
+    for (const part of chunks(inGroup.map((m) => m.id), 1000)) {
       const rows = await db
         .select({ itemId: marketPrices.itemId, min: marketPrices.minUnitPriceCopper, qty: marketPrices.totalQuantity })
         .from(marketPrices)
@@ -131,6 +136,11 @@ export async function browseGroup(
       for (const r of rows) now.set(r.itemId, { price: r.min, quantity: r.qty });
     }
   }
+  const subtypeCounts = new Map<number, number>();
+  if (group !== "all" && GROUP_SUBTYPES[group]) {
+    for (const i of inGroup) if (now.has(i.id) && i.itemSubclass !== null) subtypeCounts.set(i.itemSubclass, (subtypeCounts.get(i.itemSubclass) ?? 0) + 1);
+  }
+  const members = subclass === null ? inGroup : inGroup.filter((i) => i.itemSubclass === subclass);
   const rows: BrowseRow[] = members.map((m) => ({ id: m.id, name: m.name, price: now.get(m.id)?.price ?? null, quantity: now.get(m.id)?.quantity ?? 0, usual: null, vsUsualBps: null }));
   const listed = rows.filter((r) => r.price !== null);
   const unlisted = rows.filter((r) => r.price === null).sort((a, b) => a.name.localeCompare(b.name));
@@ -161,7 +171,7 @@ export async function browseGroup(
   const page = Math.min(Math.max(0, opts.page ?? 0), pages - 1);
   const shown = listed.slice(page * BROWSE_PAGE_SIZE, (page + 1) * BROWSE_PAGE_SIZE);
   if (!vsUsualSort) await addUsual(shown);
-  return { group, sort, total: rows.length, listed: listed.length, page, pages, rows: shown, notListed: page === pages - 1 ? unlisted.map((r) => r.name) : [] };
+  return { group, sort, total: rows.length, listed: listed.length, page, pages, rows: shown, notListed: page === pages - 1 ? unlisted.map((r) => r.name) : [], subclass, subtypeCounts };
 }
 
 export interface GroupSummary {

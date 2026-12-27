@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cid, execute, interact, renderText, responseMode, type CommandEnv, type Reply } from "@fgl/commands";
-import { openMigratedDb, type DbHandle } from "@fgl/db";
+import { items, marketPrices, openMigratedDb, type DbHandle } from "@fgl/db";
 import { Ledger } from "@fgl/ledger";
 import { browseCardSvg, usualCell } from "../src/browse-card";
 import { boardCardSvg, boardMood } from "../src/board-card";
@@ -185,5 +185,60 @@ describe("/browse", () => {
     expect(home.embeds[0]!.image).toBe("market.png");
     const more = await interact(env, { customId: cid("hm", "more"), interactionId: `c-${++seq}`, caller });
     expect(ids(more)).toEqual(expect.arrayContaining([cid("hm"), cid("m", "deals"), cid("m", "invest"), cid("m", "economy")]));
+  });
+});
+
+describe("filtering a category by type", () => {
+  const sel = (r: Reply, prefix: string) => r.controls!.flat().find((c) => c.kind === "select" && c.id.startsWith(prefix));
+  const names = (r: Reply) => {
+    const s = sel(r, "fgl:bp");
+    return s && s.kind === "select" ? s.options.map((o) => o.label) : [];
+  };
+
+  beforeAll(async () => {
+    const ctx = await env.market.context(clock);
+    const gear = [
+      { id: 990001, name: "Test Broadsword", itemClass: 2, itemSubclass: 7, price: 50_00 },
+      { id: 990002, name: "Test Claymore", itemClass: 2, itemSubclass: 8, price: 90_00 },
+      { id: 990003, name: "Test Greatsword", itemClass: 2, itemSubclass: 8, price: 70_00 },
+      { id: 990004, name: "Test Chain Vest", itemClass: 4, itemSubclass: 3, price: 30_00 },
+      { id: 990005, name: "Test Robe", itemClass: 4, itemSubclass: 1, price: 20_00 },
+    ];
+    await h.db.insert(items).values(gear.map((g) => ({ id: g.id, name: g.name, category: "gear", itemClass: g.itemClass, itemSubclass: g.itemSubclass, stackSize: 1, isCommodity: false })));
+    await h.db.insert(marketPrices).values(gear.map((g) => ({ snapshotId: ctx.snapshot!.id, itemId: g.id, minUnitPriceCopper: g.price, totalQuantity: 1, listingCount: 1 })));
+  });
+
+  it("weapons get a type list with counts, and picking one narrows the table", async () => {
+    const r = await run({ category: "weapon" });
+    const types = sel(r, cid("br", "price", "t"));
+    expect(types && types.kind === "select" && types.options.map((o) => [o.label, o.description])).toEqual([
+      ["All weapons", "3 up"],
+      ["One-hand swords", "1 up"],
+      ["Two-hand swords", "2 up"],
+    ]);
+    const two = await interact(env, { customId: cid("br", "price", "t"), values: ["weapon.8"], interactionId: `t-${++seq}`, caller });
+    expect(names(two)).toEqual(["Test Greatsword", "Test Claymore"]);
+    // Sorting and paging keep the filter.
+    expect(sel(two, "fgl:bs")!.id).toBe(cid("bs", "weapon.8"));
+    const desc = await interact(env, { customId: cid("bs", "weapon.8"), values: ["priceDesc"], interactionId: `t-${++seq}`, caller });
+    expect(names(desc)).toEqual(["Test Claymore", "Test Greatsword"]);
+    // Opening an item comes back to the filtered list.
+    const card = await interact(env, { customId: sel(two, "fgl:bp")!.id, values: ["990002"], interactionId: `t-${++seq}`, caller });
+    expect(card.controls!.flat().find((c) => c.kind === "button" && c.label === "Back to Two-hand swords")?.id).toBe(cid("br", "price", "weapon.8", 1));
+    for (const row of two.controls!) expect(row.length).toBeLessThanOrEqual(5);
+    expect(two.controls!.length).toBeLessThanOrEqual(5);
+  });
+
+  it("armor filters by material; categories without types have no type list", async () => {
+    const r = await run({ category: "armor.3" });
+    expect(names(r)).toEqual(["Test Chain Vest"]);
+    const types = sel(r, cid("br", "price", "t"));
+    expect(types && types.kind === "select" && types.options.find((o) => o.selected)?.label).toBe("Mail armor");
+    expect(sel(await run({ category: "ore" }), cid("br", "price", "t"))).toBeUndefined();
+  });
+
+  it("a weapon's price card offers its own type", async () => {
+    const p = await execute(env, { name: "price", options: { item: "990003", quantity: 1 }, interactionId: `t-${++seq}`, caller });
+    expect(p.controls!.flat().find((c) => c.kind === "button" && c.label === "All two-hand swords")?.id).toBe(cid("br", "price", "weapon.8", 1));
   });
 });
