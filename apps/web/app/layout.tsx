@@ -1,4 +1,5 @@
-import "@fontsource/philosopher/400.css";
+import "@fontsource/open-sans/400.css";
+import "@fontsource/open-sans/700.css";
 import "@fontsource/philosopher/700.css";
 import "./globals.css";
 import type { ReactNode } from "react";

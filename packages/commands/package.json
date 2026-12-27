@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@expo-google-fonts/open-sans": "^0.4.2",
     "@expo-google-fonts/philosopher": "^0.4.1",
     "@fgl/core": "workspace:*",
     "@fgl/db": "workspace:*",

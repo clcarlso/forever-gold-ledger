@@ -1,17 +1,19 @@
 /*
  * World of Warcraft look, shared with the bot's pictures (packages/commands/src/wow.ts):
  * navy frames, bronze borders, gold headings and the game's own text colors.
- * Philosopher is an open font close to the game's Friz Quadrata.
+ * Headings, tabs and buttons use Philosopher, an open font close to the game's
+ * Friz Quadrata; everything you read is in Open Sans.
  */
 :root {
   --bg:#05070f; --panel:#0a0f1f; --panel-top:#141b33; --raised:#1a2240; --line:#2b3354;
   --text:#fff; --muted:#b4b4c4; --gold:#ffd100; --ok:#1eff00; --bad:#ff4040; --blue:#4a9bf0;
   --frame:#b8954a; --frame-dark:#5a4a2c; --frame-light:#e2c77f;
   --window:linear-gradient(var(--panel-top),var(--panel));
-  --font:"Philosopher","Friz Quadrata TT",Georgia,serif;
+  --font:"Open Sans",system-ui,sans-serif; --title:"Philosopher","Friz Quadrata TT",Georgia,serif;
 }
 * { box-sizing: border-box; }
-body { margin:0; font-family:var(--font); font-size:1.06rem; line-height:1.45; background:radial-gradient(120% 60rem at 50% 0,#17203f 0,var(--bg) 75%) no-repeat var(--bg); color:var(--text); min-height:100vh; }
+body { margin:0; font-family:var(--font); line-height:1.5; background:radial-gradient(120% 60rem at 50% 0,#17203f 0,var(--bg) 75%) no-repeat var(--bg); color:var(--text); min-height:100vh; }
+h1, h2, h3, header a.brand, header nav a { font-family:var(--title); }
 h1, h2, h3, th, header a.brand { color:var(--gold); text-shadow:1px 1px 0 #000; }
 h2 { font-size:1.55rem; line-height:1.2; }
 header { background:var(--window); display:flex; gap:1.5rem; align-items:center; padding:.8rem 1.5rem; border-bottom:2px solid var(--frame); box-shadow:0 2px 0 var(--frame-dark), 0 6px 18px rgba(0,0,0,.5); flex-wrap:wrap; }
@@ -39,7 +41,7 @@ input, select, button, textarea { background:#05070f; color:var(--text); border:
 input, select { color-scheme:dark; }
 input:focus, select:focus { outline:none; border-color:var(--gold); box-shadow:0 0 6px rgba(255,209,0,.45); }
 /* The game's red panel button with gold lettering. */
-button, .button { background:linear-gradient(#8f1a10,#5a0d08 55%,#430805); color:var(--gold); border:1px solid var(--frame); box-shadow:0 0 0 1px #000, inset 0 1px 0 rgba(255,190,150,.35); text-shadow:1px 1px 0 #000; cursor:pointer; font-weight:700; }
+button, .button { font-family:var(--title); background:linear-gradient(#8f1a10,#5a0d08 55%,#430805); color:var(--gold); border:1px solid var(--frame); box-shadow:0 0 0 1px #000, inset 0 1px 0 rgba(255,190,150,.35); text-shadow:1px 1px 0 #000; cursor:pointer; font-weight:700; }
 button { padding:.45rem .9rem; }
 button:hover, .button:hover { background:linear-gradient(#b32417,#74130c 55%,#560b07); color:#fff; }
 button:focus-visible, .button:focus-visible, a:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }

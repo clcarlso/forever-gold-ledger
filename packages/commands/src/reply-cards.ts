@@ -1,5 +1,5 @@
 import { CARD, TONE_COLOR, WIDE_W, change, chipHeight, chipRow, coinText, fit, fitSize, frame, iconTile, line, money, moneySpans, span, sparkline, status, statusDot, text, textWidth, tile, type ChipItem, type Tone } from "./card";
-import { WOW, heading } from "./wow";
+import { WOW, heading, headingWidth } from "./wow";
 
 /**
  * The pictures at the top of /price, /deals and /portfolio. Wide (1200 px) and
@@ -153,7 +153,7 @@ export function dealsCardSvg(d: DealsCardData): string {
   const head = `${d.rows.length} deal${d.rows.length === 1 ? "" : "s"}`;
   body.push(heading(L, 80, head, 56));
   if (d.perDeal !== undefined && d.perDeal !== null) {
-    body.push(line(L + textWidth(head, 56, true) + 30, 78, 30, span("up to ", { fill: CARD.muted }) + moneySpans(d.perDeal, 30, { numberFill: CARD.muted }) + span(" each", { fill: CARD.muted })));
+    body.push(line(L + headingWidth(head, 56) + 30, 78, 30, span("up to ", { fill: CARD.muted }) + moneySpans(d.perDeal, 30, { numberFill: CARD.muted }) + span(" each", { fill: CARD.muted })));
   }
   if (d.total !== null) {
     body.push(text(R - textWidth(coinText(d.total, true), 60, true) - 24, 80, "est. profit", { size: 28, fill: CARD.muted, anchor: "end" }));

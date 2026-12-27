@@ -238,6 +238,6 @@ describe("WoW look", () => {
 
   it("measures text close to its drawn width", () => {
     expect(textWidth("▲ 12%", 20, true)).toBeGreaterThan(textWidth("12%", 20, true));
-    expect(textWidth("Peacebloom", 100, true) / 100).toBeCloseTo(5.38 * 1.12, 0);
+    expect(textWidth("Peacebloom", 100, true) / 100).toBeCloseTo(5.9, 0);
   });
 });

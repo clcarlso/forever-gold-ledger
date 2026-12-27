@@ -1,5 +1,5 @@
 import { CARD, fit, fitSize, frame, iconTile, money, statusDot, text, textWidth, tile, type Tone } from "./card";
-import { heading } from "./wow";
+import { heading, headingWidth } from "./wow";
 
 /**
  * The /browse picture: a table with one row per item (icon, name, price now,
@@ -58,7 +58,7 @@ export function browseCardSvg(d: BrowseCardData): string {
   const body: string[] = [];
   const ts = fitSize(d.title, 560, 50, 34, true);
   body.push(heading(L + 10, 76, d.title, ts));
-  const subX = L + 10 + textWidth(d.title, ts, true) + 24;
+  const subX = L + 10 + headingWidth(d.title, ts) + 24;
   body.push(text(subX, 74, d.subtitle, { size: 30, fill: CARD.muted }));
   const cornerMax = Math.max(300, R - (subX + textWidth(d.subtitle, 30) + 30));
   body.push(text(R, 74, fit(d.corner, cornerMax, 26), { size: 26, fill: CARD.muted, anchor: "end" }));

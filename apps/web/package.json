@@ -14,6 +14,7 @@
     "@fgl/engine": "workspace:*",
     "@fgl/ledger": "workspace:*",
     "@fgl/market": "workspace:*",
+    "@fontsource/open-sans": "^6.0.0",
     "@fontsource/philosopher": "^6.0.0",
     "next": "^16.5.3",
     "react": "^19.3.1",

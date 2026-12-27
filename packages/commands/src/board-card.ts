@@ -1,5 +1,5 @@
 import { CARD, fit, fitSize, frame, iconTile, statusDot, text, textWidth, tile } from "./card";
-import { heading } from "./wow";
+import { heading, headingWidth } from "./wow";
 
 /**
  * The market board: the whole auction house on one picture, a tile per
@@ -49,7 +49,7 @@ export function boardCardSvg(d: BoardCardData): string {
   const body: string[] = [];
   const ts = fitSize(d.title, 640, 50, 36, true);
   body.push(heading(L + 10, 78, d.title, ts));
-  body.push(text(R, 76, fit(d.subtitle, R - L - textWidth(d.title, ts, true) - 50, 30), { size: 30, fill: CARD.muted, anchor: "end" }));
+  body.push(text(R, 76, fit(d.subtitle, R - L - headingWidth(d.title, ts) - 50, 30), { size: 30, fill: CARD.muted, anchor: "end" }));
 
   const top = 112;
   d.tiles.forEach((t, i) => {

@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 /**
  * The shared World of Warcraft look for every picture the bot draws: the
  * game's text colors on a deep navy panel, bronze double borders with corner
- * studs, square item slots, and Philosopher, an open font close to the game's
- * own Friz Quadrata. The dashboard uses the same values (apps/web globals.css).
+ * studs, square item slots, and headings in Philosopher, an open font close to
+ * the game's own Friz Quadrata. The dashboard uses the same values (apps/web globals.css).
  */
 
 export const WOW = {
@@ -33,9 +33,14 @@ export const WOW = {
   shadow: "#000000",
 } as const;
 
-export const WOW_FONT = "Philosopher";
-/** Philosopher is small for its point size; card text is drawn this much larger. */
-export const FONT_SCALE = 1.12;
+/**
+ * Like the game, which pairs Friz Quadrata titles with a plain sans for lists
+ * and numbers: Open Sans for everything you read, Philosopher for headings only.
+ */
+export const WOW_FONT = "Open Sans";
+export const HEADING_FONT = "Philosopher";
+/** Philosopher is small for its point size; headings are drawn this much larger. */
+const HEADING_SCALE = 1.12;
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -83,9 +88,9 @@ export function tile(x: number, y: number, w: number, h: number, o: { rx?: numbe
 /** Gold heading with a dark drop shadow, like the title of a game window. */
 export function heading(x: number, y: number, s: string, size: number, o: { fill?: string; anchor?: "start" | "middle" | "end" } = {}): string {
   const a = o.anchor && o.anchor !== "start" ? ` text-anchor="${o.anchor}"` : "";
-  const px = Math.round(size * FONT_SCALE * 10) / 10;
+  const px = Math.round(size * HEADING_SCALE * 10) / 10;
   const d = Math.max(1.5, size / 18);
-  const t = (off: number, color: string) => `<text x="${(x + off).toFixed(1)}" y="${(y + off).toFixed(1)}" font-weight="bold" font-size="${px}" fill="${color}"${a}>${esc(s)}</text>`;
+  const t = (off: number, color: string) => `<text x="${(x + off).toFixed(1)}" y="${(y + off).toFixed(1)}" font-family="${HEADING_FONT}" font-weight="bold" font-size="${px}" fill="${color}"${a}>${esc(s)}</text>`;
   return t(d, WOW.shadow) + t(0, o.fill ?? WOW.gold);
 }
 
@@ -93,22 +98,27 @@ export function heading(x: number, y: number, s: string, size: number, o: { fill
 // Fonts and rasterizing
 // ---------------------------------------------------------------------------
 
-/** Advance widths (1/100 em) of the characters 32 to 126, from the Philosopher font files. */
-const REGULAR = [25, 23, 37, 67, 53, 67, 62, 21, 31, 31, 42, 53, 24, 39, 22, 44, 58, 30, 53, 53, 55, 53, 54, 47, 55, 54, 24, 26, 62, 66, 62, 48, 86, 64, 62, 66, 72, 59, 53, 72, 69, 28, 26, 68, 56, 86, 68, 71, 55, 71, 60, 53, 58, 69, 64, 87, 67, 63, 59, 32, 44, 32, 49, 43, 20, 48, 52, 48, 52, 49, 34, 49, 53, 25, 25, 48, 24, 78, 54, 53, 54, 52, 40, 45, 34, 54, 50, 75, 49, 51, 47, 30, 24, 30, 63];
-const BOLD = [25, 24, 39, 70, 55, 76, 64, 22, 32, 32, 43, 55, 23, 40, 22, 48, 61, 32, 54, 54, 57, 55, 56, 47, 58, 56, 24, 25, 61, 66, 61, 50, 88, 65, 64, 68, 74, 60, 54, 73, 72, 30, 28, 69, 57, 87, 69, 73, 58, 74, 62, 56, 58, 69, 64, 91, 65, 64, 60, 33, 48, 33, 51, 44, 23, 50, 55, 50, 55, 51, 34, 52, 54, 27, 27, 50, 26, 83, 58, 55, 57, 55, 42, 47, 35, 56, 50, 78, 50, 51, 49, 31, 26, 31, 61];
-const OTHER: Record<string, number> = { "×": 49, "·": 23, "–": 62, "—": 89, "…": 64 };
+/** Advance widths (1/100 em) of the characters 32 to 126, from the font files. */
+const REGULAR = [26, 27, 42, 65, 57, 85, 73, 23, 31, 31, 55, 57, 27, 32, 27, 38, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 27, 27, 57, 57, 57, 44, 90, 65, 65, 63, 73, 56, 52, 73, 74, 29, 28, 63, 53, 91, 77, 78, 61, 78, 63, 55, 56, 74, 61, 93, 60, 58, 57, 33, 38, 33, 57, 43, 30, 57, 62, 49, 62, 57, 35, 55, 62, 27, 27, 55, 27, 94, 62, 61, 62, 62, 42, 48, 38, 62, 52, 80, 54, 52, 47, 38, 55, 38, 57];
+const BOLD = [26, 29, 47, 65, 57, 90, 75, 27, 34, 34, 54, 57, 29, 32, 29, 41, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 29, 29, 57, 57, 57, 48, 90, 69, 67, 64, 74, 56, 55, 72, 77, 33, 33, 66, 56, 94, 81, 80, 63, 80, 66, 55, 58, 76, 65, 97, 67, 62, 58, 33, 41, 33, 57, 41, 36, 60, 63, 51, 63, 59, 39, 56, 66, 31, 31, 62, 31, 98, 66, 62, 63, 63, 45, 50, 43, 66, 57, 86, 58, 57, 49, 39, 55, 39, 57];
+const HEADING = [25, 24, 39, 70, 55, 76, 64, 22, 32, 32, 43, 55, 23, 40, 22, 48, 61, 32, 54, 54, 57, 55, 56, 47, 58, 56, 24, 25, 61, 66, 61, 50, 88, 65, 64, 68, 74, 60, 54, 73, 72, 30, 28, 69, 57, 87, 69, 73, 58, 74, 62, 56, 58, 69, 64, 91, 65, 64, 60, 33, 48, 33, 51, 44, 23, 50, 55, 50, 55, 51, 34, 52, 54, 27, 27, 50, 26, 83, 58, 55, 57, 55, 42, 47, 35, 56, 50, 78, 50, 51, 49, 31, 26, 31, 61];
+const OTHER: Record<string, number> = { "×": 57, "·": 29, "–": 50, "—": 100, "…": 85, "≤": 57, "−": 57 };
 
-/** Rendered width of card text (which is drawn FONT_SCALE larger than `size`). */
-export function textWidth(s: string, size: number, bold = false): number {
-  const table = bold ? BOLD : REGULAR;
+function measure(s: string, table: number[]): number {
   let w = 0;
   for (const ch of s) w += table[ch.codePointAt(0)! - 32] ?? OTHER[ch] ?? 84;
-  return (w / 100) * size * FONT_SCALE;
+  return w / 100;
 }
+
+/** Rendered width of card text. */
+export const textWidth = (s: string, size: number, bold = false): number => measure(s, bold ? BOLD : REGULAR) * size;
+
+/** Rendered width of a heading() of this size. */
+export const headingWidth = (s: string, size: number): number => measure(s, HEADING) * size * HEADING_SCALE;
 
 let fontFiles: string[] | null = null;
 /**
- * Philosopher, then the arrows and math signs it lacks, then DejaVu Sans for
+ * Open Sans and Philosopher, then the arrows they lack, then DejaVu Sans for
  * anything else. The symbols are a letterless cut of DejaVu Sans (packages/
  * commands/fonts): with letters in it, the renderer would swap the font of the
  * whole text ("▼ 9%") instead of the one missing character.
@@ -118,10 +128,12 @@ function fonts(): string[] {
     const require = createRequire(import.meta.url);
     // Written out in full: the dashboard's bundler can't follow a computed package name.
     const wow = path.dirname(require.resolve("@expo-google-fonts/philosopher/package.json"));
+    const sans = path.dirname(require.resolve("@expo-google-fonts/open-sans/package.json"));
     const dejavu = path.dirname(require.resolve("dejavu-fonts-ttf/package.json"));
     const symbols = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fonts");
     fontFiles = [
-      path.join(wow, "400Regular", "Philosopher_400Regular.ttf"),
+      path.join(sans, "500Medium", "OpenSans_500Medium.ttf"),
+      path.join(sans, "700Bold", "OpenSans_700Bold.ttf"),
       path.join(wow, "700Bold", "Philosopher_700Bold.ttf"),
       path.join(symbols, "FGLSymbols-Regular.ttf"),
       path.join(symbols, "FGLSymbols-Bold.ttf"),

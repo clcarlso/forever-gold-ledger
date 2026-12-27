@@ -1,4 +1,4 @@
-import { FONT_SCALE, WOW, esc, rasterize, svgOpen, textWidth, tile, wowFrame } from "./wow";
+import { WOW, esc, rasterize, svgOpen, textWidth, tile, wowFrame } from "./wow";
 
 /**
  * Picture-first reply cards. Each reply leads with one image drawn as SVG and
@@ -59,11 +59,8 @@ export interface TextOpts {
   anchor?: "start" | "middle" | "end";
 }
 
-/** Drawn size of a nominal text size. */
-const px = (size: number) => f(size * FONT_SCALE);
-
 export function text(x: number, y: number, s: string, o: TextOpts = {}): string {
-  return `<text x="${f(x)}" y="${f(y)}" font-size="${px(o.size ?? 24)}"${o.bold ? ` font-weight="bold"` : ""} fill="${o.fill ?? CARD.text}"${o.anchor && o.anchor !== "start" ? ` text-anchor="${o.anchor}"` : ""}>${esc(s)}</text>`;
+  return `<text x="${f(x)}" y="${f(y)}" font-size="${f(o.size ?? 24)}"${o.bold ? ` font-weight="bold"` : ""} fill="${o.fill ?? CARD.text}"${o.anchor && o.anchor !== "start" ? ` text-anchor="${o.anchor}"` : ""}>${esc(s)}</text>`;
 }
 
 /** Split copper into WoW coin parts, rounded for reading: drops copper from 1g and silver from 100g. */
@@ -101,19 +98,19 @@ export function moneySpans(copper: number, size: number, o: { sign?: boolean; nu
   return (
     (prefix ? `<tspan fill="${fill}"${w}>${prefix}</tspan>` : "") +
     coins(copper)
-      .map((p, i) => `<tspan fill="${fill}"${w}>${i ? " " : ""}${p.n.toLocaleString("en-US")}</tspan><tspan fill="${COIN_COLOR[p.unit]}"${w} font-size="${px(size * 0.8)}">${p.unit}</tspan>`)
+      .map((p, i) => `<tspan fill="${fill}"${w}>${i ? " " : ""}${p.n.toLocaleString("en-US")}</tspan><tspan fill="${COIN_COLOR[p.unit]}"${w} font-size="${f(size * 0.8)}">${p.unit}</tspan>`)
       .join("")
   );
 }
 
 /** Plain words as a tspan, for lines that mix words and money. */
 export function span(s: string, o: { fill?: string; bold?: boolean; size?: number } = {}): string {
-  return `<tspan fill="${o.fill ?? CARD.text}"${o.bold ? ` font-weight="bold"` : ""}${o.size ? ` font-size="${px(o.size)}"` : ""}>${esc(s)}</tspan>`;
+  return `<tspan fill="${o.fill ?? CARD.text}"${o.bold ? ` font-weight="bold"` : ""}${o.size ? ` font-size="${f(o.size)}"` : ""}>${esc(s)}</tspan>`;
 }
 
 /** A line of mixed tspans (see moneySpans and span). */
 export function line(x: number, y: number, size: number, spans: string, anchor?: TextOpts["anchor"]): string {
-  return `<text x="${f(x)}" y="${f(y)}" font-size="${px(size)}"${anchor && anchor !== "start" ? ` text-anchor="${anchor}"` : ""}>${spans}</text>`;
+  return `<text x="${f(x)}" y="${f(y)}" font-size="${f(size)}"${anchor && anchor !== "start" ? ` text-anchor="${anchor}"` : ""}>${spans}</text>`;
 }
 
 /** Money on its own line. */
