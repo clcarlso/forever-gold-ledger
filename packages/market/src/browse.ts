@@ -3,7 +3,12 @@ import { items, marketPrices, sourceSnapshots, type DbOrTx } from "@fgl/db";
 import { ITEM_GROUPS, groupOf, type ItemGroupKey } from "./groups";
 import type { MarketContext } from "./service";
 
-export type BrowseSort = "price" | "supply" | "deal" | "name";
+/**
+ * price cheapest first, priceDesc priciest first, deal furthest under usual,
+ * over furthest over usual, supply most units listed, value most gold listed
+ * (price × units), name A to Z.
+ */
+export type BrowseSort = "price" | "priceDesc" | "deal" | "over" | "supply" | "value" | "name";
 
 export interface BrowseRow {
   id: number;
@@ -140,17 +145,22 @@ export async function browseGroup(
   };
 
   const byName = (a: BrowseRow, b: BrowseRow) => a.name.localeCompare(b.name);
-  if (sort === "deal") {
+  const vsUsualSort = sort === "deal" || sort === "over";
+  if (vsUsualSort) {
     await addUsual([...listed].sort((a, b) => b.quantity - a.quantity).slice(0, DEAL_RANK_LIMIT));
-    listed.sort((a, b) => (a.vsUsualBps ?? Infinity) - (b.vsUsualBps ?? Infinity) || byName(a, b));
-  } else if (sort === "supply") listed.sort((a, b) => b.quantity - a.quantity || byName(a, b));
+    const dir = sort === "deal" ? 1 : -1;
+    // Items without a usual price go last either way.
+    listed.sort((a, b) => (a.vsUsualBps === null ? Infinity : dir * a.vsUsualBps) - (b.vsUsualBps === null ? Infinity : dir * b.vsUsualBps) || byName(a, b));
+  } else if (sort === "priceDesc") listed.sort((a, b) => b.price! - a.price! || byName(a, b));
+  else if (sort === "value") listed.sort((a, b) => b.price! * b.quantity - a.price! * a.quantity || byName(a, b));
+  else if (sort === "supply") listed.sort((a, b) => b.quantity - a.quantity || byName(a, b));
   else if (sort === "name") listed.sort(byName);
   else listed.sort((a, b) => a.price! - b.price! || byName(a, b));
 
   const pages = Math.max(1, Math.ceil(listed.length / BROWSE_PAGE_SIZE));
   const page = Math.min(Math.max(0, opts.page ?? 0), pages - 1);
   const shown = listed.slice(page * BROWSE_PAGE_SIZE, (page + 1) * BROWSE_PAGE_SIZE);
-  if (sort !== "deal") await addUsual(shown);
+  if (!vsUsualSort) await addUsual(shown);
   return { group, sort, total: rows.length, listed: listed.length, page, pages, rows: shown, notListed: page === pages - 1 ? unlisted.map((r) => r.name) : [] };
 }
 

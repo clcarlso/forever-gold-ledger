@@ -65,9 +65,9 @@ describe("/browse", () => {
     expect(r.embeds[0]!.image).toBe("market.png");
     expect(r.files![0]!.data.subarray(1, 4).toString()).toBe("PNG");
     const select = r.controls!.flat().find((c) => c.kind === "select");
-    expect(select && select.kind === "select" && select.options.map((o) => o.value)).toEqual(ITEM_GROUPS.map((gr) => gr.key));
+    expect(select && select.kind === "select" && select.options.map((o) => o.value)).toEqual([...ITEM_GROUPS.map((gr) => gr.key), "all:deal", "all:over", "all:value", "all:supply"]);
     expect(select && select.kind === "select" && select.options.find((o) => o.value === "ore")?.description).toMatch(/^\d+ up/);
-    expect(ids(r)).toEqual(expect.arrayContaining([cid("br", "price", "ore", 1), cid("br", "price", "herb", 1), cid("br", "deal", "all", 1), cid("s"), cid("hm", "more")]));
+    expect(ids(r)).toEqual(expect.arrayContaining([cid("br", "price", "ore", 1), cid("br", "price", "herb", 1), cid("br", "deal", "all", 1), cid("br", "over", "all", 1), cid("s"), cid("hm", "more")]));
     expect(r.controls!.length).toBeLessThanOrEqual(4);
     for (const row of r.controls!) expect(row.length).toBeLessThanOrEqual(5);
   });
@@ -101,7 +101,20 @@ describe("/browse", () => {
     const r = await run({ category: "all" });
     expect(r.files?.[0]?.name).toBe("browse.png");
     expect(picks(r).length).toBeGreaterThan(0);
-    expect(r.controls!.flat().some((c) => c.kind === "select" && c.id.startsWith("fgl:br:"))).toBe(false);
+    expect(ids(r)).toEqual(expect.arrayContaining([cid("bs", "all"), cid("hm")]));
+  });
+
+  it("offers every sort in a Sort by list, and whole-market lists in the category list", async () => {
+    const r = await run({ category: "ore" });
+    const sort = r.controls!.flat().find((c) => c.kind === "select" && c.id === cid("bs", "ore"));
+    expect(sort && sort.kind === "select" && sort.options.map((o) => o.value)).toEqual(["price", "priceDesc", "deal", "over", "supply", "value", "name"]);
+    const desc = await interact(env, { customId: cid("bs", "ore"), values: ["priceDesc"], interactionId: `c-${++seq}`, caller });
+    expect(picks(desc)).toEqual(["Iron Ore", "Silver Ore", "Tin Ore", "Copper Ore"]);
+    const over = await interact(env, { customId: cid("br", "price"), values: ["all:over"], interactionId: `c-${++seq}`, caller });
+    expect(picks(over).length).toBeGreaterThan(0);
+    expect(over.controls!.flat().some((c) => c.kind === "select" && c.id === cid("bs", "all"))).toBe(true);
+    // A Browse button is always there to go back to the board.
+    expect(ids(r)).toContain(cid("hm"));
   });
 
   const picks = (r: Reply) => {
@@ -115,7 +128,7 @@ describe("/browse", () => {
     expect(r.files?.[0]?.name).toBe("browse.png");
     expect(r.files![0]!.data.subarray(1, 4).toString()).toBe("PNG");
     expect(picks(r)).toEqual(["Copper Ore", "Tin Ore", "Silver Ore", "Iron Ore"]);
-    expect(ids(r)).toContain(cid("br", "supply", "ore", 1));
+    expect(ids(r)).toContain(cid("bs", "ore"));
   });
 
   it("lists bars apart from ores, and sorts by most listed", async () => {
@@ -146,7 +159,7 @@ describe("/browse", () => {
     expect(responseMode("hm")).toBe("update");
     const r = await interact(env, { customId: cid("br", "price"), values: ["stone"], interactionId: `c-${++seq}`, caller });
     expect(picks(r)).toContain("Rough Stone");
-    expect(ids(r)).toContain(cid("hm", "b"));
+    expect(ids(r)).toContain(cid("hm"));
     const ore = await run({ category: "ore", sort: "supply" });
     const sel = ore.controls!.flat().find((c) => c.kind === "select" && c.id.startsWith("fgl:bp"))!;
     expect(sel.id).toBe(cid("bp", "supply", "ore", 1));
@@ -154,6 +167,11 @@ describe("/browse", () => {
     expect(renderText(p)).toContain("Copper Ore");
     const back = p.controls!.flat().find((c) => c.kind === "button" && c.label === "Back to Ores");
     expect(back?.id).toBe(cid("br", "supply", "ore", 1));
+    // "All Ores" gives way to the Back button, so there is one way back.
+    expect(p.controls!.flat().some((c) => c.kind === "button" && c.label === "All Ores")).toBe(false);
+    const searched = await execute(env, { name: "price", options: { item: "copper ore", quantity: 1 }, interactionId: `c-${++seq}`, caller });
+    expect(searched.controls!.flat().find((c) => c.kind === "button" && c.label === "All Ores")?.id).toBe(cid("br", "price", "ore", 1));
+    expect(searched.controls!.flat().some((c) => c.id === cid("hm"))).toBe(true);
     for (const row of p.controls!) expect(row.length).toBeLessThanOrEqual(5);
     // Old lists' item menus (no arguments) still open the card.
     const old = await interact(env, { customId: cid("bp"), values: ["2770"], interactionId: `c-${++seq}`, caller });
