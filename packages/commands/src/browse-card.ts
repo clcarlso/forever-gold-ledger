@@ -56,7 +56,7 @@ export function usualCell(bps: number | null): { label: string; tone: Tone | "no
 
 export function browseCardSvg(d: BrowseCardData): string {
   const body: string[] = [];
-  const ts = fitSize(d.title, 560, 50, 34, true);
+  const ts = fitSize(d.title, 440, 50, 34, true);
   body.push(heading(L + 10, 76, d.title, ts));
   const subX = L + 10 + headingWidth(d.title, ts) + 24;
   body.push(text(subX, 74, d.subtitle, { size: 30, fill: CARD.muted }));
