@@ -206,7 +206,8 @@ TEST_DATABASE_URL=postgres://fgl:fgl@localhost:5432/fgl_test pnpm vitest run pac
 
 - No live market data yet: every provider adapter is tested offline against its documented format only. Blizzard's route and house mapping need checking; AHledger's single-item JSON nesting and AuctionHouse.fyi's item key are inferred from the docs; AuctionHouse TK needs one look at a real response before its parser is written.
 - AuctionHouse.fyi says WoW Forever has no Blizzard auction API, while AuctionHouse TK says it reads Blizzard's hourly snapshots for house 114. `pnpm market:probe` with a Blizzard key settles it.
-- The catalog comes from Umbral Market: every item seen on the Normal Horde US auction house plus profession recipes. Reagents never listed there get a placeholder name (`Item <id>`), and vendor prices are not known, so vendor flips are off until a vendor price source is added.
+- The catalog comes from Umbral Market: every item seen on the Normal Horde US auction house plus profession recipes. Reagents never listed there get a placeholder name (`Item <id>`), so searching for them by name does not work.
+- Vendor sell prices (Vendor flips) come from Blizzard's item API (`/data/wow/item/{id}`, namespace `BLIZZARD_ITEM_NAMESPACE`), downloaded in the background by the bot. Blizzard's Forever item data has gaps, so some auction items have no vendor price and never show as a vendor flip.
 - Demand and time-to-sell are heuristics from listed supply, labelled as such. Sales per day on /price are estimated from listings that vanish between hourly scans.
 - Alerts cover watchlist prices, flips, stop-loss and a morning digest, not the PRD's supply, trend or risk signals yet. /backtest replays /deals over stored hourly prices.
 - Dashboard: no web forms for crafting or listing yet (Discord has them), and Discord OAuth sign-in has not been run against a real application.

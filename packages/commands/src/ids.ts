@@ -32,6 +32,8 @@ export type Action =
   | "bF"
   /** Refresh deals: dr[:<budgetCopper>] */
   | "dr"
+  /** Vendor flips (listed below the vendor price), replacing the message: vf */
+  | "vf"
   /** Open the budget form for deals: dB */
   | "dB"
   /** Budget form submitted: dBF */
@@ -87,7 +89,7 @@ export function cid(action: Action, ...args: (string | number | undefined)[]): s
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp", "hm", "bs"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "vf", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp", "hm", "bs"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -120,6 +122,7 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "tm":
     case "pqF":
     case "dr":
+    case "vf":
     case "dBF":
     case "po":
     case "h":

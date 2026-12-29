@@ -267,6 +267,27 @@ function flipDeal(input: DealInput, settings: TradingSettings, budget: number): 
 }
 
 /**
+ * Only the items listed for less than a vendor pays, most total profit first.
+ * There is no resale risk, so the per-item limit is the whole budget; pass
+ * budget null when the player tracks no gold (everything under the vendor
+ * price is counted). The budget applies to each item on its own.
+ */
+export function findVendorFlips(args: { inputs: DealInput[]; budget: number | null; freshness: Freshness; minProfit?: number; limit?: number }): { actionable: boolean; explanation: string; deals: Deal[]; found: number } {
+  if (!args.freshness.actionable) return { actionable: false, explanation: args.freshness.explanation, deals: [], found: 0 };
+  if (args.budget !== null && args.budget <= 0) return { actionable: true, explanation: "No budget available after the cash reserve.", deals: [], found: 0 };
+  const all = args.inputs
+    .map((i) => vendorDeal(i, args.budget ?? Number.MAX_SAFE_INTEGER))
+    .filter((d): d is Deal => d !== null && d.expectedProfit >= (args.minProfit ?? 1))
+    .sort((a, b) => b.expectedProfit - a.expectedProfit || a.totalCost - b.totalCost);
+  return {
+    actionable: true,
+    explanation: all.length ? `${all.length} item(s) listed below the vendor price.` : "Nothing is listed below its vendor price right now.",
+    deals: all.slice(0, args.limit ?? 10),
+    found: all.length,
+  };
+}
+
+/**
  * Rank executable flips (auction resale) and vendor flips within a budget.
  * Stale or missing data returns no deals and an explanation.
  */

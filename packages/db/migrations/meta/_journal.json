@@ -43,6 +43,13 @@
       "when": 1797858225889,
       "tag": "0005_item_class",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798520930436,
+      "tag": "0006_vendor_prices",
+      "breakpoints": true
     }
   ]
 }

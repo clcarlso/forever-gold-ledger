@@ -19,7 +19,7 @@ export interface ComponentEvent {
   caller: Caller;
 }
 
-const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "economy", "browse", "settings view", "watch list", "alerts view"]);
+const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "deals vendor", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "economy", "browse", "settings view", "watch list", "alerts view"]);
 
 const n = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
 const money = (copper: string | undefined) => (copper && Number(copper) > 0 ? formatMoney(Number(copper)) : undefined);
@@ -138,6 +138,8 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return run("buy", { item: args[0], quantity: wholeNumber(f.quantity), price: f.price, notes: f.notes || undefined });
     case "dr":
       return run("deals", { budget: money(args[0]) });
+    case "vf":
+      return run("deals", {}, "vendor");
     case "dBF":
       return run("deals", { budget: f.budget });
     case "slF":

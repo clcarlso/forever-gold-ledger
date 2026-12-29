@@ -5,7 +5,7 @@
  */
 import { Client, Events, GatewayIntentBits, type Interaction } from "discord.js";
 import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand, handleComponent, syncCharacters } from "@fgl/commands";
-import { selectedMarkets } from "@fgl/market";
+import { selectedMarkets, syncVendorPrices } from "@fgl/market";
 import { handleQuickAction, isQuickAction } from "./components";
 import { EPHEMERAL, invocationFromInteraction, modalFields, toDiscordModal, toDiscordReply } from "./discord";
 import { alertCheck, startAlertDelivery } from "./alerts";
@@ -29,6 +29,7 @@ client.once(Events.ClientReady, (c) => {
   log("info", "ready", { user: c.user.tag, guilds: c.guilds.cache.size });
   startLiveBatches();
   startCharacterSync();
+  startVendorPrices();
   // Alert DMs are queued by the hourly check (here or in the worker) and sent from here.
   stopAlerts = startAlertDelivery(c, commandEnv);
   stopPanels = startPanelRefresh(c, commandEnv);
@@ -80,6 +81,32 @@ function startCharacterSync(): void {
   };
   void run().catch((err) => log("error", "character sync failed", { error: String(err) }));
   characterTimer = setInterval(() => void run().catch((err) => log("error", "character sync failed", { error: String(err) })), 60 * 60_000);
+}
+
+/**
+ * Vendor sell prices for Vendor flips. The first run asks about the whole
+ * catalog (a few minutes, in the background); after that the hourly run only
+ * asks about new items and ones not checked for two weeks.
+ */
+let vendorTimer: NodeJS.Timeout | null = null;
+function startVendorPrices(): void {
+  const source = commandEnv.vendorPrices;
+  if (!source) return;
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const r = await syncVendorPrices(handle.db, source);
+      if (r.checked || r.error) log(r.error ? "warn" : "info", "vendor prices", { ...r });
+    } catch (err) {
+      log("error", "vendor prices failed", { error: String(err) });
+    } finally {
+      running = false;
+    }
+  };
+  void run();
+  vendorTimer = setInterval(() => void run(), 60 * 60_000);
 }
 
 client.on(Events.InteractionCreate, async (interaction: Interaction) => {
@@ -152,6 +179,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
     if (batchTimer) clearInterval(batchTimer);
     if (characterTimer) clearInterval(characterTimer);
+    if (vendorTimer) clearInterval(vendorTimer);
     stopIngest?.();
     stopAlerts?.();
     stopPanels?.();

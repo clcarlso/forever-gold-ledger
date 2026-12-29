@@ -78,7 +78,7 @@ describe("/panel", () => {
     expect(panel.ephemeral).toBe(false);
     expect(panel.files?.[0]?.name).toBe(PANEL_FILE);
     expect(panel.files![0]!.data.subarray(1, 4).toString()).toBe("PNG");
-    expect(panel.controls?.flat().length).toBe(10);
+    expect(panel.controls?.flat().length).toBe(11);
     await setPanelMessage(env, first.post!.panelId, "msg-1");
 
     const second = await execute(env, panelCmd({ gold: true }));

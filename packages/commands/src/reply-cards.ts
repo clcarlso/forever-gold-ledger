@@ -141,6 +141,10 @@ export interface DealsCardData {
   /** Most to spend on one deal; null in shared copies. */
   perDeal?: number | null;
   footer: string;
+  /** Heading instead of "N deals". */
+  title?: string;
+  /** Label beside the total instead of "est. profit". */
+  totalLabel?: string;
 }
 
 /** The picture holds four deals in a 2 × 2 grid so it stays wide; the menu under it has them all. */
@@ -150,13 +154,13 @@ const CELL_H = 222;
 export function dealsCardSvg(d: DealsCardData): string {
   const body: string[] = [];
   const rows = d.rows.slice(0, DEALS_ON_CARD);
-  const head = `${d.rows.length} deal${d.rows.length === 1 ? "" : "s"}`;
+  const head = d.title ?? `${d.rows.length} deal${d.rows.length === 1 ? "" : "s"}`;
   body.push(heading(L, 80, head, 56));
   if (d.perDeal !== undefined && d.perDeal !== null) {
     body.push(line(L + headingWidth(head, 56) + 30, 78, 30, span("up to ", { fill: CARD.muted }) + moneySpans(d.perDeal, 30, { numberFill: CARD.muted }) + span(" each", { fill: CARD.muted })));
   }
   if (d.total !== null) {
-    body.push(text(R - textWidth(coinText(d.total, true), 60, true) - 24, 80, "est. profit", { size: 28, fill: CARD.muted, anchor: "end" }));
+    body.push(text(R - textWidth(coinText(d.total, true), 60, true) - 24, 80, d.totalLabel ?? "est. profit", { size: 28, fill: CARD.muted, anchor: "end" }));
     body.push(money(R, 82, d.total, { size: 60, bold: true, sign: true, numberFill: CARD.green, anchor: "end" }));
   }
   const top0 = 120;
