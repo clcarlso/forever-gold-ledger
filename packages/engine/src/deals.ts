@@ -62,7 +62,10 @@ export function estimateDaysToSell(qty: number, typicalSupply: number | null, so
   return Math.min(14, Math.max(0.25, qty / perDay));
 }
 
-function vendorDeal(input: DealInput, budget: number): Deal | null {
+/** Vendor flips worth less than this in total (1s) are not worth the walk: most are a few copper. */
+export const MIN_VENDOR_PROFIT = 100;
+
+function vendorDeal(input: DealInput, budget: number, minProfit = MIN_VENDOR_PROFIT): Deal | null {
   const { item, book } = input;
   if (item.vendorSellPrice <= 0) return null;
   const total = buyoutLevels(book).reduce((n, l) => n + l.quantity, 0);
@@ -74,6 +77,8 @@ function vendorDeal(input: DealInput, budget: number): Deal | null {
   const fill = quoteBuy(book, qty, { maxUnitPrice: item.vendorSellPrice - 1 });
   const proceeds = fill.filled * item.vendorSellPrice;
   const profit = proceeds - fill.totalCost;
+  if (profit < minProfit) return null;
+  const unconfirmed = item.vendorPriceUnconfirmed === true;
   return {
     kind: "vendor",
     itemId: item.id,
@@ -89,9 +94,9 @@ function vendorDeal(input: DealInput, budget: number): Deal | null {
     expectedProfit: profit,
     roiBps: roiBps(profit, fill.totalCost),
     expectedDays: 0.25,
-    confidence: "high",
+    confidence: unconfirmed ? "medium" : "high",
     score: (profit / Math.max(1, fill.totalCost)) / 0.25,
-    reasons: [`Listed below the ${formatMoney(item.vendorSellPrice)} vendor price; selling to a vendor needs no auction or fee.`],
+    reasons: [`Listed below the ${formatMoney(item.vendorSellPrice)} vendor price; selling to a vendor needs no auction or fee.`, ...(unconfirmed ? ["The vendor price is from Classic; check it in game."] : [])],
     fills: fill.fills,
     evidence: { samples: 0, typicalPrice: null, low: null, high: null, currentSupply: q.availableQuantity, typicalSupply: null },
   };
@@ -276,12 +281,12 @@ export function findVendorFlips(args: { inputs: DealInput[]; budget: number | nu
   if (!args.freshness.actionable) return { actionable: false, explanation: args.freshness.explanation, deals: [], found: 0 };
   if (args.budget !== null && args.budget <= 0) return { actionable: true, explanation: "No budget available after the cash reserve.", deals: [], found: 0 };
   const all = args.inputs
-    .map((i) => vendorDeal(i, args.budget ?? Number.MAX_SAFE_INTEGER))
-    .filter((d): d is Deal => d !== null && d.expectedProfit >= (args.minProfit ?? 1))
+    .map((i) => vendorDeal(i, args.budget ?? Number.MAX_SAFE_INTEGER, args.minProfit))
+    .filter((d): d is Deal => d !== null)
     .sort((a, b) => b.expectedProfit - a.expectedProfit || a.totalCost - b.totalCost);
   return {
     actionable: true,
-    explanation: all.length ? `${all.length} item(s) listed below the vendor price.` : "Nothing is listed below its vendor price right now.",
+    explanation: all.length ? `${all.length} item(s) listed below the vendor price.` : "Nothing worth 1s or more is listed below its vendor price right now.",
     deals: all.slice(0, args.limit ?? 10),
     found: all.length,
   };

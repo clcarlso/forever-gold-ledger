@@ -84,9 +84,9 @@ function startCharacterSync(): void {
 }
 
 /**
- * Vendor sell prices for Vendor flips. The first run asks about the whole
- * catalog (a few minutes, in the background); after that the hourly run only
- * asks about new items and ones not checked for two weeks.
+ * Vendor sell prices for Vendor flips: downloaded in the background on first
+ * start, then weekly or when the catalog has new items. A failed download is
+ * tried again an hour later.
  */
 let vendorTimer: NodeJS.Timeout | null = null;
 function startVendorPrices(): void {
@@ -98,7 +98,7 @@ function startVendorPrices(): void {
     running = true;
     try {
       const r = await syncVendorPrices(handle.db, source);
-      if (r.checked || r.error) log(r.error ? "warn" : "info", "vendor prices", { ...r });
+      if (r) log("info", "vendor prices", { ...r });
     } catch (err) {
       log("error", "vendor prices failed", { error: String(err) });
     } finally {

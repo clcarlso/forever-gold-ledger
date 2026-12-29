@@ -795,7 +795,7 @@ function flipField(d: Deal) {
       [
         `📈 **${signed(d.expectedProfit)}** (${roi(d.roiBps)}) · ${confidence(d.confidence)}`,
         `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
-        d.kind === "vendor" ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each` : `🏷️ List at **${g(d.targetUnitPrice)}** each · sells in ${sellTime(d.expectedDays)}`,
+        d.kind === "vendor" ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each${d.confidence === "high" ? "" : " (Classic price: check it in game)"}` : `🏷️ List at **${g(d.targetUnitPrice)}** each · sells in ${sellTime(d.expectedDays)}`,
       ].join("\n"),
     ),
   };

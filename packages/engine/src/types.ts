@@ -24,6 +24,8 @@ export interface ItemInfo {
   name: string;
   category: ItemCategory;
   vendorSellPrice: number; // copper per unit a vendor pays; 0 if none
+  /** The vendor price is Classic's, not Forever's own: probably right, but to be checked in game. */
+  vendorPriceUnconfirmed?: boolean;
   vendorBuyPrice: number | null; // copper per unit a vendor sells for, if sold by vendors
 }
 

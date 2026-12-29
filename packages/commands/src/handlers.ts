@@ -84,7 +84,7 @@ export interface CommandEnv {
   defaultCharacter?: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds">>;
   /** Item icons from Blizzard's item media API (needs a Blizzard client). */
   icons?: ItemIconCache;
-  /** Where vendor sell prices are downloaded from (needs a Blizzard client). */
+  /** Where vendor sell prices are downloaded from (unset = off). */
   vendorPrices?: VendorPriceSource;
   /** Downloads icon images for the picture cards (tests pass a stub). Default: global fetch. */
   fetchIcon?: typeof fetch;
@@ -1246,7 +1246,7 @@ async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
   const r = findVendorFlips({ inputs: dealInputs, budget, freshness: ctx.freshness, limit: VENDOR_FLIPS_LISTED });
   const footer = marketFooter(ctx, u.preferences.timezone);
   const priced = dealInputs.some((d) => d.item.vendorSellPrice > 0);
-  const explanation = r.actionable && !priced ? "Vendor prices haven't loaded yet. They download in the background after the bot starts; try again in a few minutes." : r.explanation;
+  const explanation = r.actionable && !priced ? "Vendor prices haven't loaded yet. They download when the bot starts; try again in a minute." : r.explanation;
   const controls: NonNullable<Reply["controls"]> = [];
   if (r.deals.length) {
     controls.push([
@@ -1291,7 +1291,7 @@ async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
     rows: shown.map((x) => ({
       name: x.itemName,
       icon: icons.get(x.itemId) ?? null,
-      tone: "good",
+      tone: x.confidence === "high" ? "good" : "watch",
       speed: "instant",
       buyAt: x.maxUnitPrice,
       listAt: x.targetUnitPrice,
@@ -1299,7 +1299,7 @@ async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
       profit: x.expectedProfit,
       roiBps: x.roiBps,
       quantity: x.buyQuantity,
-      notes: dots(`costs ${gs(x.totalCost)}`, x.roiBps !== null && `${roi(x.roiBps)} return`),
+      notes: dots(`costs ${gs(x.totalCost)}`, x.roiBps !== null && `${roi(x.roiBps)} return`, x.confidence !== "high" && "check vendor price"),
     })),
   });
   const { files, ...image } = await cardImage(DEALS_CARD, svg);
@@ -1312,7 +1312,8 @@ async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
         title: image.image ? "" : "🏪 Vendor flips",
         description: [
           "🏪 Buy on the auction house, sell to any vendor. Prices are up to an hour old, so check in game first.",
-          ...rest.map(({ x, i }) => `${i + 1}. **${x.itemName}**: buy ${x.buyQuantity} at ≤ ${g(x.maxUnitPrice)}, vendor pays ${g(x.targetUnitPrice)}, ${signed(x.expectedProfit)}`),
+          r.deals.some((x) => x.confidence !== "high") && "🟡 The vendor price is from Classic: check the item's sell price before you buy.",
+          ...rest.map(({ x, i }) => `${i + 1}. **${x.itemName}**: buy ${x.buyQuantity} at ≤ ${g(x.maxUnitPrice)}, vendor pays ${g(x.targetUnitPrice)}, ${signed(x.expectedProfit)}${x.confidence !== "high" ? " 🟡" : ""}`),
           r.found > r.deals.length && `…and ${r.found - r.deals.length} smaller ones.`,
           credits && `-# ${credits}`,
         ].filter(Boolean).join("\n"),
@@ -1383,7 +1384,7 @@ async function dealsCard(
     rows: deals.map((x) => ({
       name: x.itemName,
       icon: icons.get(x.itemId) ?? null,
-      tone: x.kind === "vendor" || x.confidence === "high" ? "good" : x.confidence === "medium" ? "watch" : "bad",
+      tone: x.confidence === "high" ? "good" : x.confidence === "medium" ? "watch" : "bad",
       speed: speedWord(x),
       buyAt: x.maxUnitPrice,
       listAt: x.targetUnitPrice,
@@ -1392,7 +1393,7 @@ async function dealsCard(
       roiBps: x.roiBps,
       quantity: d.share ? null : x.buyQuantity,
       notes: dots(
-        x.kind === "vendor" ? "Sure thing" : trustTip(x.confidence).text,
+        x.kind === "vendor" ? (x.confidence === "high" ? "Sure thing" : "check vendor price") : trustTip(x.confidence).text,
         markupTip(x.roiBps)?.text,
         x.roiBps !== null && `${roi(x.roiBps)} return`,
         x.market?.competition === "high" && "crowded",

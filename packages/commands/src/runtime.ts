@@ -5,8 +5,7 @@ import {
   BlizzardAdapter,
   BlizzardProfileClient,
   BlizzardItemMediaClient,
-  BlizzardVendorPrices,
-  type VendorPriceSource,
+  WagoVendorPrices,
   ItemIconCache,
   resolveAuctionsPath,
   FixtureAdapter,
@@ -94,20 +93,6 @@ export function createIcons(env: AppEnv, now: () => Date = () => new Date()): It
   );
 }
 
-/** Vendor sell prices, when there is a Blizzard client and BLIZZARD_ITEM_NAMESPACE isn't "none". */
-export function createVendorPrices(env: AppEnv, now: () => Date = () => new Date()): VendorPriceSource | undefined {
-  if (!env.BLIZZARD_CLIENT_ID || !env.BLIZZARD_CLIENT_SECRET || env.BLIZZARD_ITEM_NAMESPACE === "none") return undefined;
-  return new BlizzardVendorPrices({
-    clientId: env.BLIZZARD_CLIENT_ID,
-    clientSecret: env.BLIZZARD_CLIENT_SECRET,
-    apiHost: env.BLIZZARD_API_HOST,
-    oauthUrl: env.BLIZZARD_OAUTH_URL,
-    namespace: env.BLIZZARD_ITEM_NAMESPACE,
-    locale: env.BLIZZARD_LOCALE,
-    now,
-  });
-}
-
 export interface Runtime {
   env: AppEnv;
   handle: DbHandle;
@@ -177,7 +162,7 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
           })
         : undefined,
     icons: createIcons(env, now),
-    vendorPrices: fixtureMode ? undefined : createVendorPrices(env, now),
+    vendorPrices: fixtureMode || env.VENDOR_PRICES === "none" ? undefined : new WagoVendorPrices(),
   };
   return { env, handle, commandEnv };
 }

@@ -1,156 +1,143 @@
-import { asc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { inArray, isNull, lt, or } from "drizzle-orm";
 import { items, type Db } from "@fgl/db";
-import { ProviderError } from "./types";
 
 /**
- * What a vendor pays per unit, for /deals and Vendor flips. The auction data
- * and the Umbral Market catalog don't carry it, so it is read item by item
- * from Blizzard's item API and kept in the items table.
+ * What a vendor pays per unit, for /deals and Vendor flips. No auction source
+ * carries it, so it comes from the game's own item table (ItemSparse), which
+ * Wago Tools publishes as a CSV per game version; its robots.txt and llms.txt
+ * allow these CSV downloads (https://wago.tools/llms.txt).
+ *
+ * Forever's table (product "wowf") lacks about 40% of the items on the auction
+ * house, as does Blizzard's item API: old greens and blues. Those come from
+ * Classic Era's table when the name matches too. Checked 2026-12-29: 99% of
+ * the items in both tables have the same price, but a stand-in can be wrong,
+ * so it is stored as "classic" and shown as "check in game".
  */
+export const WAGO_FOREVER_CSV = "https://wago.tools/db2/ItemSparse/csv?product=wowf";
+export const WAGO_CLASSIC_CSV = "https://wago.tools/db2/ItemSparse/csv?product=wow_classic_era";
+
+export type VendorSellSource = "forever" | "classic";
+
+export interface VendorPriceRow {
+  name: string;
+  /** Copper per unit; 0 = vendors don't buy it. */
+  sell: number;
+}
+
+/** Records of a CSV text (quoted fields may hold commas, quotes and line breaks). */
+export function* csvRecords(text: string): Generator<string[]> {
+  let row: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let field = "";
+    if (text[i] === '"') {
+      i++;
+      for (;;) {
+        const q = text.indexOf('"', i);
+        if (q < 0) throw new Error("CSV ends inside a quoted field");
+        field += text.slice(i, q);
+        i = q + 1;
+        if (text[i] !== '"') break;
+        field += '"';
+        i++;
+      }
+    } else {
+      const start = i;
+      while (i < text.length && text[i] !== "," && text[i] !== "\n" && text[i] !== "\r") i++;
+      field = text.slice(start, i);
+    }
+    row.push(field);
+    if (text[i] === ",") {
+      i++;
+      if (i < text.length) continue;
+      row.push("");
+    }
+    if (text[i] === "\r") i++;
+    if (text[i] === "\n") i++;
+    yield row;
+    row = [];
+  }
+}
+
+/** ItemSparse CSV to name and vendor price by item id. */
+export function parseItemSparse(text: string): Map<number, VendorPriceRow> {
+  const out = new Map<number, VendorPriceRow>();
+  let cols: { id: number; name: number; sell: number } | null = null;
+  for (const r of csvRecords(text)) {
+    if (!cols) {
+      cols = { id: r.indexOf("ID"), name: r.indexOf("Display_lang"), sell: r.indexOf("SellPrice") };
+      if (Object.values(cols).some((c) => c < 0)) throw new Error("The item table has no ID, Display_lang or SellPrice column");
+      continue;
+    }
+    const id = Number(r[cols.id]);
+    const sell = Number(r[cols.sell]);
+    if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(sell) && sell >= 0) out.set(id, { name: r[cols.name] ?? "", sell });
+  }
+  return out;
+}
+
+export interface VendorPriceTables {
+  forever: Map<number, VendorPriceRow>;
+  classic: Map<number, VendorPriceRow>;
+}
+
 export interface VendorPriceSource {
-  readonly id: string;
-  /** Copper per unit a vendor pays (0 = vendors don't buy it), or null when the source doesn't know the item. */
-  vendorSellPrice(itemId: number): Promise<number | null>;
+  load(): Promise<VendorPriceTables>;
 }
 
-export interface BlizzardVendorPriceConfig {
-  clientId: string;
-  clientSecret: string;
-  apiHost: string;
-  oauthUrl: string;
-  /** WoW: Forever's own item data. Classic prices are never used: they may differ, and a wrong one loses gold. */
-  namespace: string;
-  locale: string;
-  fetch?: typeof fetch;
-  now?: () => Date;
-}
+/** Two downloads, about 14 MB together. */
+export class WagoVendorPrices implements VendorPriceSource {
+  constructor(private readonly fetchImpl: typeof fetch = fetch) {}
 
-export const DEFAULT_ITEM_NAMESPACE = "static-forever-us";
-
-const copperOf = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
-
-/**
- * `sell_price`, and the one in the tooltip preview when there is one. They have
- * been seen to disagree on retail, so the lower wins: a flip is never promised
- * on the higher number.
- */
-export function parseVendorSellPrice(body: unknown): number | null {
-  if (!body || typeof body !== "object") return null;
-  const b = body as { sell_price?: unknown; preview_item?: { sell_price?: { value?: unknown } | null } | null };
-  const prices = [copperOf(b.sell_price), copperOf(b.preview_item?.sell_price?.value)].filter((p): p is number => p !== null);
-  return prices.length ? Math.min(...prices) : null;
-}
-
-/** /data/wow/item/{id} with the app's own token (client credentials). */
-export class BlizzardVendorPrices implements VendorPriceSource {
-  readonly id = "blizzard";
-  private token: Promise<{ value: string; expiresAt: number }> | null = null;
-  private readonly fetchImpl: typeof fetch;
-  private readonly now: () => Date;
-
-  constructor(private readonly cfg: BlizzardVendorPriceConfig) {
-    this.fetchImpl = cfg.fetch ?? fetch;
-    this.now = cfg.now ?? (() => new Date());
+  private async table(url: string): Promise<Map<number, VendorPriceRow>> {
+    const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(120_000) });
+    if (!res.ok) throw new Error(`Wago Tools returned ${res.status}`);
+    return parseItemSparse(await res.text());
   }
 
-  private async accessToken(): Promise<string> {
-    const current = await this.token?.catch(() => null);
-    if (current && current.expiresAt > this.now().getTime() + 60_000) return current.value;
-    this.token = this.requestToken();
-    return (await this.token).value;
+  async load(): Promise<VendorPriceTables> {
+    const forever = await this.table(WAGO_FOREVER_CSV);
+    // An empty table is a broken answer, not a game where vendors buy nothing.
+    if (!forever.size) throw new Error("Wago Tools returned an empty item table");
+    return { forever, classic: await this.table(WAGO_CLASSIC_CSV) };
   }
-
-  private async requestToken(): Promise<{ value: string; expiresAt: number }> {
-    const res = await this.fetchImpl(this.cfg.oauthUrl, {
-      method: "POST",
-      headers: {
-        authorization: `Basic ${Buffer.from(`${this.cfg.clientId}:${this.cfg.clientSecret}`).toString("base64")}`,
-        "content-type": "application/x-www-form-urlencoded",
-      },
-      body: "grant_type=client_credentials",
-    });
-    if (!res.ok) throw new ProviderError(`Battle.net token request failed (${res.status})`, "blizzard", res.status >= 500);
-    const body = (await res.json()) as { access_token?: unknown; expires_in?: unknown };
-    if (typeof body.access_token !== "string") throw new ProviderError("Battle.net token response had no token", "blizzard", false);
-    return { value: body.access_token, expiresAt: this.now().getTime() + (typeof body.expires_in === "number" ? body.expires_in : 3600) * 1000 };
-  }
-
-  async vendorSellPrice(itemId: number): Promise<number | null> {
-    const token = await this.accessToken();
-    const url = new URL(`/data/wow/item/${itemId}`, this.cfg.apiHost);
-    url.searchParams.set("namespace", this.cfg.namespace);
-    url.searchParams.set("locale", this.cfg.locale);
-    const res = await this.fetchImpl(url.toString(), { headers: { authorization: `Bearer ${token}` } });
-    // Blizzard's Forever item data has gaps: some auction items answer 404.
-    if (res.status === 404) return null;
-    if (!res.ok) throw new ProviderError(`Battle.net returned ${res.status}`, "blizzard", res.status === 429 || res.status >= 500);
-    return parseVendorSellPrice(await res.json());
-  }
-}
-
-export interface VendorPriceSyncOptions {
-  now?: () => Date;
-  /** Requests at a time. Default 5 (Blizzard allows 100 a second, 36,000 an hour). */
-  concurrency?: number;
-  /** Most items asked about in one run. */
-  limit?: number;
-  /** Ask again after this many days. */
-  refreshDays?: number;
 }
 
 export interface VendorPriceSyncResult {
-  checked: number;
-  /** Items the source knows. */
-  known: number;
-  /** Still to check (when limited or stopped by an error). */
-  remaining: number;
-  error?: string;
+  forever: number;
+  classic: number;
+  /** Items in neither table: never shown as a vendor flip. */
+  unknown: number;
 }
 
-const BATCH = 100;
-
 /**
- * Ask the source about every item not checked lately and store the answers in
- * batches, so a restart carries on where it stopped. Stops at the first batch
- * with an error (rate limit, outage); the unanswered items are asked next run.
+ * Refresh every item's vendor price when any item was not checked in the last
+ * week (or never: new items, first start). Returns null when nothing was due.
  */
-export async function syncVendorPrices(db: Db, source: VendorPriceSource, opts: VendorPriceSyncOptions = {}): Promise<VendorPriceSyncResult> {
-  const now = opts.now ?? (() => new Date());
-  const cutoff = new Date(now().getTime() - (opts.refreshDays ?? 14) * 86_400_000);
-  const due = await db
-    .select({ id: items.id })
-    .from(items)
-    .where(or(isNull(items.vendorCheckedAt), lt(items.vendorCheckedAt, cutoff)))
-    .orderBy(sql`${items.vendorCheckedAt} asc nulls first`, asc(items.id));
-  const ids = due.map((r) => r.id).slice(0, opts.limit ?? due.length);
-  const result: VendorPriceSyncResult = { checked: 0, known: 0, remaining: due.length };
-  for (let i = 0; i < ids.length && !result.error; i += BATCH) {
-    const queue = ids.slice(i, i + BATCH);
-    const answers: { id: number; price: number | null }[] = [];
-    await Promise.all(
-      Array.from({ length: opts.concurrency ?? 5 }, async () => {
-        for (let id = queue.shift(); id !== undefined && !result.error; id = queue.shift()) {
-          try {
-            answers.push({ id, price: await source.vendorSellPrice(id) });
-          } catch (err) {
-            result.error = err instanceof Error ? err.message : String(err);
-          }
-        }
-      }),
-    );
-    const checkedAt = now();
-    await db.transaction(async (tx) => {
-      for (const a of answers) {
-        // An item the source has dropped keeps its last known price.
-        await tx
-          .update(items)
-          .set(a.price === null ? { vendorCheckedAt: checkedAt } : { vendorSellCopper: a.price, vendorSellSource: source.id, vendorCheckedAt: checkedAt })
-          .where(eq(items.id, a.id));
-      }
-    });
-    result.checked += answers.length;
-    result.known += answers.filter((a) => a.price !== null).length;
-    result.remaining -= answers.length;
+export async function syncVendorPrices(db: Db, source: VendorPriceSource, now: Date = new Date(), refreshDays = 7): Promise<VendorPriceSyncResult | null> {
+  const cutoff = new Date(now.getTime() - refreshDays * 86_400_000);
+  const due = await db.select({ id: items.id }).from(items).where(or(isNull(items.vendorCheckedAt), lt(items.vendorCheckedAt, cutoff))).limit(1);
+  if (!due.length) return null;
+  const { forever, classic } = await source.load();
+  const all = await db.select({ id: items.id, name: items.name }).from(items);
+  // Items with the same price and source are written together.
+  const groups = new Map<string, { sell: number; source: VendorSellSource | null; ids: number[] }>();
+  const result: VendorPriceSyncResult = { forever: 0, classic: 0, unknown: 0 };
+  for (const { id, name } of all) {
+    const own = forever.get(id);
+    const old = classic.get(id);
+    const from: VendorSellSource | null = own ? "forever" : old && old.name === name ? "classic" : null;
+    const sell = from === "forever" ? own!.sell : from === "classic" ? old!.sell : 0;
+    result[from ?? "unknown"]++;
+    const key = `${from}:${sell}`;
+    const g = groups.get(key);
+    if (g) g.ids.push(id);
+    else groups.set(key, { sell, source: from, ids: [id] });
   }
+  await db.transaction(async (tx) => {
+    for (const g of groups.values())
+      for (let i = 0; i < g.ids.length; i += 500)
+        await tx.update(items).set({ vendorSellCopper: g.sell, vendorSellSource: g.source, vendorCheckedAt: now }).where(inArray(items.id, g.ids.slice(i, i + 500)));
+  });
   return result;
 }

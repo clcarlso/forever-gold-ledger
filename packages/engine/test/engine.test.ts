@@ -90,6 +90,10 @@ describe("deals", () => {
     const small = findVendorFlips({ inputs, budget: 4_000, freshness: fresh });
     expect(small.deals[0]).toMatchObject({ itemName: "Sword", buyQuantity: 1, totalCost: 4_000 });
     expect(findVendorFlips({ inputs, budget: null, freshness: fresh, minProfit: 500 }).deals).toHaveLength(1);
+    const pennies: DealInput = { item: item(5, "Belt", { vendorSellPrice: 9_716 }), book: [{ unitPrice: 9_711, quantity: 1 }], history: [] };
+    expect(findVendorFlips({ inputs: [pennies], budget: null, freshness: fresh }).deals).toHaveLength(0);
+    const classic = { ...inputs[2]!, item: { ...inputs[2]!.item, vendorPriceUnconfirmed: true } };
+    expect(findVendorFlips({ inputs: [classic], budget: null, freshness: fresh }).deals[0]!.confidence).toBe("medium");
     expect(findVendorFlips({ inputs, budget: null, freshness: stale })).toMatchObject({ actionable: false, deals: [] });
   });
 
