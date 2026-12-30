@@ -107,8 +107,8 @@ function chunks<T>(xs: T[], n: number): T[][] {
 
 /**
  * Write the catalog in batches. Names, categories and stack sizes are
- * replaced; vendor prices are cleared (they came from the sample data and
- * Umbral Market does not publish them). Recipes from the sample data stay
+ * replaced; vendor prices from the sample data are cleared, real ones
+ * (vendor-prices.ts) are kept. Recipes from the sample data stay
  * until purged (`pnpm db:purge-fixture`).
  */
 export async function writeCatalog(db: Db, catalogItems: CatalogItem[], catalogRecipes: CatalogRecipe[]): Promise<{ placeholders: number }> {
@@ -132,7 +132,8 @@ export async function writeCatalog(db: Db, catalogItems: CatalogItem[], catalogR
             itemSubclass: sql`case when excluded.item_class is null then ${items.itemSubclass} else excluded.item_subclass end`,
             stackSize: sql`excluded.stack_size`,
             isCommodity: sql`excluded.is_commodity`,
-            vendorSellCopper: sql`0`,
+            // Sample-data prices are cleared; real ones (vendor-prices.ts) stay.
+            vendorSellCopper: sql`case when ${items.vendorSellSource} is null then 0 else ${items.vendorSellCopper} end`,
             vendorBuyCopper: sql`null`,
           },
         });

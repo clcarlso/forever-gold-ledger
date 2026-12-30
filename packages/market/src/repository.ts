@@ -27,6 +27,7 @@ export function toItemInfo(row: ItemRow): ItemInfo {
     name: row.name,
     category: row.category as ItemInfo["category"],
     vendorSellPrice: row.vendorSellCopper,
+    ...(row.vendorSellSource === "classic" ? { vendorPriceUnconfirmed: true } : {}),
     vendorBuyPrice: row.vendorBuyCopper,
   };
 }

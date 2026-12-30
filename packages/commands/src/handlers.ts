@@ -10,6 +10,7 @@ import {
   type EconomyReport,
   findCraftOpportunities,
   findDeals,
+  findVendorFlips,
   planCaps,
   liquidity,
   planInvestment,
@@ -35,7 +36,7 @@ import {
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy } from "@fgl/market";
+import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy, type VendorPriceSource } from "@fgl/market";
 import { findCommand } from "./spec";
 import { browse, marketBoard, withCategory } from "./browse";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
@@ -83,6 +84,8 @@ export interface CommandEnv {
   defaultCharacter?: Partial<Pick<CharacterRow, "name" | "level" | "className" | "professions" | "knownRecipeIds">>;
   /** Item icons from Blizzard's item media API (needs a Blizzard client). */
   icons?: ItemIconCache;
+  /** Where vendor sell prices are downloaded from (unset = off). */
+  vendorPrices?: VendorPriceSource;
   /** Downloads icon images for the picture cards (tests pass a stub). Default: global fetch. */
   fetchIcon?: typeof fetch;
 }
@@ -1228,6 +1231,102 @@ async function deals(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   return withIcon(env, withDashboard(env, { ephemeral: true, embeds: [embed], controls }), result.deals[0]?.itemId);
 }
 
+/** Spending limit for vendor flips: all investable gold (no resale risk), or none when the player tracks no gold. */
+export function vendorBudget(cash: number, settings: UserCtx["settings"]): number | null {
+  return cash > 0 ? planCaps(cash, settings).budget : null;
+}
+
+const VENDOR_FLIPS_LISTED = 12;
+
+/** Only what is listed for less than a vendor pays, most total profit first. */
+async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
+  const ctx = await u.market.context(env.now());
+  const { dealInputs, cash, lookup } = await engineInputs(env, u, ctx);
+  const budget = vendorBudget(cash, u.settings);
+  const r = findVendorFlips({ inputs: dealInputs, budget, freshness: ctx.freshness, limit: VENDOR_FLIPS_LISTED });
+  const footer = marketFooter(ctx, u.preferences.timezone);
+  const priced = dealInputs.some((d) => d.item.vendorSellPrice > 0);
+  const explanation = r.actionable && !priced ? "Vendor prices haven't loaded yet. They download when the bot starts; try again in a minute." : r.explanation;
+  const controls: NonNullable<Reply["controls"]> = [];
+  if (r.deals.length) {
+    controls.push([
+      {
+        kind: "select",
+        id: cid("db"),
+        placeholder: "🛒 Bought one? Record it…",
+        options: r.deals.map((x, i) => ({
+          label: clip(`${i + 1}. ${x.itemName}`, 100),
+          value: `${x.itemId}:${x.buyQuantity}:${x.averageUnitCost}`,
+          description: clip(`${x.buyQuantity} at ≤ ${g(x.maxUnitPrice)} · ${signed(x.expectedProfit)}`, 100),
+        })),
+      },
+    ]);
+    controls.push([{ kind: "select", id: cid("io"), placeholder: "📈 Open an item's listings…", options: r.deals.map((x, i) => ({ label: clip(`${i + 1}. ${x.itemName}`, 100), value: String(x.itemId) })) }]);
+  }
+  controls.push([
+    { kind: "button", id: cid("vf"), label: "Refresh", emoji: "🔄", style: "secondary" },
+    { kind: "button", id: cid("m", "alerts", "view"), label: "Alerts", emoji: "🔔", style: "secondary" },
+  ]);
+  if (!r.deals.length) {
+    const ok = r.actionable && priced;
+    const { files, ...image } = await cardImage(DEALS_CARD, messageCard("No vendor flips right now", explanation, ok ? "neutral" : "watch", footer, WIDE_W));
+    return withDashboard(env, {
+      ephemeral: true,
+      embeds: [{ title: image.image ? "" : "🏪 Vendor flips", description: `${ok ? "🔵" : "🟡"} ${explanation}`, color: ok ? COLORS.info : COLORS.warn, ...image }],
+      ...(files ? { files } : {}),
+      controls,
+    });
+  }
+  const shown = r.deals.slice(0, DEALS_ON_CARD);
+  const cost = shown.reduce((n, x) => n + x.totalCost, 0);
+  // Each item is sized on its own; a total only makes sense when the gold covers all of them.
+  const total = budget === null || cost <= budget ? shown.reduce((n, x) => n + x.expectedProfit, 0) : null;
+  const icons = await iconImages(env.icons, shown.map((x) => x.itemId), CARD_ICON_WAIT_MS, env.fetchIcon);
+  const svg = dealsCardSvg({
+    title: "Vendor flips",
+    totalLabel: "profit",
+    total,
+    perDeal: budget,
+    footer,
+    rows: shown.map((x) => ({
+      name: x.itemName,
+      icon: icons.get(x.itemId) ?? null,
+      tone: x.confidence === "high" ? "good" : "watch",
+      speed: "instant",
+      buyAt: x.maxUnitPrice,
+      listAt: x.targetUnitPrice,
+      vendor: true,
+      profit: x.expectedProfit,
+      roiBps: x.roiBps,
+      quantity: x.buyQuantity,
+      notes: dots(`costs ${gs(x.totalCost)}`, x.roiBps !== null && `${roi(x.roiBps)} return`, x.confidence !== "high" && "check vendor price"),
+    })),
+  });
+  const { files, ...image } = await cardImage(DEALS_CARD, svg);
+  const rest = r.deals.map((x, i) => ({ x, i })).slice(image.image ? DEALS_ON_CARD : 0);
+  const credits = creditsField(referenceCredits(lookup.referenceSources))?.value;
+  return withDashboard(env, {
+    ephemeral: true,
+    embeds: [
+      {
+        title: image.image ? "" : "🏪 Vendor flips",
+        description: [
+          "🏪 Buy on the auction house, sell to any vendor. Prices are up to an hour old, so check in game first.",
+          r.deals.some((x) => x.confidence !== "high") && "🟡 The vendor price is from Classic: check the item's sell price before you buy.",
+          ...rest.map(({ x, i }) => `${i + 1}. **${x.itemName}**: buy ${x.buyQuantity} at ≤ ${g(x.maxUnitPrice)}, vendor pays ${g(x.targetUnitPrice)}, ${signed(x.expectedProfit)}${x.confidence !== "high" ? " 🟡" : ""}`),
+          r.found > r.deals.length && `…and ${r.found - r.deals.length} smaller ones.`,
+          credits && `-# ${credits}`,
+        ].filter(Boolean).join("\n"),
+        color: COLORS.ok,
+        ...image,
+        ...(image.image ? {} : { footer }),
+      },
+    ],
+    ...(files ? { files } : {}),
+    controls,
+  });
+}
+
 /** Short speed word under a deal's profit on the card. */
 function speedWord(d: { kind: "flip" | "vendor"; expectedDays: number }): string {
   if (d.kind === "vendor") return "instant";
@@ -1285,7 +1384,7 @@ async function dealsCard(
     rows: deals.map((x) => ({
       name: x.itemName,
       icon: icons.get(x.itemId) ?? null,
-      tone: x.kind === "vendor" || x.confidence === "high" ? "good" : x.confidence === "medium" ? "watch" : "bad",
+      tone: x.confidence === "high" ? "good" : x.confidence === "medium" ? "watch" : "bad",
       speed: speedWord(x),
       buyAt: x.maxUnitPrice,
       listAt: x.targetUnitPrice,
@@ -1294,7 +1393,7 @@ async function dealsCard(
       roiBps: x.roiBps,
       quantity: d.share ? null : x.buyQuantity,
       notes: dots(
-        x.kind === "vendor" ? "Sure thing" : trustTip(x.confidence).text,
+        x.kind === "vendor" ? (x.confidence === "high" ? "Sure thing" : "check vendor price") : trustTip(x.confidence).text,
         markupTip(x.roiBps)?.text,
         x.roiBps !== null && `${roi(x.roiBps)} return`,
         x.market?.competition === "high" && "crowded",
@@ -1933,7 +2032,7 @@ function menu(): Reply {
     embeds: [
       {
         title: "🧰 More",
-        description: "💰 **Deals** to flip now · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 📒 **Portfolio** and 📈 **Profit** for what you hold and made · 📊 **Market** and 🏦 **Economy** for the big picture.",
+        description: "💰 **Deals** to flip now · 🏪 **Vendor flips** to buy and sell to a vendor · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 📒 **Portfolio** and 📈 **Profit** for what you hold and made · 📊 **Market** and 🏦 **Economy** for the big picture.",
         color: COLORS.info,
       },
     ],
@@ -1941,6 +2040,7 @@ function menu(): Reply {
       [
         { kind: "button", id: cid("hm"), label: "Browse", emoji: "🗂️", style: "primary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "success" },
+        { kind: "button", id: cid("m", "deals", "vendor"), label: "Vendor flips", emoji: "🏪", style: "success" },
         { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
         { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
       ],
@@ -2369,7 +2469,7 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
       case "economy":
         return await economy(env, u);
       case "deals":
-        return await deals(env, inv, u);
+        return inv.subcommand === "vendor" ? await vendorFlips(env, u) : await deals(env, inv, u);
       case "backtest":
         return await backtest(env, inv, u);
       case "craft":

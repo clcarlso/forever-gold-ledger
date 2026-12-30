@@ -36,6 +36,7 @@ export function panelControls(panelId: number): Control[][] {
     // First: the market board, where browsing starts (every category, then tap an item).
     [b(cid("m", "menu"), "🗂️", "Browse", "primary"), b(cid("m", "deals"), "💰", "Deals", "success"), b(cid("m", "portfolio"), "📦", "Portfolio"), b(cid("m", "craft", "opportunities"), "⚒️", "Crafts"), b(cid("m", "alerts", "view"), "🔔", "Alerts")],
     [b(cid("pS"), "🔍", "Search"), b(cid("m", "profit"), "📈", "Profit"), b(cid("m", "invest"), "🧭", "Plan"), b(cid("m", "settings", "view"), "⚙️", "Settings"), b(cid("pR", panelId), "🔄", "Refresh")],
+    [b(cid("m", "deals", "vendor"), "🏪", "Vendor flips", "success")],
   ];
 }
 

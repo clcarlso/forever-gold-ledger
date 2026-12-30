@@ -14,3 +14,4 @@ export * from "./character";
 export * from "./item-media";
 export * from "./groups";
 export * from "./browse";
+export * from "./vendor-prices";

@@ -98,7 +98,7 @@ export function tip(t: Tip | null): string {
 
 /** Plain-language tips for a deal or craft, in place of percentages and confidence labels. */
 export function dealTips(d: { kind?: "flip" | "vendor"; expectedDays?: number; confidence: Confidence }): string {
-  if (d.kind === "vendor") return dots("⚡ Instant sale", "✅ Sure thing");
+  if (d.kind === "vendor") return dots("⚡ Instant sale", d.confidence === "high" ? "✅ Sure thing" : "🔎 Check the vendor price in game");
   return dots(d.expectedDays !== undefined && tip(speedTip(d.expectedDays)), tip(trustTip(d.confidence)));
 }
 

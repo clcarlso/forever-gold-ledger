@@ -5,6 +5,7 @@ import {
   BlizzardAdapter,
   BlizzardProfileClient,
   BlizzardItemMediaClient,
+  WagoVendorPrices,
   ItemIconCache,
   resolveAuctionsPath,
   FixtureAdapter,
@@ -161,6 +162,7 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
           })
         : undefined,
     icons: createIcons(env, now),
+    vendorPrices: fixtureMode || env.VENDOR_PRICES === "none" ? undefined : new WagoVendorPrices(),
   };
   return { env, handle, commandEnv };
 }

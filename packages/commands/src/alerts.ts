@@ -11,7 +11,7 @@
  */
 import { MoneyError, parseMoney, toLocal } from "@fgl/core";
 import { alertEvents, alertRules, items, users } from "@fgl/db";
-import { ahCut, buyoutLevels, findDeals, planCaps, type Deal } from "@fgl/engine";
+import { ahCut, buyoutLevels, findDeals, findVendorFlips, planCaps, type Deal } from "@fgl/engine";
 import { LedgerError } from "@fgl/ledger";
 import type { MarketContext, MarketService } from "@fgl/market";
 import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
@@ -23,6 +23,7 @@ import {
   UserError,
   userCtx,
   userMarket,
+  vendorBudget,
   type CommandEnv,
   type ComponentInvocation,
   type ComponentResult,
@@ -34,6 +35,8 @@ import { COLORS, clip, confidence, errorReply, g, gs, marketFooter, roi, sellTim
 
 export const SIGNAL_BELOW = "price_below";
 export const SIGNAL_FLIP = "flip";
+/** Something is listed for less than a vendor pays. */
+export const SIGNAL_VENDOR = "vendor_flip";
 /** Stop-loss: something you hold is now selling well below what you paid. */
 export const SIGNAL_STOP_LOSS = "stop_loss";
 /** Default stop-loss drop: 15% below your average cost. */
@@ -61,6 +64,7 @@ type EventRow = typeof alertEvents.$inferSelect;
 const AL = "fgl:al";
 export const ALERT_IDS = {
   toggleFlips: `${AL}:flips`,
+  toggleVendor: `${AL}:vendor`,
   toggleDigest: `${AL}:digest`,
   toggleStopLoss: `${AL}:stoploss`,
   test: `${AL}:test`,
@@ -187,6 +191,13 @@ export async function alertsCommand(env: CommandEnv, inv: Invocation, u: UserCtx
       const rule = await setFlipAlerts(env, u.userId, enabled, minProfit);
       return alertsPanel(env, u, enabled ? `💰 Flip alerts **on**: I'll DM you flips worth **${gs(minProfitOf(rule))}** or more.` : "💰 Flip alerts **off**.");
     }
+    case "vendor": {
+      const on = inv.options.on;
+      const enabled = on === undefined ? true : on === true || on === "true";
+      const minText = opt(inv, "min_profit");
+      const rule = await setFlipAlerts(env, u.userId, enabled, minText !== undefined ? parseMoney(minText) : undefined, SIGNAL_VENDOR);
+      return alertsPanel(env, u, enabled ? `🏪 Vendor flip alerts **on**: I'll DM you items a vendor buys for **${gs(minProfitOf(rule))}** or more profit.` : "🏪 Vendor flip alerts **off**.");
+    }
     case "digest": {
       const on = inv.options.on;
       const enabled = on === undefined ? true : on === true || on === "true";
@@ -232,15 +243,15 @@ export async function alertsCommand(env: CommandEnv, inv: Invocation, u: UserCtx
   }
 }
 
-async function setFlipAlerts(env: CommandEnv, userId: number, enabled: boolean, minProfit?: number): Promise<RuleRow> {
+async function setFlipAlerts(env: CommandEnv, userId: number, enabled: boolean, minProfit?: number, signal: typeof SIGNAL_FLIP | typeof SIGNAL_VENDOR = SIGNAL_FLIP): Promise<RuleRow> {
   if (minProfit !== undefined && minProfit <= 0) throw new UserError("The minimum profit must be more than 0.");
-  const [existing] = await env.db.select().from(alertRules).where(and(eq(alertRules.userId, userId), eq(alertRules.signal, SIGNAL_FLIP)));
+  const [existing] = await env.db.select().from(alertRules).where(and(eq(alertRules.userId, userId), eq(alertRules.signal, signal)));
   const params = { minProfitCopper: minProfit ?? minProfitOf(existing) };
   if (existing) {
     const [row] = await env.db.update(alertRules).set({ enabled, params, snoozedUntil: enabled ? null : existing.snoozedUntil }).where(eq(alertRules.id, existing.id)).returning();
     return row!;
   }
-  const [row] = await env.db.insert(alertRules).values({ userId, signal: SIGNAL_FLIP, params, enabled, cooldownMinutes: FLIP_REPEAT_MINUTES }).returning();
+  const [row] = await env.db.insert(alertRules).values({ userId, signal, params, enabled, cooldownMinutes: FLIP_REPEAT_MINUTES }).returning();
   return row!;
 }
 
@@ -263,6 +274,7 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
   const rules = await userRules(env, u.userId);
   const watches = rules.filter((r) => r.signal === SIGNAL_BELOW);
   const flip = rules.find((r) => r.signal === SIGNAL_FLIP);
+  const vendor = rules.find((r) => r.signal === SIGNAL_VENDOR);
   const digest = rules.find((r) => r.signal === SIGNAL_DIGEST);
   const stop = rules.find((r) => r.signal === SIGNAL_STOP_LOSS);
   const names = await itemNames(env, watches.map((w) => w.itemId!).filter(Boolean));
@@ -287,6 +299,11 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
     ? flip.snoozedUntil && flip.snoozedUntil > now
       ? `💤 Snoozed until ${toLocalShort(flip.snoozedUntil, u.preferences.timezone)}`
       : `🟢 On · profit ≥ **${gs(minProfitOf(flip))}** · medium or high confidence`
+    : "⚪ Off";
+  const vendorLine = vendor?.enabled
+    ? vendor.snoozedUntil && vendor.snoozedUntil > now
+      ? `💤 Snoozed until ${toLocalShort(vendor.snoozedUntil, u.preferences.timezone)}`
+      : `🟢 On · profit ≥ **${gs(minProfitOf(vendor))}** per item`
     : "⚪ Off";
   const stopLine = stop?.enabled
     ? stop.snoozedUntil && stop.snoozedUntil > now
@@ -318,6 +335,7 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
     fields: [
       { name: `👀 Watchlist (${watches.length})`, value: lines.length ? clip(lines.join("\n")) : "Nothing yet. Add one with `/watch add`." },
       { name: "💰 Flip alerts", value: flipLine },
+      { name: "🏪 Vendor flips (listed below the vendor price)", value: vendorLine },
       { name: "🔻 Stop-loss (what you hold)", value: stopLine },
       { name: "☀️ Morning digest", value: digest?.enabled ? `🟢 Daily at ${hourLabel(digestParams(digest).hour)}` : "⚪ Off", inline: true },
       { name: "🌙 Quiet hours", value: quiet, inline: true },
@@ -336,8 +354,11 @@ async function alertsPanel(env: CommandEnv, u: UserCtx, notice?: string): Promis
     ]);
   controls.push([
     { kind: "button", id: ALERT_IDS.toggleFlips, label: flip?.enabled ? "Flip alerts off" : "Flip alerts on", emoji: "💰", style: flip?.enabled ? "secondary" : "success" },
+    { kind: "button", id: ALERT_IDS.toggleVendor, label: vendor?.enabled ? "Vendor flips off" : "Vendor flips on", emoji: "🏪", style: vendor?.enabled ? "secondary" : "success" },
     { kind: "button", id: ALERT_IDS.toggleStopLoss, label: stop?.enabled ? "Stop-loss off" : "Stop-loss on", emoji: "🔻", style: stop?.enabled ? "secondary" : "success" },
     { kind: "button", id: ALERT_IDS.toggleDigest, label: digest?.enabled ? "Digest off" : "Digest on", emoji: "☀️", style: digest?.enabled ? "secondary" : "success" },
+  ]);
+  controls.push([
     { kind: "button", id: ALERT_IDS.test, label: "Test DM", emoji: "📨", style: "secondary" },
     { kind: "button", id: ALERT_IDS.refresh, label: "Refresh", emoji: "🔄", style: "secondary" },
   ]);
@@ -365,18 +386,20 @@ export async function handleAlertComponent(env: CommandEnv, c: ComponentInvocati
       const user = await env.ledger.getUserByDiscordId(c.caller.discordUserId);
       const [rule] = user ? await env.db.select().from(alertRules).where(and(eq(alertRules.id, Number(arg)), eq(alertRules.userId, user.id))) : [];
       if (!rule) return { update: dmNote("This alert was already removed.") };
-      const name = rule.itemId ? ((await itemNames(env, [rule.itemId])).get(rule.itemId) ?? `item ${rule.itemId}`) : rule.signal === SIGNAL_DIGEST ? "the morning digest" : rule.signal === SIGNAL_STOP_LOSS ? "stop-loss" : "flips";
+      const name = rule.itemId ? ((await itemNames(env, [rule.itemId])).get(rule.itemId) ?? `item ${rule.itemId}`) : rule.signal === SIGNAL_DIGEST ? "the morning digest" : rule.signal === SIGNAL_STOP_LOSS ? "stop-loss" : rule.signal === SIGNAL_VENDOR ? "vendor flips" : "flips";
       if (action === "snooze") {
         const until = new Date(env.now().getTime() + 24 * 60 * 60_000);
         await env.db.update(alertRules).set({ snoozedUntil: until }).where(eq(alertRules.id, rule.id));
         return { update: dmNote(`💤 Snoozed alerts for **${name}** for 24 hours. /alerts shows them all.`) };
       }
-      if (rule.signal === SIGNAL_FLIP || rule.signal === SIGNAL_STOP_LOSS || rule.signal === SIGNAL_DIGEST) await env.db.update(alertRules).set({ enabled: false }).where(eq(alertRules.id, rule.id));
+      if (rule.signal === SIGNAL_FLIP || rule.signal === SIGNAL_VENDOR || rule.signal === SIGNAL_STOP_LOSS || rule.signal === SIGNAL_DIGEST) await env.db.update(alertRules).set({ enabled: false }).where(eq(alertRules.id, rule.id));
       else await env.db.delete(alertRules).where(eq(alertRules.id, rule.id));
       return {
         update: dmNote(
           rule.signal === SIGNAL_FLIP
             ? "🔕 Flip alerts are off. Turn them back on with /alerts."
+            : rule.signal === SIGNAL_VENDOR
+              ? "🔕 Vendor flip alerts are off. Turn them back on with /alerts."
             : rule.signal === SIGNAL_DIGEST
               ? "🔕 Morning digest is off. Turn it back on with `/alerts digest`."
             : rule.signal === SIGNAL_STOP_LOSS
@@ -392,6 +415,12 @@ export async function handleAlertComponent(env: CommandEnv, c: ComponentInvocati
         const enabled = !existing?.enabled;
         const rule = await setFlipAlerts(env, u.userId, enabled);
         return { update: await alertsPanel(env, u, enabled ? `💰 Flip alerts **on** (profit ≥ ${gs(minProfitOf(rule))}). Change the minimum with \`/alerts flips\`.` : "💰 Flip alerts **off**.") };
+      }
+      case "vendor": {
+        const [existing] = await env.db.select().from(alertRules).where(and(eq(alertRules.userId, u.userId), eq(alertRules.signal, SIGNAL_VENDOR)));
+        const enabled = !existing?.enabled;
+        const rule = await setFlipAlerts(env, u.userId, enabled, undefined, SIGNAL_VENDOR);
+        return { update: await alertsPanel(env, u, enabled ? `🏪 Vendor flip alerts **on** (profit ≥ ${gs(minProfitOf(rule))}). Change the minimum with \`/alerts vendor\`.` : "🏪 Vendor flip alerts **off**.") };
       }
       case "digest": {
         const [existing] = await env.db.select().from(alertRules).where(and(eq(alertRules.userId, u.userId), eq(alertRules.signal, SIGNAL_DIGEST)));
@@ -507,7 +536,10 @@ export async function checkAlerts(env: CommandEnv, now: Date = env.now()): Promi
       if (await checkBelow(env, u, ctx, rule, now, active(rule))) result.queued++;
     }
     const flip = list.find((r) => r.signal === SIGNAL_FLIP);
-    if (flip && active(flip) && (await checkFlips(env, u, ctx, flip, now))) result.queued++;
+    const vendor = list.find((r) => r.signal === SIGNAL_VENDOR);
+    // With vendor alerts on, those items come in their own DM and not in the flip one too.
+    if (flip && active(flip) && (await checkFlips(env, u, ctx, flip, now, !!vendor))) result.queued++;
+    if (vendor && active(vendor) && (await checkVendorFlips(env, u, ctx, vendor, now))) result.queued++;
     const stop = list.find((r) => r.signal === SIGNAL_STOP_LOSS);
     if (stop && active(stop)) result.queued += await checkStopLoss(env, u, ctx, stop, now);
   }
@@ -578,23 +610,50 @@ function median(xs: number[]): number | null {
   return s.length % 2 ? s[m]! : Math.round((s[m - 1]! + s[m]!) / 2);
 }
 
-async function checkFlips(env: CommandEnv, u: UserCtx, ctx: MarketContext, rule: RuleRow, now: Date): Promise<boolean> {
+async function checkFlips(env: CommandEnv, u: UserCtx, ctx: MarketContext, rule: RuleRow, now: Date, skipVendor: boolean): Promise<boolean> {
   const { dealInputs, cash } = await engineInputs(env, u, ctx);
   const caps = planCaps(cash, u.settings);
   const perDeal = Math.min(caps.budget, caps.positionCap || caps.budget);
   const found = findDeals({ inputs: dealInputs, settings: u.settings, budget: perDeal, freshness: ctx.freshness, limit: 10 });
   const minProfit = minProfitOf(rule);
-  let deals = found.deals.filter((d) => d.expectedProfit >= minProfit && d.confidence !== "low");
-  if (!deals.length) return false;
+  const deals = found.deals.filter((d) => d.expectedProfit >= minProfit && d.confidence !== "low" && !(skipVendor && d.kind === "vendor"));
+  return queueFlipDm(env, u, ctx, rule, now, deals, {
+    title: (ds) => `💰 ${ds.length === 1 ? `Flip: ${ds[0]!.itemName}` : `${ds.length} new flips`}`,
+    description: `Worth at least ${gs(minProfit)} each, up to ${g(perDeal)} per flip. Run /deals for the full list.`,
+    off: "Turn off flip alerts",
+  });
+}
 
+async function checkVendorFlips(env: CommandEnv, u: UserCtx, ctx: MarketContext, rule: RuleRow, now: Date): Promise<boolean> {
+  const { dealInputs, cash } = await engineInputs(env, u, ctx);
+  const minProfit = minProfitOf(rule);
+  const found = findVendorFlips({ inputs: dealInputs, budget: vendorBudget(cash, u.settings), freshness: ctx.freshness, minProfit, limit: 25 });
+  return queueFlipDm(env, u, ctx, rule, now, found.deals, {
+    title: (ds) => `🏪 ${ds.length === 1 ? `Vendor flip: ${ds[0]!.itemName}` : `${ds.length} vendor flips`}`,
+    description: `Listed for less than a vendor pays, ${gs(minProfit)} profit or more each. These go fast: check in game before you buy.`,
+    off: "Turn off vendor flips",
+  });
+}
+
+/** Queue one DM with the best few flips not sent in the last hours, and mark the rule as fired. */
+async function queueFlipDm(
+  env: CommandEnv,
+  u: UserCtx,
+  ctx: MarketContext,
+  rule: RuleRow,
+  now: Date,
+  candidates: Deal[],
+  text: { title: (deals: Deal[]) => string; description: string; off: string },
+): Promise<boolean> {
+  if (!candidates.length) return false;
   // Don't offer the same item again for a few hours.
   const since = new Date(now.getTime() - (rule.cooldownMinutes || FLIP_REPEAT_MINUTES) * 60_000);
   const recent = await env.db
     .select({ payload: alertEvents.payload })
     .from(alertEvents)
-    .where(and(eq(alertEvents.userId, u.userId), eq(alertEvents.signal, SIGNAL_FLIP), gte(alertEvents.createdAt, since)));
+    .where(and(eq(alertEvents.userId, u.userId), eq(alertEvents.signal, rule.signal), gte(alertEvents.createdAt, since)));
   const seen = new Set(recent.flatMap((r) => ((r.payload as { meta?: { itemIds?: number[] } }).meta?.itemIds ?? []) as number[]));
-  deals = deals.filter((d) => !seen.has(d.itemId)).slice(0, FLIPS_PER_DM);
+  const deals = candidates.filter((d) => !seen.has(d.itemId)).slice(0, FLIPS_PER_DM);
   if (!deals.length) return false;
 
   const total = deals.reduce((n, d) => n + d.expectedProfit, 0);
@@ -603,8 +662,8 @@ async function checkFlips(env: CommandEnv, u: UserCtx, ctx: MarketContext, rule:
     meta: { itemIds: deals.map((d) => d.itemId) },
     embeds: [
       {
-        title: `💰 ${deals.length === 1 ? `Flip: ${deals[0]!.itemName}` : `${deals.length} new flips`} · ${signed(total)}`,
-        description: `Worth at least ${gs(minProfit)} each, up to ${g(perDeal)} per flip. Run /deals for the full list.`,
+        title: `${text.title(deals)} · ${signed(total)}`,
+        description: text.description,
         color: COLORS.ok,
         fields: deals.map((d) => flipField(d)),
         footer: marketFooter(ctx, u.preferences.timezone),
@@ -613,7 +672,7 @@ async function checkFlips(env: CommandEnv, u: UserCtx, ctx: MarketContext, rule:
     controls: [
       [
         { kind: "button", id: ALERT_IDS.snooze(rule.id), label: "Snooze 24h", emoji: "💤", style: "secondary" },
-        { kind: "button", id: ALERT_IDS.stop(rule.id), label: "Turn off flip alerts", emoji: "🔕", style: "secondary" },
+        { kind: "button", id: ALERT_IDS.stop(rule.id), label: text.off, emoji: "🔕", style: "secondary" },
       ],
     ],
   };
@@ -621,10 +680,10 @@ async function checkFlips(env: CommandEnv, u: UserCtx, ctx: MarketContext, rule:
     createdAt: now,
     userId: u.userId,
     ruleId: rule.id,
-    signal: SIGNAL_FLIP,
+    signal: rule.signal,
     marketKey: ctx.market.key,
     snapshotId: ctx.snapshot!.id,
-    dedupeKey: `flip:${u.userId}:${ctx.snapshot!.id}`,
+    dedupeKey: `${rule.signal}:${u.userId}:${ctx.snapshot!.id}`,
     payload,
   });
   if (queued) await env.db.update(alertRules).set({ lastFiredAt: now }).where(eq(alertRules.id, rule.id));
@@ -736,7 +795,7 @@ function flipField(d: Deal) {
       [
         `📈 **${signed(d.expectedProfit)}** (${roi(d.roiBps)}) · ${confidence(d.confidence)}`,
         `🛒 Buy **${d.buyQuantity}** at ≤ **${g(d.maxUnitPrice)}** each (${gs(d.totalCost)} total)`,
-        d.kind === "vendor" ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each` : `🏷️ List at **${g(d.targetUnitPrice)}** each · sells in ${sellTime(d.expectedDays)}`,
+        d.kind === "vendor" ? `🏪 Sell to a vendor at ${g(d.targetUnitPrice)} each${d.confidence === "high" ? "" : " (Classic price: check it in game)"}` : `🏷️ List at **${g(d.targetUnitPrice)}** each · sells in ${sellTime(d.expectedDays)}`,
       ].join("\n"),
     ),
   };

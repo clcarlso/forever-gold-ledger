@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ALERT_IDS,
   checkAlerts,
+  cid,
+  interact,
   execute,
   handleComponent,
   inQuietHours,
@@ -11,7 +13,7 @@ import {
   type CommandEnv,
   type Invocation,
 } from "@fgl/commands";
-import { alertEvents, alertRules, openMigratedDb, type DbHandle } from "@fgl/db";
+import { alertEvents, alertRules, items, openMigratedDb, type DbHandle } from "@fgl/db";
 import { Ledger } from "@fgl/ledger";
 import { FixtureAdapter, MarketService, seedFromFixture } from "@fgl/market";
 import { eq } from "drizzle-orm";
@@ -91,6 +93,42 @@ describe("watchlist price alerts", () => {
     expect(r.skipped.some((s) => /stale/.test(s.reason))).toBe(true);
     clock = saved;
     await execute(env, inv("watch", "remove", { item: "Copper Bar" }, "alert-stale"));
+  });
+});
+
+describe("vendor flips", () => {
+  const vendor = (user: string) => interact(env, { customId: cid("m", "deals", "vendor"), interactionId: `v-${++seq}`, caller: { discordUserId: user, displayName: "P", guildId: "guild-1" } });
+
+  it("says so when no vendor price is known yet", async () => {
+    const before = await h.db.select({ id: items.id, v: items.vendorSellCopper }).from(items);
+    await h.db.update(items).set({ vendorSellCopper: 0 });
+    expect(renderText(await vendor("vendor-1"))).toMatch(/Vendor prices haven't loaded yet/);
+    for (const r of before) await h.db.update(items).set({ vendorSellCopper: r.v }).where(eq(items.id, r.id));
+  });
+
+  it("lists only items under the vendor price, and DMs them once", async () => {
+    await h.db.update(items).set({ vendorSellCopper: 1_000_000 }).where(eq(items.name, "Copper Bar"));
+    const text = renderText(await vendor("vendor-1"));
+    expect(text).toMatch(/sell to any vendor/);
+    expect(text).toMatch(/1\. Copper Bar/);
+
+    expect(renderText(await execute(env, inv("alerts", "vendor", { min_profit: "1g" }, "vendor-1")))).toMatch(/Vendor flip alerts \*\*on\*\*/);
+    await execute(env, inv("alerts", "flips", { min_profit: "1c" }, "vendor-1"));
+    await checkAlerts(env);
+    const dms = await pending("vendor-1");
+    const vendorDm = dms.map((d) => renderText(d.reply)).filter((t) => /Vendor flip: Copper Bar/.test(t));
+    expect(vendorDm).toHaveLength(1);
+    expect(vendorDm[0]).toMatch(/Sell to a vendor at 100g/);
+    // The flip DM leaves vendor items to the vendor one.
+    expect(dms.map((d) => renderText(d.reply)).filter((t) => /Copper Bar/.test(t))).toHaveLength(1);
+    for (const d of dms) await markAlertSent(env, d.id, clock);
+    await checkAlerts(env);
+    expect(await pending("vendor-1")).toHaveLength(0);
+
+    const off = await click(ALERT_IDS.toggleVendor, "vendor-1", "guild-1");
+    expect("update" in off && renderText(off.update)).toMatch(/Vendor flip alerts \*\*off\*\*/);
+    await execute(env, inv("alerts", "flips", { on: false }, "vendor-1"));
+    await h.db.update(items).set({ vendorSellCopper: 0 }).where(eq(items.name, "Copper Bar"));
   });
 });
 

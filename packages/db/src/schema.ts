@@ -48,6 +48,10 @@ export const items = pgTable(
     itemSubclass: integer("item_subclass"),
     vendorSellCopper: copper("vendor_sell_copper").notNull().default(0),
     vendorBuyCopper: copper("vendor_buy_copper"),
+    /** Where vendorSellCopper came from; null = not known (or sample data). */
+    vendorSellSource: text("vendor_sell_source"),
+    /** Last time a vendor price source was asked about this item, found or not. */
+    vendorCheckedAt: ts("vendor_checked_at"),
     isCommodity: boolean("is_commodity").notNull().default(true),
     stackSize: integer("stack_size").notNull().default(20),
   },

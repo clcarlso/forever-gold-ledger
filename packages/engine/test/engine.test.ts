@@ -4,6 +4,7 @@ import {
   DEFAULT_TRADING_SETTINGS,
   findCraftOpportunities,
   findDeals,
+  findVendorFlips,
   planCaps,
   planInvestment,
   type BookLevel,
@@ -75,6 +76,25 @@ describe("deals", () => {
     const linen: DealInput = { item: item(2589, "Linen Cloth", { vendorSellPrice: 13 }), book: [{ unitPrice: 8, quantity: 40 }, { unitPrice: 30, quantity: 100 }], history: history(35, 600) };
     const r = findDeals({ inputs: [linen], settings: DEFAULT_TRADING_SETTINGS, budget: 100_000, freshness: fresh });
     expect(r.deals[0]).toMatchObject({ kind: "vendor", buyQuantity: 40, totalCost: 320, expectedProfit: 40 * 13 - 320 });
+  });
+
+  it("ranks vendor flips by total profit, within the budget, and only below the vendor price", () => {
+    const inputs: DealInput[] = [
+      { item: item(1, "Tiny"), book: [{ unitPrice: 1, quantity: 5 }], history: [] }, // vendor price unknown
+      { item: item(2, "Cloth", { vendorSellPrice: 13 }), book: [{ unitPrice: 8, quantity: 40 }, { unitPrice: 13, quantity: 100 }], history: [] },
+      { item: item(3, "Sword", { vendorSellPrice: 5_000 }), book: [{ unitPrice: 4_000, quantity: 1 }, { unitPrice: 4_900, quantity: 1 }], history: [] },
+      { item: item(4, "At vendor price", { vendorSellPrice: 50 }), book: [{ unitPrice: 50, quantity: 9 }], history: [] },
+    ];
+    const all = findVendorFlips({ inputs, budget: null, freshness: fresh });
+    expect(all.deals.map((d) => [d.itemName, d.buyQuantity, d.expectedProfit, d.maxUnitPrice])).toEqual([["Sword", 2, 1_100, 4_999], ["Cloth", 40, 200, 12]]);
+    const small = findVendorFlips({ inputs, budget: 4_000, freshness: fresh });
+    expect(small.deals[0]).toMatchObject({ itemName: "Sword", buyQuantity: 1, totalCost: 4_000 });
+    expect(findVendorFlips({ inputs, budget: null, freshness: fresh, minProfit: 500 }).deals).toHaveLength(1);
+    const pennies: DealInput = { item: item(5, "Belt", { vendorSellPrice: 9_716 }), book: [{ unitPrice: 9_711, quantity: 1 }], history: [] };
+    expect(findVendorFlips({ inputs: [pennies], budget: null, freshness: fresh }).deals).toHaveLength(0);
+    const classic = { ...inputs[2]!, item: { ...inputs[2]!.item, vendorPriceUnconfirmed: true } };
+    expect(findVendorFlips({ inputs: [classic], budget: null, freshness: fresh }).deals[0]!.confidence).toBe("medium");
+    expect(findVendorFlips({ inputs, budget: null, freshness: stale })).toMatchObject({ actionable: false, deals: [] });
   });
 
   it("favours a smaller position when history is weak", () => {

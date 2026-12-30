@@ -6,12 +6,13 @@
 import { cid } from "./ids";
 import type { Control, Reply } from "./render";
 
-type Step = "search" | "deals" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "menu";
+type Step = "search" | "deals" | "vendor" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "menu";
 
 // Icon plus a word: the same button opens the same view everywhere (🏠 Menu, 💰 Deals, 📒 Portfolio…).
 const BUTTON: Record<Step, Control> = {
   search: { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
   deals: { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "secondary" },
+  vendor: { kind: "button", id: cid("m", "deals", "vendor"), label: "Vendor flips", emoji: "🏪", style: "secondary" },
   crafts: { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
   plan: { kind: "button", id: cid("m", "invest"), label: "Plan", emoji: "🧭", style: "secondary" },
   portfolio: { kind: "button", id: cid("m", "portfolio"), label: "Portfolio", emoji: "📒", style: "secondary" },
@@ -32,7 +33,8 @@ const NEXT: Record<string, Step[]> = {
   browse: ["search", "deals"],
   price: ["search", "deals"],
   search: ["deals", "portfolio"],
-  deals: ["plan", "crafts", "portfolio"],
+  deals: ["vendor", "plan", "crafts", "portfolio"],
+  "deals vendor": ["deals", "crafts", "portfolio"],
   "craft opportunities": ["deals", "plan", "portfolio"],
   "craft record": ["portfolio", "crafts"],
   invest: ["deals", "crafts", "portfolio"],

@@ -297,6 +297,14 @@ export const COMMANDS: CommandSpec[] = [
         ],
       },
       {
+        name: "vendor",
+        description: "DM me when something is listed for less than a vendor pays",
+        options: [
+          { name: "on", description: "Turn vendor flip alerts on or off (default on)", type: "boolean" },
+          money("min_profit", "Only items worth at least this in total, e.g. 1g (default 50s)", false),
+        ],
+      },
+      {
         name: "digest",
         description: "A morning DM: portfolio value, watchlist moves and best flips",
         options: [
