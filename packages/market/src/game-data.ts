@@ -7,6 +7,8 @@ import { buildSources, type GameSources, type ItemSources, type QuestData, type 
 /** Saving and reading the game data behind /character and /source. */
 
 const REFRESH_DAYS = 7;
+/** Raised when what is stored per item changes, so a bot with the old kind downloads again. */
+const GEAR_KEY = "gear-2";
 const CHUNK = 500;
 
 async function lastSync(db: DbOrTx, key: string): Promise<Date | null> {
@@ -44,7 +46,7 @@ export async function saveGear(db: Db, g: GearTables, now: Date): Promise<void> 
     for (const part of chunks([...g.items.values()]))
       await tx.insert(gearItems).values(part.map((i) => ({ itemId: i.id, name: i.name, itemClass: i.itemClass, subclass: i.subclass, slot: i.slot, quality: i.quality, requiredLevel: i.requiredLevel, data: i })));
     for (const part of chunks([...g.suffixes.values()])) await tx.insert(gearSuffixes).values(part.map((x) => ({ id: x.id, data: x })));
-    await mark(tx, "gear", now);
+    await mark(tx, GEAR_KEY, now);
   });
 }
 
@@ -67,7 +69,7 @@ export async function syncSources(db: Db, source: QuestSource, now: Date = new D
 
 /** Refresh gear stats when they are over a week old. Returns null when nothing was due. */
 export async function syncGear(db: Db, source: GearSource, now: Date = new Date()): Promise<{ items: number; suffixes: number } | null> {
-  if (!(await due(db, "gear", now))) return null;
+  if (!(await due(db, GEAR_KEY, now))) return null;
   const g = await source.load();
   await saveGear(db, g, now);
   return { items: g.items.size, suffixes: g.suffixes.size };
@@ -125,7 +127,7 @@ export async function gearByIds(db: DbOrTx, ids: number[]): Promise<Map<number, 
 }
 
 export async function gearReady(db: DbOrTx): Promise<boolean> {
-  return (await lastSync(db, "gear")) !== null;
+  return (await lastSync(db, GEAR_KEY)) !== null;
 }
 
 /** Which gear to look for: pairs of item class and the subclasses a character can use. */
@@ -187,7 +189,7 @@ export async function listedGear(db: DbOrTx, snapshotId: number, f: GearFilter):
   const best = new Map<string, GearListing>();
   for (const r of rows) {
     const item = wanted.get(r.id);
-    if (!item) continue;
+    if (!item || item.showOnly) continue;
     const seen = withSuffixes(item, variantBonuses(r.variant), suffixes);
     const price = Number(r.price);
     const key = `${r.id}:${seen.name}`;
@@ -197,6 +199,38 @@ export async function listedGear(db: DbOrTx, snapshotId: number, f: GearFilter):
   return [...best.values()];
 }
 
+/** One item for a stats list: what the tables say, and each random suffix listed now, cheapest first. */
+export interface GearDetail {
+  item: GearItem;
+  /** Empty when the item is listed without a suffix, or not at all. */
+  versions: { suffix: string; stats: Stats; price: number }[];
+}
+
+export async function gearDetails(db: DbOrTx, snapshotId: number | null, ids: number[]): Promise<Map<number, GearDetail>> {
+  const gear = await gearByIds(db, ids);
+  const out = new Map([...gear].map(([id, item]): [number, GearDetail] => [id, { item, versions: [] }]));
+  if (snapshotId === null || !gear.size) return out;
+  const rows = await db
+    .select({ id: marketListings.itemId, variant: marketListings.variant, price: sql<string>`min(${marketListings.unitPriceCopper})` })
+    .from(marketListings)
+    .where(and(eq(marketListings.snapshotId, snapshotId), inArray(marketListings.itemId, [...gear.keys()]), isNotNull(marketListings.unitPriceCopper)))
+    .groupBy(marketListings.itemId, marketListings.variant);
+  const bonuses = new Map(rows.map((r) => [r, variantBonuses(r.variant)]));
+  const wanted = [...new Set([...bonuses.values()].flat())];
+  const suffixes = wanted.length ? new Map((await db.select().from(gearSuffixes).where(inArray(gearSuffixes.id, wanted))).map((r) => [r.id, r.data as GearSuffix])) : new Map<number, GearSuffix>();
+  for (const [r, list] of bonuses) {
+    const d = out.get(r.id)!;
+    const suffix = list.flatMap((b) => suffixes.get(b)?.name || []).join(" ");
+    if (!suffix) continue;
+    const price = Number(r.price);
+    const old = d.versions.find((v) => v.suffix === suffix);
+    if (!old) d.versions.push({ suffix, stats: withSuffixes(d.item, list, suffixes).stats, price });
+    else if (price < old.price) old.price = price;
+  }
+  for (const d of out.values()) d.versions.sort((a, b) => a.price - b.price);
+  return out;
+}
+
 /** Gear some quest gives, for a level range. */
 export async function questGear(db: DbOrTx, f: GearFilter): Promise<{ item: GearItem; sources: ItemSources }[]> {
   const rows = await db
@@ -204,7 +238,7 @@ export async function questGear(db: DbOrTx, f: GearFilter): Promise<{ item: Gear
     .from(gearItems)
     .innerJoin(itemSources, eq(itemSources.itemId, gearItems.itemId))
     .where(and(filterSql(f), sql`jsonb_array_length(${itemSources.data}->'quests') > 0`));
-  return rows.map((r) => ({ item: r.data as GearItem, sources: r.sources as ItemSources }));
+  return rows.map((r) => ({ item: r.data as GearItem, sources: r.sources as ItemSources })).filter((r) => !r.item.showOnly);
 }
 
 /** Cheapest buyout per unit of an item in a snapshot; null when none is listed. */

@@ -3,7 +3,7 @@ import { authorize, execute, portfolioShareChoice, type Caller, type Invocation,
 import { cid, parseCid, responseMode, type Action } from "./ids";
 import { helpCard, helpOverview } from "./help";
 import { refreshPanel } from "./panel";
-import { backToGroup, withBack } from "./browse";
+import { backToGroup, showsStats, withBack } from "./browse";
 import { TAB_BY_CODE } from "./stock";
 import { COLORS, errorReply, type ModalSpec, type Reply } from "./render";
 
@@ -123,7 +123,7 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
     case "bs":
       return run("browse", { category: args[0], sort: ev.values?.[0], page: 1 });
     case "bp": {
-      const card = await run("price", { item: ev.values?.[0], quantity: 1 });
+      const card = await run("price", { item: ev.values?.[0], quantity: 1, ...(showsStats(args[1]) ? { stats: 1 } : {}) });
       return withBack(card, backToGroup(args[1], args[0], args[2]));
     }
     case "hm":

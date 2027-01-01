@@ -109,12 +109,12 @@ describe("quest chains", () => {
 });
 
 const sparse = (rows: string[]) =>
-  ["ID,Display_lang,InventoryType,ItemLevel,RequiredLevel,OverallQualityID,AllowableClass,RequiredSkill,MinFactionID,RequiredPVPRank," + Array.from({ length: 10 }, (_, i) => `StatPercentEditor_${i},StatModifier_bonusStat_${i}`).join(","), ...rows].join("\n");
+  ["ID,Display_lang,InventoryType,ItemLevel,RequiredLevel,OverallQualityID,AllowableClass,RequiredSkill,MinFactionID,RequiredPVPRank,Description_lang,ItemSet,ItemDelay,DmgVariance,Flags_4," + Array.from({ length: 10 }, (_, i) => `StatPercentEditor_${i},StatModifier_bonusStat_${i}`).join(","), ...rows].join("\n");
 const none = (n: number) => Array.from({ length: n }, () => "0,-1").join(",");
 const GEAR: GearCsv = {
   // Belt: 50% of the budget in strength, 25% in stamina.
-  itemSparse: sparse([`100,Forged Belt,6,40,35,2,-1,0,0,0,5000,4,2500,7,${none(8)}`, `101,Guild Cloak,16,40,35,2,-1,0,72,0,${none(10)}`]),
-  classicItemSparse: sparse([`200,Plain Helm,1,40,35,2,-1,0,0,0,${none(10)}`, `201,Classic Chest,5,40,35,2,-1,0,0,0,5000,4,${none(9)}`]),
+  itemSparse: sparse([`100,Forged Belt,6,40,35,2,-1,0,0,0,,0,0,0,0,5000,4,2500,7,${none(8)}`, `101,Guild Cloak,16,40,35,2,-1,0,72,0,,0,0,0,0,${none(10)}`]),
+  classicItemSparse: sparse([`200,Plain Helm,1,40,35,2,-1,0,0,0,,0,0,0,0,${none(10)}`, `201,Classic Chest,5,40,35,2,-1,0,0,0,,0,0,0,0,5000,4,${none(9)}`]),
   item: "ID,ClassID,SubclassID\n100,4,3\n101,4,1\n200,4,3\n201,4,3",
   randPropPoints: "ID,Epic_0,Superior_0,Good_0,Epic_1,Superior_1,Good_1\n40,60,50,40,45,38,30",
   itemBonus: "ID,Value_0,Value_1,ParentItemBonusListID,Type\n1,77,0,500,5\n2,4,6000,500,2\n3,7,6000,500,2\n4,1,1,501,1",
@@ -126,14 +126,17 @@ const GEAR: GearCsv = {
   damageOneHand: "ID,ItemLevel,Quality_2\n1,40,25",
   damageTwoHand: "ID,ItemLevel,Quality_2\n1,40,33",
   damageRanged: "ID,ItemLevel,Quality_2\n1,40,20",
+  damageWand: "ID,ItemLevel,Quality_2\n1,40,40",
+  itemSet: "ID,Name_lang\n9,Forgeborn",
 };
 
 describe("gear stats from the game's tables", () => {
   it("turns budget shares into stats and armor", async () => {
     const g = await buildGear(GEAR);
     expect(g.items.get(100)).toMatchObject({ stats: { strength: 15, stamina: 8 }, armor: 36, known: true });
-    // Needs a reputation: not for everyone.
-    expect(g.items.has(101)).toBe(false);
+    // Needs a reputation: shown when browsing, never offered as an upgrade.
+    expect(g.items.get(101)).toMatchObject({ showOnly: true });
+    expect(g.items.get(100)!.showOnly).toBeUndefined();
   });
 
   it("judges a Classic item only by its random suffix", async () => {
@@ -142,6 +145,14 @@ describe("gear stats from the game's tables", () => {
     expect(variantBonuses("")).toEqual([]);
     expect(withSuffixes(g.items.get(200)!, [500], g.suffixes)).toEqual({ name: "Plain Helm of the Bear", stats: { strength: 24, stamina: 24 }, known: true });
     expect(withSuffixes(g.items.get(201)!, [], g.suffixes)).toMatchObject({ known: false, stats: {} });
+  });
+
+  it("reads weapon speed, and lowers the damage of caster weapons", async () => {
+    const weapon = (id: number, slot: number, flags: number) => `${id},Blade ${id},${slot},40,35,2,-1,0,0,0,"A fine blade.",9,2600,0.6,${flags},${none(10)}`;
+    const head = sparse([]);
+    const g = await buildGear({ ...GEAR, itemSparse: [head, weapon(300, 21, 0), weapon(301, 21, 0x100), weapon(302, 17, 0x100), weapon(303, 26, 0)].join("\n"), classicItemSparse: head, item: "ID,ClassID,SubclassID\n300,2,7\n301,2,7\n302,2,10\n303,2,19" });
+    expect([300, 301, 302, 303].map((id) => g.items.get(id)!.dps)).toEqual([25, 16.5, 24.4, 40]);
+    expect(g.items.get(300)).toMatchObject({ speed: 2.6, spread: 0.6, flavor: "A fine blade.", set: { name: "Forgeborn", bonuses: [] } });
   });
 
   it("refuses a table whose columns changed", async () => {
@@ -236,6 +247,6 @@ describe("saving and refreshing", () => {
     await saveGear(h.db, g, new Date("2027-01-01T00:00:00Z"));
     const source = { load: async () => g };
     expect(await syncGear(h.db, source, new Date("2027-01-02T00:00:00Z"))).toBeNull();
-    expect(await syncGear(h.db, source, new Date("2027-01-10T00:00:00Z"))).toEqual({ items: 3, suffixes: 1 });
+    expect(await syncGear(h.db, source, new Date("2027-01-10T00:00:00Z"))).toEqual({ items: 4, suffixes: 1 });
   });
 });

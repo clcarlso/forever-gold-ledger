@@ -118,6 +118,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "category", description: "What to list (leave out for the whole market board)", type: "string", choices: [...ITEM_GROUPS.map((gr) => ({ name: gr.label, value: gr.key })), { name: "Every item, all categories", value: "all" }] },
       { name: "sort", description: "Order (default: cheapest first)", type: "string", choices: BROWSE_SORT_CHOICES },
       { name: "page", description: "Page number, 10 items a page", type: "integer", min: 1, max: 500 },
+      { name: "show", description: "Weapons and armor: prices (default), or stats and effects", type: "string", choices: [{ name: "Prices", value: "prices" }, { name: "Stats and effects", value: "stats" }] },
     ],
     ephemeral: true,
     defer: true,

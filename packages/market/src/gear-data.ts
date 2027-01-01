@@ -1,5 +1,6 @@
 import { csvRecords } from "./vendor-prices";
 import { inParallel } from "./blizzard-static";
+import { SpellTexts, type EffectCsv } from "./item-effects";
 
 /**
  * Stats of wearable items, worked out from the game's own tables on Wago Tools.
@@ -42,13 +43,28 @@ export interface GearItem {
   /** Bit per class id (warrior = 1); -1 = every class. */
   classMask: number;
   armor: number;
-  /** Weapon damage per second; 0 for anything else. A caster weapon really does less. */
+  /** Weapon damage per second; 0 for anything else. */
   dps: number;
   stats: Stats;
   /** What a suffix's shares are taken of. */
   budget: number;
   /** False: a Classic item Forever may have changed. Only a random suffix on it can be judged. */
   known: boolean;
+  /**
+   * Shown when browsing but never offered as an upgrade: it needs a profession,
+   * a reputation or a PvP rank, or it is a shirt or tabard.
+   */
+  showOnly?: boolean;
+  /** Weapon: seconds per swing, and how far damage varies (0.6 = 30% either way). */
+  speed?: number;
+  spread?: number;
+  /** "Equip:", "Use:" and "Chance on hit:" texts. */
+  effects?: string[];
+  /** It has an effect whose text couldn't be worked out. */
+  unread?: boolean;
+  /** The quote under an item's name in the game. */
+  flavor?: string;
+  set?: { name: string; bonuses: { pieces: number; text: string }[] };
 }
 
 export interface GearSuffix {
@@ -67,6 +83,13 @@ export interface GearTables {
 
 /** Which budget column a slot uses. */
 const BUDGET_COLUMN: Record<number, number> = { 1: 0, 5: 0, 7: 0, 15: 0, 17: 0, 20: 0, 3: 1, 6: 1, 8: 1, 10: 1, 12: 1, 2: 2, 9: 2, 11: 2, 14: 2, 16: 2, 23: 2, 13: 3, 21: 3, 22: 3, 25: 4, 26: 4, 28: 4 };
+/** Worn for looks only. */
+const SHIRT = 4;
+const TABARD = 19;
+/** A weapon for casters hits for less than its level says: this bit of Flags_4 marks it. */
+const CASTER_WEAPON = 0x100;
+const CASTER_SHARE = { oneHand: 0.66, twoHand: 0.74 };
+const WAND = 19;
 const TWO_HAND = 17;
 const RANGED = new Set([15, 25, 26]);
 const ARMOR_TABLE = ["", "Cloth", "Leather", "Mail", "Plate"];
@@ -105,6 +128,8 @@ export interface GearCsv {
   damageOneHand: string;
   damageTwoHand: string;
   damageRanged: string;
+  damageWand: string;
+  itemSet: string;
 }
 
 /** A suffix's stats on an item with this budget. */
@@ -118,27 +143,27 @@ export function suffixStats(suffix: GearSuffix, budget: number): Stats {
 }
 
 /** `pause` runs every so often, so a busy bot can answer in between. */
-export async function buildGear(csv: GearCsv, pause: () => Promise<void> = async () => {}): Promise<GearTables> {
+export async function buildGear(csv: GearCsv, pause: () => Promise<void> = async () => {}, spells?: SpellTexts): Promise<GearTables> {
   const kinds = new Map(rows(csv.item, ["ID", "ClassID", "SubclassID"]).map((r) => [Number(r.ID), { itemClass: Number(r.ClassID), subclass: Number(r.SubclassID) }]));
   const budgets = new Map(rows(csv.randPropPoints, ["ID", "Epic_0", "Superior_0", "Good_0"]).map((r) => [Number(r.ID), r]));
   const total = byLevel(rows(csv.armorTotal, ["ItemLevel", "Cloth", "Plate"]));
   const quality = byLevel(rows(csv.armorQuality, ["ID", "Qualitymod_2"]));
   const shield = byLevel(rows(csv.armorShield, ["ItemLevel", "Quality_2"]));
   const location = new Map(rows(csv.armorLocation, ["ID", "Clothmodifier", "Platemodifier"]).map((r) => [Number(r.ID), r]));
-  const damage = { one: byLevel(rows(csv.damageOneHand, ["ItemLevel", "Quality_2"])), two: byLevel(rows(csv.damageTwoHand, ["ItemLevel", "Quality_2"])), ranged: byLevel(rows(csv.damageRanged, ["ItemLevel", "Quality_2"])) };
+  const damage = { one: byLevel(rows(csv.damageOneHand, ["ItemLevel", "Quality_2"])), two: byLevel(rows(csv.damageTwoHand, ["ItemLevel", "Quality_2"])), ranged: byLevel(rows(csv.damageRanged, ["ItemLevel", "Quality_2"])), wand: byLevel(rows(csv.damageWand, ["ItemLevel", "Quality_2"])) };
+  const sets = new Map(rows(csv.itemSet, ["ID", "Name_lang"]).map((r) => [Number(r.ID), { name: r.Name_lang ?? "", bonuses: spells?.forSet(Number(r.ID)) ?? [] }]));
 
   const items = new Map<number, GearItem>();
   const add = async (csvText: string, known: boolean) => {
     let n = 0;
-    for (const r of eachRow(csvText, ["ID", "Display_lang", "InventoryType", "ItemLevel", "RequiredLevel", "OverallQualityID", "AllowableClass", "StatPercentEditor_0", "StatModifier_bonusStat_0", "RequiredSkill", "MinFactionID", "RequiredPVPRank"])) {
+    for (const r of eachRow(csvText, ["ID", "Display_lang", "InventoryType", "ItemLevel", "RequiredLevel", "OverallQualityID", "AllowableClass", "StatPercentEditor_0", "StatModifier_bonusStat_0", "RequiredSkill", "MinFactionID", "RequiredPVPRank", "Description_lang", "ItemSet", "ItemDelay", "DmgVariance", "Flags_4"])) {
       if (++n % 1000 === 0) await pause();
       const id = Number(r.ID);
       const slot = Number(r.InventoryType);
       const kind = kinds.get(id);
       const name = r.Display_lang ?? "";
-      if (!kind || (kind.itemClass !== 2 && kind.itemClass !== 4) || !(slot in BUDGET_COLUMN) || !name || items.has(id)) continue;
-      // Needs a profession, a reputation or a PvP rank: not for everyone of the class.
-      if (Number(r.RequiredSkill) || Number(r.MinFactionID) || Number(r.RequiredPVPRank)) continue;
+      if (!kind || (kind.itemClass !== 2 && kind.itemClass !== 4) || (!(slot in BUDGET_COLUMN) && slot !== SHIRT && slot !== TABARD) || !name || items.has(id)) continue;
+      const showOnly = Boolean(Number(r.RequiredSkill) || Number(r.MinFactionID) || Number(r.RequiredPVPRank)) || slot === SHIRT || slot === TABARD;
       const itemLevel = Number(r.ItemLevel);
       const q = Number(r.OverallQualityID);
       const row = budgets.get(itemLevel);
@@ -155,8 +180,20 @@ export async function buildGear(csv: GearCsv, pause: () => Promise<void> = async
         if (kind.subclass === SHIELD) armor = Number(shield.get(itemLevel)?.[`Quality_${q}`] ?? 0);
         else if (ARMOR_TABLE[kind.subclass]) armor = Number(total.get(itemLevel)?.[ARMOR_TABLE[kind.subclass]!] ?? 0) * Number(location.get(slot === 20 ? 5 : slot)?.[ARMOR_SHARE[kind.subclass]!] ?? 0) * Number(quality.get(itemLevel)?.[`Qualitymod_${q}`] ?? 0);
       }
-      const dps = kind.itemClass === 2 ? Number((RANGED.has(slot) ? damage.ranged : slot === TWO_HAND ? damage.two : damage.one).get(itemLevel)?.[`Quality_${q}`] ?? 0) : 0;
-      items.set(id, { id, name, ...kind, slot, quality: q, itemLevel, requiredLevel: Number(r.RequiredLevel), classMask: Number(r.AllowableClass), armor: Math.round(armor), dps: Math.round(dps * 10) / 10, stats, budget, known });
+      const weapon = kind.itemClass === 2;
+      const caster = Number(r.Flags_4) & CASTER_WEAPON ? (slot === TWO_HAND ? CASTER_SHARE.twoHand : CASTER_SHARE.oneHand) : 1;
+      const dps = weapon ? Number((kind.subclass === WAND ? damage.wand : RANGED.has(slot) ? damage.ranged : slot === TWO_HAND ? damage.two : damage.one).get(itemLevel)?.[`Quality_${q}`] ?? 0) * caster : 0;
+      const own = spells?.forItem(id);
+      const set = sets.get(Number(r.ItemSet));
+      const more: Partial<GearItem> = {
+        ...(showOnly ? { showOnly } : {}),
+        ...(weapon && Number(r.ItemDelay) ? { speed: Number(r.ItemDelay) / 1000, spread: Number(r.DmgVariance) } : {}),
+        ...(own?.effects.length ? { effects: own.effects } : {}),
+        ...(own?.unread ? { unread: true } : {}),
+        ...(r.Description_lang ? { flavor: r.Description_lang } : {}),
+        ...(set?.name ? { set } : {}),
+      };
+      items.set(id, { id, name, ...kind, slot, quality: q, itemLevel, requiredLevel: Number(r.RequiredLevel), classMask: Number(r.AllowableClass), armor: Math.round(armor), dps: Math.round(dps * 10) / 10, stats, budget, known, ...more });
     }
   };
   await pause();
@@ -206,13 +243,33 @@ export class WagoGear implements GearSource {
       damageOneHand: WAGO("ItemDamageOneHand"),
       damageTwoHand: WAGO("ItemDamageTwoHand"),
       damageRanged: WAGO("ItemDamageRanged"),
+      damageWand: WAGO("ItemDamageWand"),
+      itemSet: WAGO("ItemSet"),
     };
-    const keys = Object.keys(urls) as (keyof GearCsv)[];
+    const spellUrls: Record<keyof EffectCsv, string> = {
+      itemEffect: WAGO("ItemEffect"),
+      itemXItemEffect: WAGO("ItemXItemEffect"),
+      spell: WAGO("Spell"),
+      spellEffect: WAGO("SpellEffect"),
+      spellMisc: WAGO("SpellMisc"),
+      spellDuration: WAGO("SpellDuration"),
+      spellRadius: WAGO("SpellRadius"),
+      spellRange: WAGO("SpellRange"),
+      spellAuraOptions: WAGO("SpellAuraOptions"),
+      spellCooldowns: WAGO("SpellCooldowns"),
+      itemSetSpell: WAGO("ItemSetSpell"),
+    };
+    const spells = await SpellTexts.load(await this.tables(spellUrls), nextTick);
+    return buildGear(await this.tables(urls), nextTick, spells);
+  }
+
+  private async tables<K extends string>(urls: Record<K, string>): Promise<Record<K, string>> {
+    const keys = Object.keys(urls) as K[];
     const texts = await inParallel(keys, 3, async (k) => {
       const res = await this.fetchImpl(urls[k], { signal: AbortSignal.timeout(120_000) });
       if (!res.ok) throw new Error(`Wago Tools returned ${res.status}`);
       return res.text();
     });
-    return buildGear(Object.fromEntries(keys.map((k, i) => [k, texts[i]!])) as unknown as GearCsv, nextTick);
+    return Object.fromEntries(keys.map((k, i) => [k, texts[i]!])) as Record<K, string>;
   }
 }

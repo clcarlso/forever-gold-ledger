@@ -35,6 +35,7 @@ import {
 import { CARD, WIDE_W, fetchIconData, iconImages, messageCard, renderCardPng, type ChipItem } from "./card";
 import { aboutCardSvg, chainCardSvg, gearCardSvg, sourceCardSvg, upgradesCardSvg, type ChainCell, type GearCell, type SourceCardData, type UpgradeCell } from "./character-card";
 import { UserError, marketMismatch, type CommandEnv, type UserCtx } from "./handlers";
+import { statLabel } from "./gear-text";
 import { cid } from "./ids";
 import { COLORS, clip, dots, g, marketFooter, type Control, type Embed, type Reply } from "./render";
 
@@ -175,11 +176,6 @@ async function aboutPage(env: CommandEnv, s: CharacterSheet): Promise<Reply> {
   return pictureReply(s.name, lines.filter(Boolean).join("\n"), COLORS.info, pic, footer, [tabs(s.slug, "about")]);
 }
 
-const STAT_LABEL: Record<string, string> = {
-  dps: "weapon dps", attackPower: "attack power", rangedAttackPower: "ranged attack", spellPower: "spell power", spellDamage: "spell damage", healing: "healing", manaRegen: "mana/5s", healthRegen: "health/5s",
-  spellPenetration: "spell pen", blockValue: "block value", bonusArmor: "bonus armor",
-};
-const statLabel = (k: string) => STAT_LABEL[k] ?? k.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`);
 const change = (c: { stat: string; by: number }) => `${c.by > 0 ? "+" : "−"}${Math.abs(c.by).toLocaleString("en-US")} ${statLabel(c.stat)}`;
 const gainText = (u: Upgrade) => (u.gainPercent === null ? (u.replaces.length ? "Better" : "New") : u.gainPercent > 300 ? "3x+" : `+${u.gainPercent}%`);
 const replacesText = (u: Upgrade) => (u.replaces.length ? u.replaces.map((w) => `${w.name}${w.effects.length ? " (its effect isn't counted)" : ""}`).join(" + ") : null);

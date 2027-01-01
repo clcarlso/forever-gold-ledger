@@ -80,11 +80,11 @@ const handOf = (slot: string): WeaponHand | null => (slot === "MAIN_HAND" ? "mai
 
 export function auctionCandidate(l: GearListing): Candidate {
   const suffixed = l.name !== l.item.name;
-  return { from: "auction", item: l.item, name: l.name, stats: l.stats, armor: l.item.armor, dps: l.item.dps, effects: [], price: l.price, quest: null, choice: null, checkable: l.item.known && !suffixed };
+  return { from: "auction", item: l.item, name: l.name, stats: l.stats, armor: l.item.armor, dps: l.item.dps, effects: l.item.effects ?? [], price: l.price, quest: null, choice: null, checkable: l.item.known && !suffixed };
 }
 
 export function questCandidate(item: GearItem, quest: QuestData, choice: boolean | null): Candidate {
-  return { from: "quest", item, name: item.name, stats: item.stats, armor: item.armor, dps: item.dps, effects: [], price: null, quest, choice, checkable: item.known };
+  return { from: "quest", item, name: item.name, stats: item.stats, armor: item.armor, dps: item.dps, effects: item.effects ?? [], price: null, quest, choice, checkable: item.known };
 }
 
 function changesOf(c: Candidate, replaces: WornItem[], role: Role, hand: WeaponHand | null): { stat: string; by: number }[] {

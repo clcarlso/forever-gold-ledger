@@ -38,7 +38,7 @@ import {
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
 import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy, type GearSource, type ItemDetailSource, type QuestSource, type VendorPriceSource } from "@fgl/market";
 import { findCommand } from "./spec";
-import { browse, marketBoard, withCategory } from "./browse";
+import { browse, marketBoard, withCategory, withStats } from "./browse";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
 import { characterCommand, itemSourceReply, questChainReply, sourceChoices, sourceCommand } from "./character";
 import { getPortfolioView } from "./dashboard";
@@ -2468,12 +2468,15 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
     if (inv.name === "panel") return await createPanel(env, u, inv.caller.channelId, inv.caller.guildId, bool(inv, "gold"));
     switch (inv.name) {
       case "price":
-      case "search":
-        return await price(env, inv, u);
+      case "search": {
+        const card = await price(env, inv, u);
+        // Opened from a list of stats: what the item does comes first.
+        return inv.options.stats ? await withStats(env, u, card, Number(inv.options.item)) : card;
+      }
       case "market":
         return await market(env, u);
       case "browse":
-        return await browse(env, { category: str(inv, "category"), sort: str(inv, "sort"), page: int(inv, "page") }, u);
+        return await browse(env, { category: str(inv, "category"), sort: str(inv, "sort"), page: int(inv, "page"), show: str(inv, "show") }, u);
       case "timing":
         return await timing(env, inv, u);
       case "economy":

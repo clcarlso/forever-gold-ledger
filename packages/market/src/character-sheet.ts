@@ -13,6 +13,8 @@ export interface WornItem {
   /** 0 poor … 4 epic, 5 legendary. */
   quality: number;
   stats: Stats;
+  /** Bonuses that aren't a plain stat, as Blizzard words them: "Equip: +18 Attack Power vs Beasts". */
+  otherStats?: string[];
   armor: number;
   dps: number;
   enchants: string[];
@@ -95,10 +97,13 @@ export function parseItemDetail(v: unknown): Omit<WornItem, "slot" | "set"> | nu
   const name = str(e.name);
   if (id === null || !name) return null;
   const stats: Stats = {};
+  const otherStats: string[] = [];
   for (const s of arr(e.stats)) {
     const key = STAT[str(obj(s.type).type) ?? ""];
     const value = num(s.value);
+    const words = str(obj(s.display).display_string);
     if (key && value) stats[key] = (stats[key] ?? 0) + value;
+    else if (words) otherStats.push(words);
   }
   return {
     id,
@@ -108,6 +113,7 @@ export function parseItemDetail(v: unknown): Omit<WornItem, "slot" | "set"> | nu
     subclass: num(obj(e.item_subclass).id) ?? 0,
     quality: Math.max(0, QUALITY.indexOf(str(obj(e.quality).type) ?? "COMMON")),
     stats,
+    ...(otherStats.length ? { otherStats } : {}),
     armor: num(obj(e.armor).value) ?? 0,
     dps: num(obj(obj(e.weapon).dps).value) ?? 0,
     enchants: arr(e.enchantments).flatMap((x) => str(x.display_string)?.replace(/^Enchanted: /, "") ?? []),
