@@ -60,7 +60,7 @@ All replies are ephemeral (only you see them); price, deals and portfolio replie
 | Command | Does |
 | --- | --- |
 | `/setup` | Guided first-run setup: auction house, character, gold, two watchlist items (one card per step, each skippable) |
-| `/menu` | Buttons for every view: search, deals, crafts, plan, portfolio, profit, market, settings |
+| `/menu` | Buttons for every view: deals, crafts, plan, portfolio, profit, market, settings |
 | `/panel` | Posts and pins a picture panel in the channel: your house, the market's last 48 hours, the top 3 deals as icons, and icon-only buttons. `gold:True` also shows your gold on it (everyone in the channel sees it) |
 | `/help [command]` | One example per command, a pick list for each command's card, and a Try it button that runs it (or opens the form for it) |
 | `/search [item] [quantity]` | Type any part of a name, typos and word order don't matter (`coper bar`, `bar copper`); shows the closest item's price at once, other close matches as buttons. With no item it opens a form |
@@ -101,10 +101,10 @@ After each hourly market download (in the bot with PGlite, or in `pnpm worker` w
 
 Replies carry buttons so most things need no typing (the settings panel has its own, see `/settings`). Run `pnpm bot:register` once after updating so Discord learns new commands (`/menu`, `/search`, `/help`, `/watch`, `/alerts`, `/timing`, `/backtest`, `/economy`, `/character`, `/source`).
 
-- **Pinned panel** (`/panel`): one bot message per channel with a picture card and two rows of icon buttons (🔍 price check, 💰 deals, 📦 portfolio, ⚒️ crafts, 🔔 alerts, 📈 profit, 🧭 plan, ⚙️ settings, ❓ help, 🔄 redraw). Every tap answers privately; only 🔄 changes the panel. The bot redraws every panel at :12 past each hour. It pins the panel if it has the Pin Messages permission; otherwise long-press the panel and tap Pin. Running `/panel` again in the same channel replaces the old one. Run `pnpm bot:register` once so Discord learns `/panel`.
+- **Pinned panel** (`/panel`): one bot message per channel with a picture card and two rows of icon buttons (🗂️ browse, 💰 deals, 📦 portfolio, ⚒️ crafts, 🔔 alerts, 🏪 vendor flips, 📈 profit, 🧭 plan, ⚙️ settings, 🔄 redraw). Every tap answers privately; only 🔄 changes the panel. The bot redraws every panel at :12 past each hour. It pins the panel if it has the Pin Messages permission; otherwise long-press the panel and tap Pin. Running `/panel` again in the same channel replaces the old one. Run `pnpm bot:register` once so Discord learns `/panel`.
 - **First-run setup**: someone's very first command also shows a 👋 welcome card with 🚀 Start setup (also on `/menu` and as `/setup`). Four short steps: pick the house from a menu, link the character (form), type your gold (form, recorded like `/settings cash`, so `/undo` reverses it), and name up to two items to watch with the most you'd pay (blank = 10% under today's cheapest). Watched items are the same price alerts `/watch` uses. Run `pnpm bot:register` once so Discord learns `/setup`.
 - **Every reply** ends with a row of "what next" buttons (for example, after /sell: Profit, Portfolio, Deals, Menu). They are set in one place, `packages/commands/src/next-steps.ts`.
-- **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price), 🔎 Search.
+- **Price card**: 🔄 Refresh, 🔢 Quantity (form), 🛒 I bought it (form prefilled with the quantity and average price).
 - **Several items match**: `/price` and `/search` show the closest one right away, with up to four other matches as one-tap buttons. Matching forgives typos, missing words and word order (`packages/market/src/search.ts`, `rankItems`).
 - **/deals**: "Bought one? Record it…" menu opens a purchase form prefilled from the deal; 🔄 Refresh; 💰 Change budget (form); 🧪 Track record (/backtest).
 - **/portfolio**: "Sold something?" and "Put something up?" menus open sale and listing forms; 🔄 Refresh; 📈 Profit.

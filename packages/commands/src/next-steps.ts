@@ -6,11 +6,10 @@
 import { cid } from "./ids";
 import type { Control, Reply } from "./render";
 
-type Step = "search" | "deals" | "vendor" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "character" | "upgrades" | "menu";
+type Step = "deals" | "vendor" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "character" | "upgrades" | "menu";
 
 // Icon plus a word: the same button opens the same view everywhere (🏠 Menu, 💰 Deals, 📒 Portfolio…).
 const BUTTON: Record<Step, Control> = {
-  search: { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
   deals: { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "secondary" },
   vendor: { kind: "button", id: cid("m", "deals", "vendor"), label: "Vendor flips", emoji: "🏪", style: "secondary" },
   crafts: { kind: "button", id: cid("m", "craft", "opportunities"), label: "Crafts", emoji: "🔨", style: "secondary" },
@@ -32,15 +31,15 @@ const NEXT: Record<string, Step[]> = {
   ping: ["market", "deals"],
   market: ["economy", "deals"],
   economy: ["market", "deals", "plan"],
-  browse: ["search", "deals"],
-  price: ["search", "deals"],
+  browse: ["deals"],
+  price: ["deals"],
   search: ["deals", "portfolio"],
   deals: ["vendor", "plan", "crafts", "portfolio"],
   "deals vendor": ["deals", "crafts", "portfolio"],
   "craft opportunities": ["deals", "plan", "portfolio"],
   "craft record": ["portfolio", "crafts"],
   invest: ["deals", "crafts", "portfolio"],
-  buy: ["portfolio", "deals", "search"],
+  buy: ["portfolio", "deals"],
   list: ["portfolio", "deals"],
   unlist: ["portfolio", "deals"],
   sell: ["profit", "portfolio", "deals"],
@@ -50,11 +49,11 @@ const NEXT: Record<string, Step[]> = {
   settings: ["character", "deals", "plan"],
   character: ["deals", "portfolio"],
   source: ["character", "upgrades"],
-  timing: ["search", "deals"],
+  timing: ["deals"],
   backtest: ["deals", "plan"],
   watch: ["deals", "portfolio"],
   alerts: ["deals", "portfolio"],
-  error: ["search"],
+  error: [],
 };
 
 const MORE_ID = cid("hm", "more");

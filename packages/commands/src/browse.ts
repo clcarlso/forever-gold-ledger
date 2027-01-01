@@ -2,7 +2,7 @@
  * The starting screen and its drill-down: the market board (every category
  * on one picture) → a category's table (every item, price now vs usual) →
  * an item's price card, with a Back button at each step. All taps, no typing:
- * Search is there for the odd item, but never needed.
+ * /search is there for the odd item, but never needed.
  */
 import { BROWSE_PAGE_SIZE, GROUP_SUBTYPES, ITEM_GROUPS, browseGroup, gearDetails, gearReady, getItems, groupOf, itemGroup, itemSubtype, marketOverview, type BrowseGroupKey, type BrowseRow, type BrowseSort, type ItemGroupKey } from "@fgl/market";
 import type { CommandEnv, UserCtx } from "./handlers";
@@ -205,7 +205,6 @@ export async function marketBoard(env: CommandEnv, u: UserCtx): Promise<Reply> {
         { kind: "button", id: openGroupId("all", "deal"), label: "Cheap now", emoji: "🏷️", style: "success" },
         { kind: "button", id: openGroupId("all", "over"), label: "Over usual", emoji: "📈", style: "secondary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "secondary" },
-        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
         { kind: "button", id: cid("hm", "more"), label: "More", emoji: "🧰", style: "secondary" },
       ],
     ],
@@ -317,7 +316,7 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
   const types = subtypeSelect(sort, group, r.subclass, r.subtypeCounts, table.stats);
   if (types) controls.push([types]);
   controls.push([sortSelect(ref, sort)]);
-  // Paging; the follow-up buttons (Search, Deals, Browse) join this row.
+  // Paging; the follow-up buttons (Deals, Browse) join this row.
   const buttons: Control[] = [];
   if (r.pages > 1 && r.page > 0) buttons.push({ kind: "button", id: cid("br", sort, ref, r.page), label: "Previous page", emoji: "◀️", style: "secondary" });
   if (r.pages > 1 && r.page < r.pages - 1) buttons.push({ kind: "button", id: cid("br", sort, ref, r.page + 2), label: "Next page", emoji: "▶️", style: "primary" });

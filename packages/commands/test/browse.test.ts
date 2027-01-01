@@ -68,7 +68,8 @@ describe("/browse", () => {
     const select = r.controls!.flat().find((c) => c.kind === "select");
     expect(select && select.kind === "select" && select.options.map((o) => o.value)).toEqual([...ITEM_GROUPS.map((gr) => gr.key), "all:deal", "all:over", "all:value", "all:supply"]);
     expect(select && select.kind === "select" && select.options.find((o) => o.value === "ore")?.description).toMatch(/^\d+ up/);
-    expect(ids(r)).toEqual(expect.arrayContaining([cid("br", "price", "ore", 1), cid("br", "price", "herb", 1), cid("br", "deal", "all", 1), cid("br", "over", "all", 1), cid("s"), cid("hm", "more")]));
+    expect(ids(r)).toEqual(expect.arrayContaining([cid("br", "price", "ore", 1), cid("br", "price", "herb", 1), cid("br", "deal", "all", 1), cid("br", "over", "all", 1), cid("hm", "more")]));
+    expect(ids(r)).not.toContain(cid("s"));
     expect(r.controls!.length).toBeLessThanOrEqual(4);
     for (const row of r.controls!) expect(row.length).toBeLessThanOrEqual(5);
   });
