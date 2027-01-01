@@ -15,6 +15,7 @@ export * from "./item-media";
 export * from "./groups";
 export * from "./browse";
 export * from "./item-effects";
+export * from "./talents";
 export * from "./vendor-prices";
 export * from "./blizzard-static";
 export * from "./lua-data";

@@ -84,8 +84,10 @@ export type Action =
   | "hm"
   /** Re-sort a browse table from its "Sort by" list: bs:<group> (value = sort), page 1. */
   | "bs"
-  /** A page of the character card: ch:<g gear|a about|u upgrades>:<slug> */
+  /** A page of the character card: ch:<g gear|i item stats|a about|u upgrades>:<slug> */
   | "ch"
+  /** What a talent does, as a new message: ct:<slug> (value = talent id) */
+  | "ct"
   /** Where an item comes from, as a new message: is[:<itemId>] (a select's value = item id) */
   | "is"
   /** Every source of an item, replacing the message: ib:<itemId> */
@@ -99,7 +101,7 @@ export function cid(action: Action, ...args: (string | number | undefined)[]): s
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "vf", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp", "hm", "bs", "ch", "is", "ib", "qc", "so"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "vf", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp", "hm", "bs", "ch", "ct", "is", "ib", "qc", "so"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {

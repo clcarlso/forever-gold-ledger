@@ -17,17 +17,25 @@ export interface WornItem {
   otherStats?: string[];
   armor: number;
   dps: number;
+  /** Weapons: lowest and highest damage, and seconds per swing. */
+  damage?: [number, number];
+  speed?: number;
+  itemLevel?: number;
+  requiredLevel?: number;
   enchants: string[];
   /** "Equip:", "Use:" and "Chance on hit:" texts. */
   effects: string[];
   /** Set name with pieces worn, e.g. "Battlegear of Valor (4/8)". */
   set: string | null;
+  /** Every bonus of its set; `on` when enough pieces are worn. */
+  setBonuses?: { pieces: number; text: string; on: boolean }[];
 }
 
 export interface TalentTree {
   name: string;
   points: number;
-  talents: { name: string; rank: number }[];
+  /** `text` is what it does at this rank. */
+  talents: { id: number | null; name: string; rank: number; text: string | null }[];
 }
 
 export interface CharacterSheet {
@@ -62,6 +70,8 @@ export interface CharacterSheet {
   };
   /** The talents in use, most points first. */
   talents: TalentTree[];
+  /** The talent set not in use, for characters with two. */
+  otherTalents: TalentTree[];
   professions: { name: string; points: number; max: number; primary: boolean }[];
   reputations: { name: string; standing: string; tier: number; value: number; max: number }[];
   /** Quests finished and in the log. */
@@ -90,8 +100,35 @@ const STAT: Record<string, string> = {
   BONUS_STAT_HOLY_DAMAGE_DONE: "holyDamage", BONUS_STAT_FIRE_DAMAGE_DONE: "fireDamage", BONUS_STAT_NATURE_DAMAGE_DONE: "natureDamage", BONUS_STAT_FROST_DAMAGE_DONE: "frostDamage", BONUS_STAT_SHADOW_DAMAGE_DONE: "shadowDamage", BONUS_STAT_ARCANE_DAMAGE_DONE: "arcaneDamage",
 };
 
+function weaponNumbers(w: Obj): Pick<WornItem, "damage" | "speed"> {
+  const low = num(obj(w.damage).min_value);
+  const high = num(obj(w.damage).max_value);
+  const ms = num(obj(w.attack_speed).value);
+  return { ...(low !== null && high !== null ? { damage: [low, high] } : {}), ...(ms ? { speed: ms / 1000 } : {}) };
+}
+
+/** "(5) Set: Taking damage…" or "Set: +100 Armor." */
+const setBonuses = (set: Obj) =>
+  arr(set.effects).flatMap((x) => {
+    const words = str(x.display_string)?.replace(/^(\(\d+\) )?Set: /, "");
+    return words ? [{ pieces: num(x.required_count) ?? 0, text: words, on: x.is_active === true }] : [];
+  });
+
+/** The talents of one set, most points first. */
+const talentTrees = (group: Obj | undefined): TalentTree[] =>
+  arr(group?.specializations)
+    .map((t): TalentTree => ({
+      name: str(t.specialization_name) ?? str(obj(t.specialization).name) ?? "Talents",
+      points: num(t.spent_points) ?? 0,
+      talents: arr(t.talents).flatMap((x) => {
+        const name = str(obj(x.talent).name) ?? str(obj(obj(x.spell_tooltip).spell).name);
+        return name ? [{ id: num(obj(x.talent).id), name, rank: num(x.talent_rank) ?? 1, text: str(obj(x.spell_tooltip).description) }] : [];
+      }),
+    }))
+    .sort((a, b) => b.points - a.points);
+
 /** Name, stats and effects of one item, as worn gear and Blizzard's item preview both write them. */
-export function parseItemDetail(v: unknown): Omit<WornItem, "slot" | "set"> | null {
+export function parseItemDetail(v: unknown): Omit<WornItem, "slot" | "set" | "setBonuses"> | null {
   const e = obj(v);
   const id = num(obj(e.item).id);
   const name = str(e.name);
@@ -105,6 +142,8 @@ export function parseItemDetail(v: unknown): Omit<WornItem, "slot" | "set"> | nu
     if (key && value) stats[key] = (stats[key] ?? 0) + value;
     else if (words) otherStats.push(words);
   }
+  const level = num(obj(e.level).value);
+  const needs = num(obj(obj(e.requirements).level).value);
   return {
     id,
     name,
@@ -116,6 +155,9 @@ export function parseItemDetail(v: unknown): Omit<WornItem, "slot" | "set"> | nu
     ...(otherStats.length ? { otherStats } : {}),
     armor: num(obj(e.armor).value) ?? 0,
     dps: num(obj(obj(e.weapon).dps).value) ?? 0,
+    ...weaponNumbers(obj(e.weapon)),
+    ...(level ? { itemLevel: level } : {}),
+    ...(needs ? { requiredLevel: needs } : {}),
     enchants: arr(e.enchantments).flatMap((x) => str(x.display_string)?.replace(/^Enchanted: /, "") ?? []),
     effects: arr(e.spells).flatMap((x) => str(x.description) ?? []),
   };
@@ -144,20 +186,11 @@ export function parseSheet(slug: string, p: SheetPages): CharacterSheet {
   for (const e of arr(obj(p.equipment).equipped_items)) {
     const item = parseItemDetail(e);
     const slot = str(obj(e.slot).type);
-    if (item && slot) gear.push({ ...item, slot, set: str(obj(e.set).display_string) });
+    const bonuses = setBonuses(obj(e.set));
+    if (item && slot) gear.push({ ...item, slot, set: str(obj(e.set).display_string), ...(bonuses.length ? { setBonuses: bonuses } : {}) });
   }
   const groups = arr(obj(p.specializations).specialization_groups);
   const active = groups.find((g) => g.is_active === true) ?? groups[0];
-  const talents = arr(active?.specializations)
-    .map((t): TalentTree => ({
-      name: str(t.specialization_name) ?? str(obj(t.specialization).name) ?? "Talents",
-      points: num(t.spent_points) ?? 0,
-      talents: arr(t.talents).flatMap((x) => {
-        const name = str(obj(x.talent).name) ?? str(obj(obj(x.spell_tooltip).spell).name);
-        return name ? [{ name, rank: num(x.talent_rank) ?? 1 }] : [];
-      }),
-    }))
-    .sort((a, b) => b.points - a.points);
   const skills = (v: unknown, primary: boolean) =>
     arr(v).flatMap((e) => {
       const name = str(obj(e.profession).name);
@@ -200,7 +233,8 @@ export function parseSheet(slug: string, p: SheetPages): CharacterSheet {
       block: percent("block"),
       defense: effective("defense"),
     },
-    talents,
+    talents: talentTrees(active),
+    otherTalents: talentTrees(groups.find((g) => g !== active)),
     professions: [...skills(obj(p.professions).primaries, true), ...skills(obj(p.professions).secondaries, false)],
     reputations: arr(obj(p.reputations).reputations)
       .flatMap((r) => {
@@ -217,16 +251,16 @@ export function parseSheet(slug: string, p: SheetPages): CharacterSheet {
 
 /** Reads one item's tooltip; null when Blizzard has no page for it. */
 export interface ItemDetailSource {
-  detail(itemId: number): Promise<Omit<WornItem, "slot" | "set"> | null>;
+  detail(itemId: number): Promise<Omit<WornItem, "slot" | "set" | "setBonuses"> | null>;
 }
 
 /** Item tooltips from Blizzard's item pages, kept in memory. */
 export class BlizzardItemDetails implements ItemDetailSource {
-  private readonly cache = new Map<number, Promise<Omit<WornItem, "slot" | "set"> | null>>();
+  private readonly cache = new Map<number, Promise<Omit<WornItem, "slot" | "set" | "setBonuses"> | null>>();
 
   constructor(private readonly client: { get(path: string): Promise<unknown> }) {}
 
-  detail(itemId: number): Promise<Omit<WornItem, "slot" | "set"> | null> {
+  detail(itemId: number): Promise<Omit<WornItem, "slot" | "set" | "setBonuses"> | null> {
     const hit = this.cache.get(itemId);
     if (hit) return hit;
     const p = this.client.get(`/data/wow/item/${itemId}`).then((body) => (body ? parseItemDetail(obj(body).preview_item) : null));
