@@ -21,8 +21,8 @@ describe("what-next buttons", () => {
     expect(ids(r)).toEqual([[cid("sh", "economy"), cid("m", "market"), cid("m", "deals"), cid("m", "invest"), cid("hm")]]);
   });
 
-  it("errors offer Search and Menu; forms and the menu itself get nothing", () => {
-    expect(ids(withNextSteps("buy", undefined, reply(undefined, "Couldn't do that")))).toEqual([[cid("s"), cid("hm")]]);
+  it("errors offer Menu; forms and the menu itself get nothing", () => {
+    expect(ids(withNextSteps("buy", undefined, reply(undefined, "Couldn't do that")))).toEqual([[cid("hm")]]);
     expect(withNextSteps("menu", undefined, reply()).controls).toBeUndefined();
     const form: Reply = { ephemeral: true, embeds: [], modal: { id: "f", title: "t", fields: [] } };
     expect(withNextSteps("search", undefined, form)).toBe(form);

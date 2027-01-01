@@ -43,7 +43,8 @@ describe("interaction ids", () => {
 describe("menu and search", () => {
   it("/menu shows buttons for every view and /search opens a form", async () => {
     const menu = await execute(env, { name: "menu", options: {}, interactionId: "m1", caller });
-    expect(ids(menu)).toEqual(expect.arrayContaining([cid("s"), cid("m", "deals"), cid("hm", "more")]));
+    expect(ids(menu)).toEqual(expect.arrayContaining([cid("m", "deals"), cid("hm", "more")]));
+    expect(ids(menu)).not.toContain(cid("s"));
     const search = await execute(env, { name: "search", options: {}, interactionId: "s1", caller });
     expect(search.modal?.title).toBe("Find an item");
   });
@@ -71,10 +72,10 @@ describe("menu and search", () => {
     expect(ids(r)).toContain(cid("pr", 2840, 20));
   });
 
-  it("a search with no match says so and offers to search again", async () => {
+  it("a search with no match says so and offers Browse, not another search", async () => {
     const r = await interact(env, ev(cid("sF"), { fields: { query: "zzzz" } }));
     expect(renderText(r)).toMatch(/No item matches/);
-    expect(ids(r)).toContain(cid("s"));
+    expect(ids(r)).toEqual([cid("hm")]);
   });
 });
 
@@ -160,7 +161,7 @@ describe("help card", () => {
     expect(ids(card)).toContain(cid("m", "deals"));
     expect(renderText(await interact(env, ev(cid("m", "deals"))))).toMatch(/deals/);
 
-    expect(ids(await execute(env, { name: "help", options: { command: "search" }, interactionId: "h2", caller }))).toContain(cid("s"));
+    expect(ids(await execute(env, { name: "help", options: { command: "search" }, interactionId: "h2", caller }))).not.toContain(cid("s"));
     expect(renderText(await interact(env, ev(cid("h"))))).toMatch(/How to use/);
     expect(responseMode("h")).toBe("update");
   });
