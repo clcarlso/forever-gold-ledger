@@ -286,8 +286,8 @@ const ICON_HOSTS = new Set(["render.worldofwarcraft.com", "render-us.worldofwarc
 const iconBytes = new Map<string, Promise<string | null>>();
 const MAX_ICONS = 2_000;
 
-/** Fetch an icon once and keep it as a data URI. Only Blizzard's render host, only images, at most 64 KB. */
-export function fetchIconData(url: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+/** Fetch an icon once and keep it as a data URI. Only Blizzard's render host, only images, at most 64 KB (`maxBytes` for bigger pictures). */
+export function fetchIconData(url: string, fetchImpl: typeof fetch = fetch, maxBytes = 64 * 1024): Promise<string | null> {
   const hit = iconBytes.get(url);
   if (hit) return hit;
   let host: string;
@@ -304,7 +304,7 @@ export function fetchIconData(url: string, fetchImpl: typeof fetch = fetch): Pro
       const type = res.headers.get("content-type") ?? "";
       if (!res.ok || !/^image\/(jpeg|png)$/.test(type.split(";")[0]!.trim())) return null;
       const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length > 64 * 1024) return null;
+      if (buf.length > maxBytes) return null;
       return `data:${type.split(";")[0]!.trim()};base64,${buf.toString("base64")}`;
     } catch {
       return null;

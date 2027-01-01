@@ -4,7 +4,11 @@ import { Ledger } from "@fgl/ledger";
 import {
   BlizzardAdapter,
   BlizzardProfileClient,
+  BlizzardItemDetails,
   BlizzardItemMediaClient,
+  BlizzardStaticClient,
+  LiveQuestSource,
+  WagoGear,
   WagoVendorPrices,
   ItemIconCache,
   resolveAuctionsPath,
@@ -140,6 +144,19 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
       console.error(`Could not load the item catalog from Umbral Market (${err instanceof Error ? err.message : String(err)}). Run \`pnpm catalog:sync\` later.`);
     }
   }
+  const gameData = !fixtureMode && env.GAME_DATA !== "none";
+  const staticClient =
+    !fixtureMode && env.BLIZZARD_CLIENT_ID && env.BLIZZARD_CLIENT_SECRET
+      ? new BlizzardStaticClient({
+          clientId: env.BLIZZARD_CLIENT_ID,
+          clientSecret: env.BLIZZARD_CLIENT_SECRET,
+          apiHost: env.BLIZZARD_API_HOST,
+          oauthUrl: env.BLIZZARD_OAUTH_URL,
+          namespace: env.BLIZZARD_STATIC_NAMESPACE,
+          locale: env.BLIZZARD_LOCALE,
+          now,
+        })
+      : undefined;
   const commandEnv: CommandEnv = {
     db: handle.db,
     market,
@@ -163,6 +180,9 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
         : undefined,
     icons: createIcons(env, now),
     vendorPrices: fixtureMode || env.VENDOR_PRICES === "none" ? undefined : new WagoVendorPrices(),
+    quests: gameData && staticClient ? new LiveQuestSource(staticClient) : undefined,
+    gear: gameData ? new WagoGear() : undefined,
+    itemDetails: staticClient ? new BlizzardItemDetails(staticClient) : undefined,
   };
   return { env, handle, commandEnv };
 }

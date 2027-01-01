@@ -1,3 +1,4 @@
+import { parseSheet, type CharacterSheet } from "./character-sheet";
 import { ProviderError } from "./types";
 
 /**
@@ -26,6 +27,8 @@ export interface CharacterSnapshot {
 
 export interface CharacterSource {
   fetchCharacter(slug: string): Promise<CharacterSnapshot>;
+  /** Gear, talents, reputations and quests for /character. */
+  fetchSheet?(slug: string): Promise<CharacterSheet>;
 }
 
 /** "Aria Stonefield", "aria-stonefield" or "ARIA stonefield" → "aria-stonefield". */
@@ -96,7 +99,10 @@ export interface BlizzardProfileConfig {
 }
 
 /** Reads public character profiles with the app's own token (client credentials). */
+const SHEET_CACHE_MS = 3 * 60_000;
+
 export class BlizzardProfileClient implements CharacterSource {
+  private readonly sheets = new Map<string, { at: number; sheet: Promise<CharacterSheet> }>();
   private token: { value: string; expiresAt: number } | null = null;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => Date;
@@ -145,6 +151,36 @@ export class BlizzardProfileClient implements CharacterSource {
       throw err;
     });
     return parseCharacter(slug, summary, professions);
+  }
+
+  /** Pages change only when the player logs out, so an answer is reused for a few minutes. */
+  async fetchSheet(input: string): Promise<CharacterSheet> {
+    const slug = characterSlug(input);
+    if (!slug) throw new CharacterNotFoundError("");
+    const now = this.now().getTime();
+    const hit = this.sheets.get(slug);
+    if (hit && now - hit.at < SHEET_CACHE_MS) return hit.sheet;
+    const sheet = this.loadSheet(slug);
+    if (this.sheets.size >= 200) this.sheets.delete(this.sheets.keys().next().value!);
+    this.sheets.set(slug, { at: now, sheet });
+    // A failure is not kept.
+    sheet.catch(() => this.sheets.delete(slug));
+    return sheet;
+  }
+
+  private async loadSheet(slug: string): Promise<CharacterSheet> {
+    const base = `/profile/wow/character/${encodeURIComponent(slug)}`;
+    const summary = await this.get(base);
+    // A page with nothing on it answers 404; any other failure is a real one.
+    const page = (path: string) =>
+      this.get(`${base}/${path}`).catch((err) => {
+        if (err instanceof CharacterNotFoundError) return {};
+        throw err;
+      });
+    const [equipment, statistics, specializations, professions, reputations, quests, completed, media] = await Promise.all(
+      ["equipment", "statistics", "specializations", "professions", "reputations", "quests", "quests/completed", "character-media"].map(page),
+    );
+    return parseSheet(slug, { summary, equipment, statistics, specializations, professions, reputations, quests, completed, media });
   }
 }
 

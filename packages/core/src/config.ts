@@ -50,6 +50,13 @@ export const envSchema = z.object({
   /** Item icons: static namespaces tried in order (Forever's isn't documented; item ids and icons match Classic). "none" = no icons. */
   /** Where vendor sell prices come from: Wago Tools (free, no key), or "none". */
   VENDOR_PRICES: z.enum(["wago", "none"]).default("wago"),
+  /**
+   * Quests, item sources and gear stats for /source and gear upgrades: "on" downloads them
+   * weekly from QuestieDB (GitHub), Wago Tools and Blizzard (no extra keys); "none" = off.
+   */
+  GAME_DATA: z.enum(["on", "none"]).default("on"),
+  /** Static namespace with Forever's own items and quests. */
+  BLIZZARD_STATIC_NAMESPACE: z.string().default("static-forever-us"),
   BLIZZARD_MEDIA_NAMESPACES: z.string().default("static-forever-us,static-classic1x-us,static-classic-us"),
 
   /**
