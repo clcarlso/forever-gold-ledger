@@ -94,6 +94,7 @@ export const COMMANDS: CommandSpec[] = [
         type: "string",
         choices: [
           { name: "Gear", value: "gear" },
+          { name: "Stats of every worn item", value: "items" },
           { name: "Talents, professions and reputations", value: "about" },
           { name: "Gear upgrades", value: "upgrades" },
         ],

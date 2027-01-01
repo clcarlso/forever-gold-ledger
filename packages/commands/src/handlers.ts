@@ -36,7 +36,7 @@ import {
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy, type GearSource, type ItemDetailSource, type QuestSource, type VendorPriceSource } from "@fgl/market";
+import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy, type GearSource, type ItemDetailSource, type QuestSource, type TalentSource, type VendorPriceSource } from "@fgl/market";
 import { findCommand } from "./spec";
 import { browse, marketBoard, withCategory, withStats } from "./browse";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
@@ -93,6 +93,8 @@ export interface CommandEnv {
   gear?: GearSource;
   /** Exact stats of one item from Blizzard, to confirm upgrades. */
   itemDetails?: ItemDetailSource;
+  /** The classes' talent trees for /character (unset = a list of names). */
+  talents?: TalentSource;
   /** Downloads icon images for the picture cards (tests pass a stub). Default: global fetch. */
   fetchIcon?: typeof fetch;
 }

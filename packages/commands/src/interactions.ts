@@ -162,6 +162,9 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
       return run("price", { item: ev.values[0], quantity: 1 });
     case "ch":
       return run("character", { show: args[0], name: args[1] });
+    case "ct":
+      if (!ev.values?.[0]) break;
+      return run("character", { show: `talent:${ev.values[0]}`, name: args[0] });
     case "is":
     case "ib": {
       const item = args[0] || ev.values?.[0];

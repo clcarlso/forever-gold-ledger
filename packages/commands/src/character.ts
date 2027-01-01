@@ -23,6 +23,7 @@ import {
   type Candidate,
   type CharacterSheet,
   type ChainStep,
+  type ClassTalentTree,
   type ItemSources,
   type Place,
   type QuestBook,
@@ -35,18 +36,22 @@ import {
 import { CARD, WIDE_W, fetchIconData, iconImages, messageCard, renderCardPng, type ChipItem } from "./card";
 import { aboutCardSvg, chainCardSvg, gearCardSvg, sourceCardSvg, upgradesCardSvg, type ChainCell, type GearCell, type SourceCardData, type UpgradeCell } from "./character-card";
 import { UserError, marketMismatch, type CommandEnv, type UserCtx } from "./handlers";
-import { statLabel } from "./gear-text";
+import { statLabel, statList, wornFacts } from "./gear-text";
 import { cid } from "./ids";
+import type { TreePanel } from "./talent-card";
+import { wornCardSvg } from "./worn-card";
 import { COLORS, clip, dots, g, marketFooter, shareButton, type Control, type Embed, type Reply } from "./render";
 
 /** /character (gear, talents, upgrades) and /source (where an item comes from, with its quest chain). */
 
 const ICON_WAIT_MS = 1_500;
 const PICTURE_WAIT_MS = 2_500;
+/** A class's trees are about 55 small pages the first time, and kept for a day. */
+const TREES_WAIT_MS = 6_000;
 const QUEST_CREDIT = "-# Quest data: [QuestieDB](https://github.com/Questie/QuestieDB) and Blizzard. It can have gaps for Forever's new quests.";
 
-export type CharacterTab = "gear" | "about" | "upgrades";
-const TAB_CODE: Record<string, CharacterTab> = { g: "gear", a: "about", u: "upgrades", gear: "gear", about: "about", upgrades: "upgrades" };
+export type CharacterTab = "gear" | "items" | "about" | "upgrades";
+const TAB_CODE: Record<string, CharacterTab> = { g: "gear", i: "items", a: "about", u: "upgrades", gear: "gear", items: "items", about: "about", upgrades: "upgrades" };
 
 async function picture(name: string, svg: string): Promise<{ image?: string; files?: Reply["files"] }> {
   const png = await renderCardPng(svg);
@@ -80,7 +85,7 @@ function headerOf(s: CharacterSheet) {
 
 function tabs(slug: string, on: CharacterTab): Control[] {
   const b = (code: string, tab: CharacterTab, label: string, emoji: string): Control => ({ kind: "button", id: cid("ch", code, slug), label, emoji, style: tab === on ? "primary" : "secondary" });
-  return [b("g", "gear", "Gear", "🛡️"), b("a", "about", "Talents & rep", "📜"), b("u", "upgrades", "Upgrades", "⬆️"), shareButton("char", on[0], slug)];
+  return [b("g", "gear", "Gear", "🛡️"), b("i", "items", "Item stats", "📊"), b("a", "about", "Talents & rep", "📜"), b("u", "upgrades", "Upgrades", "⬆️"), shareButton("char", on[0], slug)];
 }
 
 function sheetFooter(s: CharacterSheet, now: Date): string {
@@ -151,10 +156,32 @@ async function gearPage(env: CommandEnv, s: CharacterSheet): Promise<Reply> {
     shown.length > 0 && empty.length > 0 && `Empty: ${[...new Set(empty)].join(", ")}`,
     !pic.image && shown.map((w) => `• ${SHOWN_SLOTS.get(w.slot)}: **${w.name}**${w.enchants[0] ? ` (${w.enchants[0]})` : ""}`).join("\n"),
   ];
-  const controls: Control[][] = [tabs(s.slug, "gear")];
-  if (shown.length)
-    controls.push([{ kind: "select", id: cid("is"), placeholder: "📍 Where does a worn item come from?", options: uniqueBy(shown, (w) => w.id).slice(0, 25).map((w) => ({ label: clip(w.name, 100), value: String(w.id), description: SHOWN_SLOTS.get(w.slot) })) }]);
-  return pictureReply(s.name, lines.filter(Boolean).join("\n"), COLORS.info, pic, footer, controls);
+  return pictureReply(s.name, lines.filter(Boolean).join("\n"), COLORS.info, pic, footer, [tabs(s.slug, "gear"), sourceMenu(shown)]);
+}
+
+const sourceMenu = (shown: WornItem[]): Control[] =>
+  shown.length ? [{ kind: "select", id: cid("is"), placeholder: "📍 Where does a worn item come from?", options: uniqueBy(shown, (w) => w.id).slice(0, 25).map((w) => ({ label: clip(w.name, 100), value: String(w.id), description: SHOWN_SLOTS.get(w.slot) })) }] : [];
+
+/** Every worn item with its stats, enchants and effects. */
+async function itemsPage(env: CommandEnv, s: CharacterSheet): Promise<Reply> {
+  const order = [...SHOWN_SLOTS.keys()];
+  const shown = s.gear.filter((w) => SHOWN_SLOTS.has(w.slot)).sort((a, b) => order.indexOf(a.slot) - order.indexOf(b.slot));
+  const ids = shown.map((w) => w.id);
+  const [icons, known] = await Promise.all([iconImages(env.icons, ids, ICON_WAIT_MS, env.fetchIcon), gearByIds(env.db, ids)]);
+  const items = shown.map((w) => ({ name: w.name, icon: icons.get(w.id) ?? null, facts: wornFacts(w, known.get(w.id)), enchants: w.enchants }));
+  const sum: Record<string, number> = {};
+  for (const w of shown) for (const [k, v] of Object.entries(w.stats)) sum[k] = (sum[k] ?? 0) + (v ?? 0);
+  const totals = statList(sum);
+  const sets = uniqueBy(shown.filter((w) => w.set), (w) => w.set).map((w) => ({ name: w.set!, bonuses: w.setBonuses ?? [] }));
+  const footer = sheetFooter(s, env.now());
+  const pic = shown.length ? await picture("character.png", wornCardSvg({ ...headerOf(s), totals, items, sets, footer })) : {};
+  const lines = [
+    `📊 **${s.name}**: what each worn item gives`,
+    !shown.length && "Blizzard shows no gear for this character yet. Log out once in the game to update it.",
+    !pic.image && totals.length > 0 && `All together: ${totals.join(", ")}`,
+    !pic.image && items.map((i) => `**${i.name}**: ${[i.facts.weapon, ...i.facts.stats, ...i.enchants.map((e) => `Enchant: ${e}`), ...i.facts.effects].filter(Boolean).join(", ") || i.facts.kind}`).join("\n"),
+  ];
+  return pictureReply(s.name, lines.filter(Boolean).join("\n"), COLORS.info, pic, footer, [tabs(s.slug, "items"), sourceMenu(shown)]);
 }
 
 function uniqueBy<T>(list: T[], key: (v: T) => unknown): T[] {
@@ -162,18 +189,54 @@ function uniqueBy<T>(list: T[], key: (v: T) => unknown): T[] {
   return list.filter((v) => !seen.has(key(v)) && seen.add(key(v)));
 }
 
+/** The class's trees with the character's points in them; empty when Blizzard is slow or has none. */
+async function treePanels(env: CommandEnv, s: CharacterSheet): Promise<TreePanel[]> {
+  if (!env.talents) return [];
+  const until = Date.now() + TREES_WAIT_MS;
+  const within = <T>(work: Promise<T>, none: T) => Promise.race([work.catch(() => none), new Promise<T>((r) => setTimeout(() => r(none), Math.max(0, until - Date.now())).unref())]);
+  const trees = await within<ClassTalentTree[]>(env.talents.trees(s.className), []);
+  const rank = new Map(s.talents.flatMap((t) => t.talents.map((x) => [x.id, x.rank] as const)));
+  const panels = trees.map((t) => ({ name: t.name, points: s.talents.find((x) => x.name === t.name)?.points ?? 0, nodes: t.nodes.map((n): TreePanel["nodes"][number] => ({ ...n, rank: rank.get(n.id) ?? 0, image: null })) }));
+  // A talent with no place in these trees would vanish from the picture: then the list of names is the honest one.
+  const placed = new Set(trees.flatMap((t) => t.nodes.map((n) => n.id)));
+  if ([...rank.keys()].some((id) => id === null || !placed.has(id))) return [];
+  const load = Promise.all(panels.flatMap((p) => p.nodes.map(async (n) => void (n.image = n.icon ? await fetchIconData(n.icon, env.fetchIcon) : null))));
+  await within<unknown>(load, null);
+  return panels;
+}
+
+const talentKey = (t: { id: number | null; name: string }) => String(t.id ?? t.name);
+const spentText = (trees: CharacterSheet["talents"]) => trees.filter((t) => t.points > 0).map((t) => `${t.name} ${t.points}`).join(" / ");
+
+function talentMenu(s: CharacterSheet): Control[] {
+  const taken = s.talents.flatMap((t) => t.talents.map((x) => ({ ...x, tree: t.name })));
+  if (!taken.length) return [];
+  return [{ kind: "select", id: cid("ct", s.slug), placeholder: "✨ What does a talent do?", options: uniqueBy(taken, talentKey).slice(0, 25).map((x) => ({ label: clip(`${x.name} ${x.rank}`, 100), value: clip(talentKey(x), 100), description: clip(x.text ?? x.tree, 100) })) }];
+}
+
+function talentReply(s: CharacterSheet, key: string): Reply {
+  const tree = s.talents.find((t) => t.talents.some((x) => talentKey(x) === key));
+  const t = tree?.talents.find((x) => talentKey(x) === key);
+  if (!tree || !t) throw new UserError(`${s.name} doesn't have that talent any more. Open the page again.`);
+  return { ephemeral: true, embeds: [{ title: `✨ ${t.name}`, description: `${tree.name} · ${t.rank} ${t.rank === 1 ? "point" : "points"}\n\n${t.text ?? "Blizzard has no description for it."}`, color: COLORS.info, footer: `${s.name}'s talents` }] };
+}
+
 async function aboutPage(env: CommandEnv, s: CharacterSheet): Promise<Reply> {
   const footer = sheetFooter(s, env.now());
-  const svg = aboutCardSvg({ ...headerOf(s), trees: s.talents.filter((t) => t.points > 0), professions: s.professions, reputations: s.reputations.slice(0, 12), footer });
+  const panels = await treePanels(env, s);
+  // The trees take most of the picture; the other reputations follow in the text.
+  const shownReps = panels.length ? 8 : 12;
+  const svg = aboutCardSvg({ ...headerOf(s), panels, trees: s.talents.filter((t) => t.points > 0), professions: s.professions, reputations: s.reputations.slice(0, shownReps), footer });
   const pic = await picture("character.png", svg);
-  const more = s.reputations.slice(pic.image ? 12 : 0);
+  const more = s.reputations.slice(pic.image ? shownReps : 0);
   const lines = [
     `📜 **${s.name}**: ${s.questsDone.size.toLocaleString("en-US")} quests done, ${s.questsActive.size} in the log`,
-    !pic.image && s.talents.map((t) => `${t.name} ${t.points}`).join(" / "),
+    !pic.image && spentText(s.talents),
+    s.otherTalents.some((t) => t.points > 0) && `Second talent set, not in use: ${spentText(s.otherTalents)}`,
     !pic.image && s.professions.map((p) => `${p.name} ${p.points}/${p.max}`).join(", "),
     more.length > 0 && `Other reputations: ${clip(more.map((r) => `${r.name} (${r.standing})`).join(", "), 900)}`,
   ];
-  return pictureReply(s.name, lines.filter(Boolean).join("\n"), COLORS.info, pic, footer, [tabs(s.slug, "about")]);
+  return pictureReply(s.name, lines.filter(Boolean).join("\n"), COLORS.info, pic, footer, [tabs(s.slug, "about"), talentMenu(s)]);
 }
 
 const change = (c: { stat: string; by: number }) => `${c.by > 0 ? "+" : "−"}${Math.abs(c.by).toLocaleString("en-US")} ${statLabel(c.stat)}`;
@@ -287,7 +350,10 @@ export async function characterCommand(env: CommandEnv, o: { name?: string; show
   const who = o.name?.trim() || u.character.blizzardSlug;
   if (!who) throw new UserError("Load your character first with `/settings character name:First Surname`, or look someone up with `/character name:First Surname`.");
   const s = await readSheet(env, who);
+  const talent = /^talent:(.+)$/.exec(o.show ?? "")?.[1];
+  if (talent) return talentReply(s, talent);
   const tab = TAB_CODE[o.show ?? "gear"] ?? "gear";
+  if (tab === "items") return itemsPage(env, s);
   if (tab === "about") return aboutPage(env, s);
   if (tab === "upgrades") return upgradesPage(env, s, u, !!o.share);
   return gearPage(env, s);

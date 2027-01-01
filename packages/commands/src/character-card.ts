@@ -1,4 +1,5 @@
 import { CARD, WIDE_W, chipRow, fit, fitSize, frame, iconTile, line, moneySpans, span, text, textWidth, tile, wrap, type ChipItem } from "./card";
+import { talentPanels, type TreePanel } from "./talent-card";
 import { WOW, heading, headingWidth } from "./wow";
 
 /**
@@ -18,14 +19,14 @@ const quality = (q: number) => QUALITY_COLOR[q] ?? CARD.text;
 const CLASS_COLOR: Record<string, string> = { warrior: "#c79c6e", paladin: "#f58cba", hunter: "#abd473", rogue: "#fff569", priest: "#ffffff", shaman: "#4a8fe8", mage: "#69ccf0", warlock: "#9482c9", druid: "#ff7d0a" };
 export const classColor = (name: string) => CLASS_COLOR[name] ?? CARD.yellow;
 
-interface Header {
+export interface Header {
   name: string;
   /** "Level 46 Undead Warrior · Guild". */
   line: string;
   className: string;
 }
 
-function header(h: Header, right?: string): string[] {
+export function header(h: Header, right?: string): string[] {
   const color = classColor(h.className);
   const size = Math.min(56, Math.floor((56 * 640) / Math.max(640, headingWidth(h.name, 56))));
   const out = [heading(L, 82, h.name, size, { fill: color }), text(L, 122, fit(h.line, 760, 28), { size: 28, fill: CARD.muted })];
@@ -112,6 +113,8 @@ export function gearCardSvg(d: GearCardData): string {
 
 export interface AboutCardData extends Header {
   trees: { name: string; points: number; talents: { name: string; rank: number }[] }[];
+  /** The class's whole trees with icons; empty falls back to a list of names. */
+  panels: TreePanel[];
   professions: { name: string; points: number; max: number }[];
   reputations: { name: string; standing: string; tier: number; value: number; max: number }[];
   footer: string;
@@ -129,10 +132,18 @@ export function aboutCardSvg(d: AboutCardData): string {
   const colW = (R - L - 30) / 2;
   const x2 = L + colW + 30;
   let y = 180;
-  body.push(heading(L, y, "Talents", 34));
-  let ly = y + 20;
-  if (!d.trees.length) body.push(text(L, ly + 30, "None picked", { size: 26, fill: CARD.muted }));
-  for (const t of d.trees) {
+  let ly = y;
+  if (d.panels.length) {
+    const p = talentPanels(L, 150, R - L, d.panels);
+    body.push(p.svg);
+    y = 150 + p.height + 56;
+    ly = y;
+  } else {
+    body.push(heading(L, y, "Talents", 34));
+    ly += 20;
+  }
+  if (!d.panels.length && !d.trees.length) body.push(text(L, ly + 30, "None picked", { size: 26, fill: CARD.muted }));
+  for (const t of d.panels.length ? [] : d.trees) {
     body.push(text(L, ly + 32, `${t.name}: ${t.points}`, { size: 28, bold: true }));
     ly += 44;
     const words = t.talents.map((x) => (x.rank > 1 ? `${x.name} ${x.rank}` : x.name)).join(", ");
@@ -142,7 +153,7 @@ export function aboutCardSvg(d: AboutCardData): string {
     }
     ly += 12;
   }
-  ly += 30;
+  if (!d.panels.length) ly += 30;
   body.push(heading(L, ly, "Professions", 34));
   ly += 18;
   if (!d.professions.length) body.push(text(L, ly + 30, "None learned", { size: 26, fill: CARD.muted }));

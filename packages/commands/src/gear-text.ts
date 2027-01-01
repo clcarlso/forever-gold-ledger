@@ -1,4 +1,4 @@
-import { inParallel, type GearDetail, type GearItem, type ItemDetailSource, type Stats } from "@fgl/market";
+import { inParallel, type GearDetail, type GearItem, type ItemDetailSource, type Stats, type WornItem } from "@fgl/market";
 import { coinText } from "./card";
 
 /** What an item gives when worn, in words: for browsing by stats and for an item opened from there. */
@@ -63,7 +63,8 @@ export function gearFacts(d: GearDetail, exact: Exact): GearFacts {
   const type = weapon ? (BOWS.has(i.subclass) ? (WEAPON[i.subclass] ?? "") : [SLOT[i.slot], WEAPON[i.subclass]].filter(Boolean).join(" ")) : [NO_MATERIAL.has(i.slot) ? "" : ARMOR[i.subclass], SLOT[i.slot]].filter(Boolean).join(" · ");
   // A Classic item without a Blizzard page: its level and slot give these, and about a third of weapons differ.
   const about = !i.known && !exact && weapon ? "about " : "";
-  const damage = weapon && dps && i.speed && i.spread !== undefined ? [1 - i.spread / 2, 1 + i.spread / 2].map((x) => Math.round(dps * i.speed! * x)) : null;
+  const speed = exact?.speed ?? i.speed;
+  const damage = exact?.damage ?? (weapon && dps && i.speed && i.spread !== undefined ? [1 - i.spread / 2, 1 + i.spread / 2].map((x) => Math.round(dps * i.speed! * x)) : null);
   const kind = [
     type.charAt(0).toUpperCase() + type.slice(1),
     armor ? `${armor.toLocaleString("en-US")} armor` : "",
@@ -75,7 +76,7 @@ export function gearFacts(d: GearDetail, exact: Exact): GearFacts {
   const numbers = [
     weapon && dps ? `${about}${dps.toFixed(1)} dps` : "",
     damage && !about ? `${damage[0]}–${damage[1]} damage` : "",
-    weapon && i.speed ? `speed ${i.speed.toFixed(1)}` : "",
+    weapon && speed ? `speed ${speed.toFixed(1)}` : "",
   ];
   const stats = [...statList(exact?.stats ?? i.stats), ...(exact?.otherStats ?? [])];
   const effects = exact?.effects.length ? exact.effects : (i.effects ?? []);
@@ -102,7 +103,14 @@ const SLOT_OF: Record<string, number> = {
   TWOHWEAPON: 17, TABARD: 19, ROBE: 20, WEAPONMAINHAND: 21, WEAPONOFFHAND: 22, HOLDABLE: 23, THROWN: 25, RANGEDRIGHT: 26, RELIC: 28,
 };
 /** A new item the game's tables don't have yet, from its Blizzard page alone. */
-const fromPage = (e: NonNullable<Exact>): GearItem => ({ id: e.id, name: e.name, itemClass: e.itemClass, subclass: e.subclass, slot: SLOT_OF[e.kind] ?? 0, quality: e.quality, itemLevel: 0, requiredLevel: 0, classMask: -1, armor: e.armor, dps: e.dps, stats: e.stats, budget: 0, known: true });
+const fromPage = (e: NonNullable<Exact>): GearItem => ({ id: e.id, name: e.name, itemClass: e.itemClass, subclass: e.subclass, slot: SLOT_OF[e.kind] ?? 0, quality: e.quality, itemLevel: e.itemLevel ?? 0, requiredLevel: e.requiredLevel ?? 0, classMask: -1, armor: e.armor, dps: e.dps, stats: e.stats, budget: 0, known: true });
+
+/** A worn item: Blizzard's own numbers, with item level and class limits from the game's tables where the page leaves them out. */
+export function wornFacts(w: WornItem, known?: GearItem): GearFacts {
+  const page = fromPage(w);
+  const item = { ...page, itemLevel: page.itemLevel || (known?.itemLevel ?? 0), requiredLevel: page.requiredLevel || (known?.requiredLevel ?? 0), classMask: known?.classMask ?? -1 };
+  return gearFacts({ item, versions: [] }, w);
+}
 
 /** Blizzard's item pages get this long in total; the worked-out numbers stand in for slow ones. */
 const PAGE_WAIT_MS = 2_500;

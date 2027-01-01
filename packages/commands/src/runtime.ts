@@ -5,6 +5,7 @@ import {
   BlizzardAdapter,
   BlizzardProfileClient,
   BlizzardItemDetails,
+  BlizzardTalents,
   BlizzardItemMediaClient,
   BlizzardStaticClient,
   LiveQuestSource,
@@ -182,6 +183,7 @@ export async function createRuntime(overrides: Partial<Record<string, string>> =
     vendorPrices: fixtureMode || env.VENDOR_PRICES === "none" ? undefined : new WagoVendorPrices(),
     quests: gameData && staticClient ? new LiveQuestSource(staticClient) : undefined,
     gear: gameData ? new WagoGear() : undefined,
+    talents: staticClient ? new BlizzardTalents(staticClient, now) : undefined,
     itemDetails: staticClient ? new BlizzardItemDetails(staticClient) : undefined,
   };
   return { env, handle, commandEnv };
