@@ -260,7 +260,7 @@ describe("filtering a category by type", () => {
       h.db,
       {
         items: new Map([
-          item(990002, "Test Claymore", { stats: { stamina: 9, strength: 12 }, effects: ["Chance on hit: Burns the target for 20 damage."], flavor: "Still warm." }),
+          item(990002, "Test Claymore", { stats: { stamina: 9, strength: 12 }, effects: ["Chance on hit: Burns the target for 20 damage."], flavor: "Still warm.", classMask: 3 }),
           item(990003, "Test Greatsword", { known: false, quality: 2 }),
         ]),
         suffixes: new Map([[500, { id: 500, name: "of the Bear", shares: { strength: 5000, stamina: 5000 } }]]),
@@ -284,9 +284,14 @@ describe("filtering a category by type", () => {
     for (const row of r.controls!) expect(row.length).toBeLessThanOrEqual(5);
     expect(r.controls!.length).toBeLessThanOrEqual(5);
 
+    // Page and sort stay when the view switches, both ways.
+    const sorted = await press(cid("bs", "weapon.8"), ["priceDesc"]);
+    expect(button(sorted, "Show stats")!.id).toBe(cid("br", "priceDesc", "weapon.8~s", 1));
+
     const card = await press(items!.id, ["990002"]);
     const text = renderText(card);
-    expect(text).toMatch(/Two-hand sword · 30\.0 dps · 72–108 damage · speed 3\.0 · level 35/);
+    expect(text).toMatch(/Two-hand sword · item level 40 · requires level 35 · Warrior, Paladin only/);
+    expect(text).toMatch(/30\.0 dps · 72–108 damage · speed 3\.0/);
     expect(text).toMatch(/Chance on hit: Burns the target/);
     expect(text).toMatch(/"Still warm\."/);
     expect(button(card, "Back to Two-hand swords")!.id).toBe(cid("br", "price", "weapon.8~s", 1));
@@ -302,7 +307,7 @@ describe("filtering a category by type", () => {
   });
 
   it("draws rows as tall as what an item does", () => {
-    const facts = { quality: 4, kind: "Ring", stats: ["+5 stamina"], versions: [], effects: [], set: null, flavor: null, note: null };
+    const facts = { quality: 4, kind: "Ring", weapon: "", stats: ["+5 stamina"], versions: [], effects: [], set: null, flavor: null, note: null };
     const svg = (effects: string[]) => gearListCardSvg({ title: "Armor", subtitle: "1 on the AH", corner: "Cheapest first", footer: "f", rows: [{ name: "Band", icon: null, price: 100, facts: { ...facts, effects } }] });
     const height = (s: string) => Number(/height="(\d+)"/.exec(s)![1]);
     expect(svg(["Use: Glows."])).toContain("Use: Glows.");

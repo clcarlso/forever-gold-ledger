@@ -60,7 +60,7 @@ function rowLine(r: BrowseRow): string {
 function briefly(f: GearFacts | undefined): string {
   if (!f) return "";
   const versions = f.versions.length ? `${f.versions.length} version${f.versions.length === 1 ? "" : "s"}: ${f.versions.slice(0, 2).map((v) => `${v.suffix} ${v.stats.join(", ")}`).join("; ")}` : "";
-  return [f.stats.join(", "), versions, ...f.effects].filter(Boolean).join(" · ") || f.kind;
+  return [f.stats.join(", "), versions, ...f.effects].filter(Boolean).join(" · ") || [f.weapon, f.kind].filter(Boolean).join(" · ");
 }
 
 const statsLine = (r: BrowseRow, f: GearFacts | undefined) => clip([`**${r.name}**`, `**${g(r.price!)}**`, briefly(f)].filter(Boolean).join(" · "), 380);

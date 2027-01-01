@@ -46,6 +46,7 @@ function rowSvg(y: number, r: GearListCardData["rows"][number]): { svg: string; 
   if (!f) add("Nothing published about this item yet", { fill: CARD.muted });
   else {
     if (f.kind) add(f.kind, { fill: CARD.muted, size: 23 });
+    if (f.weapon) add(f.weapon, { fill: CARD.text });
     if (f.stats.length) add(f.stats.join(" · "), { fill: CARD.text, size: 25 }, 2);
     for (const v of f.versions.slice(0, VERSIONS)) {
       base += LINE;

@@ -31,8 +31,10 @@ const BOWS = new Set([2, 3, 18, 19]);
 
 export interface GearFacts {
   quality: number;
-  /** "Two-hand sword · 42 dps · 101–152 damage · speed 3.0 · level 40" */
+  /** "Two-hand sword · item level 45 · requires level 40", armor with its armor value. */
   kind: string;
+  /** Weapons: "42.0 dps · 101–152 damage · speed 3.0"; empty for anything else. */
+  weapon: string;
   /** "+19 strength", "+10 stamina"…; empty when none or not known. */
   stats: string[];
   /** Random suffixes listed now, cheapest first. */
@@ -42,6 +44,13 @@ export interface GearFacts {
   flavor: string | null;
   /** What to be careful about. */
   note: string | null;
+}
+
+/** The game's class numbers; an item's mask has bit (number − 1) for each class that can wear it. */
+const CLASSES: [number, string][] = [[1, "Warrior"], [2, "Paladin"], [3, "Hunter"], [4, "Rogue"], [5, "Priest"], [7, "Shaman"], [8, "Mage"], [9, "Warlock"], [11, "Druid"]];
+function classNames(mask: number): string {
+  const can = CLASSES.filter(([n]) => mask & (1 << (n - 1)));
+  return can.length && can.length < CLASSES.length ? `${can.map(([, name]) => name).join(", ")} only` : "";
 }
 
 type Exact = Awaited<ReturnType<ItemDetailSource["detail"]>>;
@@ -57,11 +66,16 @@ export function gearFacts(d: GearDetail, exact: Exact): GearFacts {
   const damage = weapon && dps && i.speed && i.spread !== undefined ? [1 - i.spread / 2, 1 + i.spread / 2].map((x) => Math.round(dps * i.speed! * x)) : null;
   const kind = [
     type.charAt(0).toUpperCase() + type.slice(1),
+    armor ? `${armor.toLocaleString("en-US")} armor` : "",
+    i.itemLevel > 0 ? `item level ${i.itemLevel}` : "",
+    // Forever moved this by a level or two on some Classic items without a suffix.
+    i.requiredLevel > 1 ? `requires ${!i.known && !exact && !d.versions.length ? "about " : ""}level ${i.requiredLevel}` : "",
+    classNames(i.classMask),
+  ];
+  const numbers = [
     weapon && dps ? `${about}${dps.toFixed(1)} dps` : "",
     damage && !about ? `${damage[0]}–${damage[1]} damage` : "",
     weapon && i.speed ? `speed ${i.speed.toFixed(1)}` : "",
-    armor ? `${armor.toLocaleString("en-US")} armor` : "",
-    i.requiredLevel > 1 ? `level ${i.requiredLevel}` : "",
   ];
   const stats = [...statList(exact?.stats ?? i.stats), ...(exact?.otherStats ?? [])];
   const effects = exact?.effects.length ? exact.effects : (i.effects ?? []);
@@ -73,6 +87,7 @@ export function gearFacts(d: GearDetail, exact: Exact): GearFacts {
   return {
     quality: i.quality,
     kind: kind.filter(Boolean).join(" · "),
+    weapon: numbers.filter(Boolean).join(" · "),
     stats: d.versions.length ? [] : stats,
     versions: d.versions.map((v) => ({ suffix: v.suffix, stats: statList(v.stats), price: v.price })),
     effects,
@@ -111,6 +126,7 @@ export function factsText(name: string, f: GearFacts): string {
   return [
     `📊 **${name}**`,
     f.kind,
+    f.weapon,
     f.stats.length > 0 && f.stats.join(", "),
     ...f.effects.map((e) => `🟢 ${e}`),
     shown.length > 0 && `**Versions listed now**\n${shown.map((v) => `• ${v.suffix}: ${v.stats.join(", ")} · ${coinText(v.price)}`).join("\n")}${f.versions.length > shown.length ? `\n…and ${f.versions.length - shown.length} more` : ""}`,
