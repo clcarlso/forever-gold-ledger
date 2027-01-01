@@ -37,7 +37,7 @@ import { aboutCardSvg, chainCardSvg, gearCardSvg, sourceCardSvg, upgradesCardSvg
 import { UserError, marketMismatch, type CommandEnv, type UserCtx } from "./handlers";
 import { statLabel } from "./gear-text";
 import { cid } from "./ids";
-import { COLORS, clip, dots, g, marketFooter, type Control, type Embed, type Reply } from "./render";
+import { COLORS, clip, dots, g, marketFooter, shareButton, type Control, type Embed, type Reply } from "./render";
 
 /** /character (gear, talents, upgrades) and /source (where an item comes from, with its quest chain). */
 
@@ -80,7 +80,7 @@ function headerOf(s: CharacterSheet) {
 
 function tabs(slug: string, on: CharacterTab): Control[] {
   const b = (code: string, tab: CharacterTab, label: string, emoji: string): Control => ({ kind: "button", id: cid("ch", code, slug), label, emoji, style: tab === on ? "primary" : "secondary" });
-  return [b("g", "gear", "Gear", "🛡️"), b("a", "about", "Talents & rep", "📜"), b("u", "upgrades", "Upgrades", "⬆️")];
+  return [b("g", "gear", "Gear", "🛡️"), b("a", "about", "Talents & rep", "📜"), b("u", "upgrades", "Upgrades", "⬆️"), shareButton("char", on[0], slug)];
 }
 
 function sheetFooter(s: CharacterSheet, now: Date): string {
@@ -200,7 +200,8 @@ async function rank(env: CommandEnv, s: CharacterSheet, role: NonNullable<Return
   return checked.flatMap((c) => compareGear(s, role, c) ?? []);
 }
 
-async function upgradesPage(env: CommandEnv, s: CharacterSheet, u: UserCtx): Promise<Reply> {
+/** `share`: the same picks, without the player's gold. */
+async function upgradesPage(env: CommandEnv, s: CharacterSheet, u: UserCtx, share: boolean): Promise<Reply> {
   const mainTree = s.talents[0]?.points ? s.talents[0].name : null;
   const role = roleFor(s.className, mainTree);
   if (!role) throw new UserError(`I don't know how to weigh gear for a ${s.className}.`);
@@ -252,7 +253,7 @@ async function upgradesPage(env: CommandEnv, s: CharacterSheet, u: UserCtx): Pro
   });
   const none = !ctx.snapshot
     ? "There are no stored auctions for your house yet, so only quest rewards can be compared."
-    : cash !== null && later.length
+    : cash !== null && later.length && !share
       ? "Nothing you can afford beats what you wear right now."
       : "Nothing listed that can be compared beats what you wear right now.";
   const footer = marketFooter(ctx, u.preferences.timezone);
@@ -262,12 +263,12 @@ async function upgradesPage(env: CommandEnv, s: CharacterSheet, u: UserCtx): Pro
   const row = (x: Upgrade) => `• ${x.slot}: **${x.name}** ${gainText(x)}${x.price !== null ? `, ${g(x.price)}` : `, from the quest ${x.quest?.name}`}`;
   const restA = auctions.slice(pic.image ? AUCTIONS_SHOWN : 0);
   const restQ = quests.slice(pic.image ? QUESTS_SHOWN : 0);
-  const mismatch = own ? marketMismatch(u.character, u.market.descriptor) : null;
+  const mismatch = own && !share ? marketMismatch(u.character, u.market.descriptor) : null;
   const effects = [...shownA, ...shownQ].filter((x) => x.effects.length);
   const lines = [
-    `⬆️ Best upgrade per slot for **${s.name}**${cash !== null ? `, with the ${g(cash)} you track` : ""}.`,
+    `⬆️ Best upgrade per slot for **${s.name}**${cash !== null && !share ? `, with the ${g(cash)} you track` : ""}.`,
     restA.length > 0 && `**Also on the auction house**\n${restA.slice(0, 8).map(row).join("\n")}`,
-    later.length > 0 && `**When you have more gold**\n${later.map(row).join("\n")}`,
+    !share && later.length > 0 && `**When you have more gold**\n${later.map(row).join("\n")}`,
     restQ.length > 0 && `**Also from quests**\n${restQ.slice(0, 8).map(row).join("\n")}`,
     effects.length > 0 && `**Not counted**\n${effects.slice(0, 4).map((x) => `• ${x.name}: ${clip(x.effects.join(" "), 180)}`).join("\n")}`,
     mismatch && `⚠️ ${mismatch.text}`,
@@ -282,13 +283,13 @@ async function upgradesPage(env: CommandEnv, s: CharacterSheet, u: UserCtx): Pro
   return pictureReply(`Upgrades for ${s.name}`, lines.filter(Boolean).join("\n"), auctions.length || quests.length ? COLORS.ok : COLORS.info, pic, footer, controls);
 }
 
-export async function characterCommand(env: CommandEnv, o: { name?: string; show?: string }, u: UserCtx): Promise<Reply> {
+export async function characterCommand(env: CommandEnv, o: { name?: string; show?: string; share?: boolean }, u: UserCtx): Promise<Reply> {
   const who = o.name?.trim() || u.character.blizzardSlug;
   if (!who) throw new UserError("Load your character first with `/settings character name:First Surname`, or look someone up with `/character name:First Surname`.");
   const s = await readSheet(env, who);
   const tab = TAB_CODE[o.show ?? "gear"] ?? "gear";
   if (tab === "about") return aboutPage(env, s);
-  if (tab === "upgrades") return upgradesPage(env, s, u);
+  if (tab === "upgrades") return upgradesPage(env, s, u, !!o.share);
   return gearPage(env, s);
 }
 
@@ -337,12 +338,16 @@ async function foundAt(env: CommandEnv, itemId: number): Promise<string | null> 
 /** Steps the picture holds; the text under it lists the whole chain. */
 const STEPS_ON_CARD = 16;
 
-export async function questChainReply(env: CommandEnv, questId: number, u: UserCtx, itemId?: number): Promise<Reply> {
+export async function questChainReply(env: CommandEnv, questId: number, u: UserCtx, itemId?: number, share = false): Promise<Reply> {
   const book = await readyBook(env);
   const quest = book.get(questId);
   if (!quest) throw new UserError("I don't know that quest.");
-  const { viewer, done, active } = await questViewer(env, u);
-  const { steps, cut } = book.chain(questId, viewer, done);
+  const mine = await questViewer(env, u);
+  const { viewer } = mine;
+  const { steps, cut } = book.chain(questId, viewer, mine.done);
+  // A shared copy is the same chain for everyone: none of the sharer's own progress.
+  const done = share ? new Set<number>() : mine.done;
+  const active = share ? new Set<number>() : mine.active;
   const item = itemId ? await itemName(env, itemId) : null;
   const sources = itemId ? (await itemSourcesOf(env.db, [itemId])).get(itemId) : undefined;
   const reward = sources?.quests.find((q) => q.id === questId);
@@ -355,8 +360,8 @@ export async function questChainReply(env: CommandEnv, questId: number, u: UserC
   // What to do next: a quest in the log, else the first one not done after the last one done.
   const lastDone = upTo.reduce((n, s, i) => (done.has(s.quest.id) ? i : n), -1);
   const next = done.has(questId) ? undefined : (upTo.find((s) => active.has(s.quest.id)) ?? upTo.find((s, i) => i > lastDone && !done.has(s.quest.id)));
-  const wrongSide = quest.side && viewer.side && quest.side !== viewer.side;
-  const wrongClass = quest.classes && viewer.className && !quest.classes.includes(viewer.className);
+  const wrongSide = !share && quest.side && viewer.side && quest.side !== viewer.side;
+  const wrongClass = !share && quest.classes && viewer.className && !quest.classes.includes(viewer.className);
 
   const need = at + 1;
   const sub = item ? dots(reward?.choice ? "One of the rewards to pick" : "Quest reward", `${need} quest${need === 1 ? "" : "s"} to get it`) : dots(quest.zone, `quest ${need} of ${steps.length}`);
@@ -414,6 +419,7 @@ export async function questChainReply(env: CommandEnv, questId: number, u: UserC
   const buttons: Control[] = [];
   if (itemId) buttons.push({ kind: "button", id: cid("ib", itemId), label: "All sources", emoji: "📍", style: "secondary" });
   if (giver?.kind === "item") buttons.push({ kind: "button", id: cid("is", giver.id), label: clip(`Find ${giver.name}`, 80), emoji: "🔎", style: "secondary" });
+  buttons.push(shareButton("quest", questId, itemId));
   controls.push(buttons);
   return pictureReply(item?.name ?? quest.name, lines.filter((l) => l !== false && l !== null && l !== undefined).join("\n"), COLORS.warn, pic, footer, controls);
 }
@@ -467,7 +473,7 @@ export async function itemSourceReply(env: CommandEnv, itemId: number, u: UserCt
   const controls: Control[][] = [];
   const chains = [...quests, ...(starts ? [starts] : [])];
   if (chains.length) controls.push([{ kind: "select", id: cid("qc"), placeholder: "❗ Show a quest's whole chain…", options: uniqueBy(chains, (q) => q.id).slice(0, 25).map((q) => questOption(q, quests.includes(q) ? itemId : undefined)) }]);
-  if (price !== null) controls.push([{ kind: "button", id: cid("pr", itemId, 1), label: "Auction price", emoji: "🏷️", style: "secondary" }]);
+  controls.push([...(price !== null ? [{ kind: "button" as const, id: cid("pr", itemId, 1), label: "Auction price", emoji: "🏷️", style: "secondary" as const }] : []), shareButton("source", itemId)]);
   const lines = [
     `📍 **${name}**`,
     price !== null && `🏷️ On the auction house from **${g(price)}**.`,

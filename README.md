@@ -55,7 +55,7 @@ This starts Postgres, runs migrations and loads the catalog, then starts the bot
 
 ## Commands
 
-All replies are ephemeral (only you see them); price, deals and portfolio replies have a 📣 Share button to post a copy for the channel. Money accepts `1g 20s`, `74s40c`, `1.5g` or plain copper (`140`).
+All replies are ephemeral (only you see them); every screen with something to show has a 📣 Share button to post a copy for the channel. Money accepts `1g 20s`, `74s40c`, `1.5g` or plain copper (`140`).
 
 | Command | Does |
 | --- | --- |
@@ -111,7 +111,7 @@ Replies carry buttons so most things need no typing (the settings panel has its 
 - **/character**: 🛡️ Gear, 📜 Talents & rep and ⬆️ Upgrades switch pages; menus open a worn item's source, an upgrade's price, or a quest reward's chain.
 - **📍 Where from** (price card): opens the item's `/source` card. ❗ menus open a quest chain; 📍 All sources goes back.
 - **Weapons and armor** (`/browse`): 📊 Show stats switches the table from prices to what each item does: item level, required level, class limits, weapon damage and speed, stats, random suffixes listed now with their prices, on-hit, equip and use effects, set bonuses and the item's description. 💰 Show prices switches back. Tapping an item in the stats view puts all of it on top of its price card.
-- **📣 Share** (price, deals, portfolio): posts a copy in the channel, without buttons, marked "Shared by" you. Your private reply stays as it is. Shared deals show prices and return % only (no budget, quantities, totals or gold profit). Portfolio asks first: 🙈 Hide gold (what you hold and returns in percent) or 💰 Show everything. If sharing fails, only you see why.
+- **📣 Share** (price, browse tables and the market board, character pages, item sources and quest chains, deals, vendor flips, crafts, track record, best times, market, economy, portfolio, plan, profit): posts a copy in the channel, without buttons, marked "Shared by" you. Your private reply stays as it is. Shared deals, vendor flips and track records show prices and return % only (no budget, quantities, totals or gold profit), upgrades leave out the gold you track, and quest chains leave out your own progress. Portfolio, plan and profit ask first: 🙈 Hide gold (returns in percent) or 💰 Show everything. Settings, alerts, the watchlist and trade receipts can't be shared. If sharing fails, only you see why.
 
 Every form submission is recorded once (the interaction id is the idempotency key), and buttons only open read-only views; anything that records a trade goes through a form you submit. Button ids carry everything they need (`packages/commands/src/ids.ts`), so old buttons keep working after a restart.
 

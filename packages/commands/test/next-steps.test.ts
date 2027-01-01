@@ -16,6 +16,11 @@ describe("what-next buttons", () => {
     expect(ids(r)).toEqual([[cid("po")], [cid("m", "deals"), cid("m", "invest"), cid("hm")]]);
   });
 
+  it("a Share button alone in its row joins the follow-ups", () => {
+    const r = withNextSteps("economy", undefined, reply([[btn(cid("sh", "economy"))]]));
+    expect(ids(r)).toEqual([[cid("sh", "economy"), cid("m", "market"), cid("m", "deals"), cid("m", "invest"), cid("hm")]]);
+  });
+
   it("errors offer Search and Menu; forms and the menu itself get nothing", () => {
     expect(ids(withNextSteps("buy", undefined, reply(undefined, "Couldn't do that")))).toEqual([[cid("s"), cid("hm")]]);
     expect(withNextSteps("menu", undefined, reply()).controls).toBeUndefined();

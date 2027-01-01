@@ -1,5 +1,5 @@
 import { formatMoney } from "@fgl/core";
-import { authorize, execute, portfolioShareChoice, type Caller, type Invocation, type OptionValue } from "./handlers";
+import { authorize, execute, shareChoice, type Caller, type Invocation, type OptionValue } from "./handlers";
 import { cid, parseCid, responseMode, type Action } from "./ids";
 import { helpCard, helpOverview } from "./help";
 import { refreshPanel } from "./panel";
@@ -18,6 +18,8 @@ export interface ComponentEvent {
   interactionId: string;
   caller: Caller;
 }
+
+const OLD_BUTTON = "This button is from an older version of the bot. Run the command again.";
 
 const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "deals vendor", "character", "character upgrades", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "economy", "browse", "settings view", "watch list", "alerts view"]);
 
@@ -93,7 +95,7 @@ export function searchForm(): ModalSpec {
 /** Answer a button, menu choice or form. Forms open from formFor; everything else runs a command. */
 export async function interact(env: Parameters<typeof execute>[0], ev: ComponentEvent): Promise<Reply> {
   const parsed = parseCid(ev.customId);
-  if (!parsed) return errorReply("This button is from an older version of the bot. Run the command again.");
+  if (!parsed) return errorReply(OLD_BUTTON);
   const auth = authorize(env, ev.caller);
   if (!auth.ok) return errorReply(auth.reason);
   const form = formFor(ev.customId, ev.values);
@@ -151,7 +153,7 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
     case "h":
       return ev.values?.[0] ? helpCard(ev.values[0]) : helpOverview();
     case "shO":
-      return portfolioShareChoice();
+      return shareChoice(...args) ?? errorReply(OLD_BUTTON);
     case "it":
       if (!TAB_BY_CODE[args[0] ?? ""]) break;
       return run("price", { item: args[1], quantity: n(args[2]) ?? 1 }, undefined, TAB_BY_CODE[args[0]!]);
@@ -183,23 +185,60 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
     case "sh":
       return share(env, ev, args);
   }
-  return errorReply("This button is from an older version of the bot. Run the command again.");
+  return errorReply(OLD_BUTTON);
+}
+
+/** What a Share button's id asks for (see "sh" in ids.ts); null when it makes no sense. */
+function sharedView(args: string[]): Pick<Invocation, "name" | "subcommand" | "options" | "share"> | null {
+  const [kind, a, b, c] = args;
+  // Screens about the player's own gold say which copy they want: gold hidden, or everything.
+  const gold = a === "h" ? "safe" : a === "f" ? "full" : undefined;
+  switch (kind) {
+    case "p":
+      return { name: "price", options: { item: a, quantity: n(b) ?? 1, ...(c === "s" ? { stats: 1 } : {}) }, share: "full" };
+    case "d":
+      return { name: "deals", options: { budget: money(a) }, share: "safe" };
+    case "vendor":
+      return { name: "deals", subcommand: "vendor", options: {}, share: "safe" };
+    case "char":
+      return { name: "character", options: { show: a, name: b }, share: "safe" };
+    case "source":
+      return { name: "source", subcommand: "all", options: { item: `item:${a}` }, share: "safe" };
+    case "quest":
+      return { name: "source", options: { item: `quest:${a}`, reward: n(b) }, share: "safe" };
+    case "board":
+      return { name: "menu", options: {}, share: "safe" };
+    case "browse":
+      return { name: "browse", options: { sort: a, category: b, page: n(c) ?? 1 }, share: "safe" };
+    case "timing":
+      return { name: "timing", options: { item: a }, share: "safe" };
+    case "market":
+    case "economy":
+      return { name: kind, options: {}, share: "safe" };
+    case "crafts":
+      return { name: "craft", subcommand: "opportunities", options: { crafts: n(a), profession: b }, share: "safe" };
+    case "backtest":
+      return { name: "backtest", options: { days: n(a), budget: money(b) }, share: "safe" };
+    case "o":
+      return gold ? { name: "portfolio", options: {}, share: gold } : null;
+    case "plan":
+      return gold ? { name: "invest", options: { budget: money(b), horizon: n(c) || undefined }, share: gold } : null;
+    case "profit":
+      return gold ? { name: "profit", options: { days: n(b) }, share: gold } : null;
+  }
+  return null;
 }
 
 /**
- * A copy of a price, deals or portfolio reply for everyone in the channel. It
+ * A copy of a reply for everyone in the channel. It
  * is worked out again for the person who clicked (nothing is copied from the
  * private message), without buttons, and says who shared it. Anything that
  * goes wrong comes back private.
  */
 async function share(env: Parameters<typeof execute>[0], ev: ComponentEvent, args: string[]): Promise<Reply> {
-  const [kind, a, b] = args;
-  const inv = (name: string, options: Record<string, OptionValue>, share: Invocation["share"]): Invocation => ({ name, options, share, interactionId: ev.interactionId, caller: ev.caller });
-  let reply: Reply;
-  if (kind === "p") reply = await execute(env, inv("price", { item: a, quantity: n(b) ?? 1 }, "full"));
-  else if (kind === "d") reply = await execute(env, inv("deals", { budget: money(a) }, "safe"));
-  else if (kind === "o" && (a === "h" || a === "f")) reply = await execute(env, inv("portfolio", {}, a === "h" ? "safe" : "full"));
-  else return errorReply("This button is from an older version of the bot. Run the command again.");
+  const view = sharedView(args);
+  if (!view) return errorReply(OLD_BUTTON);
+  const reply = await execute(env, { ...view, interactionId: ev.interactionId, caller: ev.caller });
   if (reply.embeds[0]?.color === COLORS.error || reply.modal) return { ...reply, ephemeral: true };
   return publicCopy(reply, ev.caller.displayName);
 }

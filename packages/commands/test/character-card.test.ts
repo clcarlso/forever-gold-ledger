@@ -165,6 +165,36 @@ describe("/character and /source", () => {
     expect(renderText(other)).toMatch(/can't do it: Alliance only/);
   });
 
+  it("shares each page of a character, and never the gold you track", async () => {
+    for (const [show, code] of [["gear", "g"], ["about", "a"], ["upgrades", "u"]] as const) {
+      const id = cid("sh", "char", code, "aria-stonefield");
+      expect(ids(await run("character", { show }))).toContain(id);
+      const r = await click(id);
+      expect(r.ephemeral).toBe(false);
+      expect(r.controls).toBeUndefined();
+      expect(r.embeds[0]?.footer).toMatch(/^📣 Shared by Player/);
+      expect(r.embeds[0]?.image).toBe(show === "upgrades" ? "upgrades.png" : "character.png");
+    }
+    await run("settings", { amount: "1c" }, "cash");
+    expect(renderText(await click(cid("sh", "char", "u", "aria-stonefield")))).not.toMatch(/you track|more gold|afford/);
+    await run("settings", { amount: "50g" }, "cash");
+    expect(renderText(await click(cid("sh", "char", "u", "aria-stonefield")))).not.toMatch(/you track|50g/);
+  });
+
+  it("shares a quest chain and an item's sources without your own progress", async () => {
+    const chain = await click(cid("is"), ["9100"]);
+    expect(ids(chain)).toContain(cid("sh", "quest", 3, 9100));
+    const r = await click(cid("sh", "quest", 3, 9100));
+    expect(r.ephemeral).toBe(false);
+    expect(r.embeds[0]?.image).toBe("quest-chain.png");
+    expect(renderText(r)).toMatch(/Miller's Belt\*\* comes from the quest[\s\S]*A Torn Map/);
+    expect(renderText(r)).not.toMatch(/✅|📖|Next for you|in your log/);
+    expect(ids(await click(cid("ib", 9100)))).toContain(cid("sh", "source", 9100));
+    const source = await click(cid("sh", "source", 9100));
+    expect(source).toMatchObject({ ephemeral: false });
+    expect(source.embeds[0]?.image).toBe("source.png");
+  });
+
   it("keeps within Discord's limits", () => {
     for (const a of ["ch", "ib", "qc", "so"] as const) expect(responseMode(a)).toBe("update");
     expect(responseMode("is")).toBe("new");

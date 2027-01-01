@@ -52,7 +52,7 @@ import { depthFields } from "./depth-render";
 import { helpCard, helpOverview } from "./help";
 import { createPanel } from "./panel";
 import { handleSetupComponent, isSetupComponent, SETUP_START, setupStart, withWelcome } from "./setup";
-import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
+import { COLORS, clip, confidence, dots, errorReply, g, gs, marketFooter, pct, roi, sellTime, shareButton, shareChoiceButton, signed, type Control, type Embed, type EmbedField, type ModalSpec, type Reply } from "./render";
 import { dealTips, profitLine, tip } from "./render";
 import { CARD, WIDE_W, iconImages, messageCard, renderCardPng } from "./card";
 import { buyMeter, plan as tradePlan, tabRow, TAB_TITLE, type StockTab } from "./stock";
@@ -1020,6 +1020,7 @@ async function timing(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
       [
         { kind: "button", id: cid("pr", item.id, qty), label: "Price now", emoji: "💰", style: "primary" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
+        ...(t.hourly || t.weekly || t.hours || t.weekdays ? [shareButton("timing", item.id)] : []),
       ],
     ],
   }, item.id);
@@ -1116,10 +1117,11 @@ async function economy(env: CommandEnv, u: UserCtx): Promise<Reply> {
       },
     ],
     ...(chart ? { files: [{ name: ECONOMY_CHART, data: chart }] } : {}),
+    ...(r.index !== null ? { controls: [[shareButton("economy")]] } : {}),
   };
 }
 
-async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
+async function market(env: CommandEnv, u: UserCtx, share: boolean): Promise<Reply> {
   const ctx = await u.market.context(env.now());
   const lookup = await u.market.lookup(ctx);
   const movers = lookup.infos
@@ -1152,11 +1154,13 @@ async function market(env: CommandEnv, u: UserCtx): Promise<Reply> {
               ? movers.map((m) => `${m.change >= 0 ? "📈" : "📉"} **${m.change >= 0 ? "+" : ""}${(m.change * 100).toFixed(0)}%** ${m.name}: ${g(m.now)} (usually ${g(m.typical)})`).join("\n")
               : "Not enough history.",
           },
-          { name: "Providers", value: await providerLines(env, ctx.now) },
+          // How the bot gets its data matters to the player running it, not to the channel.
+          ...(share ? [] : [{ name: "Providers", value: await providerLines(env, ctx.now) }]),
         ],
         footer: `${ctx.market.namespace} house ${ctx.market.houseId} · ${marketFooter(ctx, u.preferences.timezone)}`,
       },
     ],
+    ...(ctx.snapshot ? { controls: [[shareButton("market")]] } : {}),
   };
 }
 
@@ -1246,8 +1250,8 @@ export function vendorBudget(cash: number, settings: UserCtx["settings"]): numbe
 
 const VENDOR_FLIPS_LISTED = 12;
 
-/** Only what is listed for less than a vendor pays, most total profit first. */
-async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
+/** Only what is listed for less than a vendor pays, most total profit first. A shared copy shows prices and percent only, like /deals. */
+async function vendorFlips(env: CommandEnv, u: UserCtx, share: boolean): Promise<Reply> {
   const ctx = await u.market.context(env.now());
   const { dealInputs, cash, lookup } = await engineInputs(env, u, ctx);
   const budget = vendorBudget(cash, u.settings);
@@ -1274,8 +1278,10 @@ async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
   controls.push([
     { kind: "button", id: cid("vf"), label: "Refresh", emoji: "🔄", style: "secondary" },
     { kind: "button", id: cid("m", "alerts", "view"), label: "Alerts", emoji: "🔔", style: "secondary" },
+    ...(r.deals.length ? [shareButton("vendor")] : []),
   ]);
   if (!r.deals.length) {
+    if (share) throw new UserError("There are no vendor flips to share right now.");
     const ok = r.actionable && priced;
     const { files, ...image } = await cardImage(DEALS_CARD, messageCard("No vendor flips right now", explanation, ok ? "neutral" : "watch", footer, WIDE_W));
     return withDashboard(env, {
@@ -1293,8 +1299,8 @@ async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
   const svg = dealsCardSvg({
     title: "Vendor flips",
     totalLabel: "profit",
-    total,
-    perDeal: budget,
+    total: share ? null : total,
+    perDeal: share ? null : budget,
     footer,
     rows: shown.map((x) => ({
       name: x.itemName,
@@ -1304,10 +1310,10 @@ async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
       buyAt: x.maxUnitPrice,
       listAt: x.targetUnitPrice,
       vendor: true,
-      profit: x.expectedProfit,
+      profit: share ? null : x.expectedProfit,
       roiBps: x.roiBps,
-      quantity: x.buyQuantity,
-      notes: dots(`costs ${gs(x.totalCost)}`, x.roiBps !== null && `${roi(x.roiBps)} return`, x.confidence !== "high" && "check vendor price"),
+      quantity: share ? null : x.buyQuantity,
+      notes: dots(!share && `costs ${gs(x.totalCost)}`, !share && x.roiBps !== null && `${roi(x.roiBps)} return`, x.confidence !== "high" && "check vendor price"),
     })),
   });
   const { files, ...image } = await cardImage(DEALS_CARD, svg);
@@ -1321,7 +1327,7 @@ async function vendorFlips(env: CommandEnv, u: UserCtx): Promise<Reply> {
         description: [
           "🏪 Buy on the auction house, sell to any vendor. Prices are up to an hour old, so check in game first.",
           r.deals.some((x) => x.confidence !== "high") && "🟡 The vendor price is from Classic: check the item's sell price before you buy.",
-          ...rest.map(({ x, i }) => `${i + 1}. **${x.itemName}**: buy ${x.buyQuantity} at ≤ ${g(x.maxUnitPrice)}, vendor pays ${g(x.targetUnitPrice)}, ${signed(x.expectedProfit)}${x.confidence !== "high" ? " 🟡" : ""}`),
+          ...rest.map(({ x, i }) => `${i + 1}. **${x.itemName}**: buy ${share ? "" : `${x.buyQuantity} `}at ≤ ${g(x.maxUnitPrice)}, vendor pays ${g(x.targetUnitPrice)}, ${share ? `+${roi(x.roiBps)}` : signed(x.expectedProfit)}${x.confidence !== "high" ? " 🟡" : ""}`),
           r.found > r.deals.length && `…and ${r.found - r.deals.length} smaller ones.`,
           credits && `-# ${credits}`,
         ].filter(Boolean).join("\n"),
@@ -1446,14 +1452,20 @@ function shortDay(d: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(d);
 }
 
+/** "+12%" / "-4%": profit as percent of what was spent. */
+function signedRoi(profit: number, cost: number): string {
+  if (cost <= 0) return "n/a";
+  return `${profit > 0 ? "+" : ""}${roi(Math.round((profit * 10_000) / cost))}`;
+}
+
 /** One-line verdict on whether to trust /deals, from the replay. */
-function backtestVerdict(r: BacktestResult): string {
+function backtestVerdict(r: BacktestResult, amount: (profit: number, cost: number) => string): string {
   const s = r.summary;
   const done = s.sold + s.unsold;
   if (done < BACKTEST_MIN_TRADES)
     return `⏳ **Too early to judge**: only ${done} finished deal${done === 1 ? "" : "s"} to check so far. More history makes this sharper.`;
   const rate = Math.round((s.hitRate ?? 0) * 100);
-  const sold = `${rate}% of deals sold within ${r.holdDays} days and they made **${signed(s.profit)}**`;
+  const sold = `${rate}% of deals sold within ${r.holdDays} days and they made **${amount(s.profit, s.invested)}**`;
   if ((s.hitRate ?? 0) >= 0.7 && s.profit > 0) return `🟢 **Worth following**: ${sold}.`;
   if ((s.hitRate ?? 0) >= 0.5 && s.profit > 0) return `🟡 **Mixed**: ${sold}. Stick to the safer picks.`;
   return `🔴 **Be careful**: ${sold}.`;
@@ -1478,6 +1490,8 @@ async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
   }
   const r = result;
   const s = r.summary;
+  // Trades are sized to the player's gold, so a shared copy gives every result in percent of what was spent.
+  const amount = (profit: number, cost: number) => (inv.share ? signedRoi(profit, cost) : signed(profit));
   const tz = u.preferences.timezone;
   const fields: EmbedField[] = [];
   const done = s.sold + s.unsold;
@@ -1490,8 +1504,8 @@ async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
       name: "📊 Results",
       value: [
         dots(`✅ **${s.sold}** sold`, `❌ **${s.unsold}** didn't`, s.open > 0 && `⏳ ${s.open} still open`),
-        done ? `💰 **${signed(s.profit)}** on ${gs(s.invested)} spent (${roi(s.invested > 0 ? Math.floor((s.profit * 10_000) / s.invested) : null)})` : null,
-        done ? `🎯 The bot expected ${signed(s.expectedProfit)}` : null,
+        done && inv.share ? `💰 **${amount(s.profit, s.invested)}** return` : done ? `💰 **${signed(s.profit)}** on ${gs(s.invested)} spent (${roi(s.invested > 0 ? Math.floor((s.profit * 10_000) / s.invested) : null)})` : null,
+        done ? `🎯 The bot expected ${amount(s.expectedProfit, s.invested)}` : null,
         s.medianHoursToSell !== null ? `⏱️ Typical sale after ${hoursText(s.medianHoursToSell)}${s.medianExpectedHours !== null ? ` (bot guessed ${hoursText(s.medianExpectedHours)})` : ""}` : null,
       ]
         .filter(Boolean)
@@ -1504,20 +1518,20 @@ async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
         value: groups
           .map((c) => {
             const gr = r.byConfidence[c];
-            return dots(confidence(c), `${Math.round((gr.hitRate ?? 0) * 100)}% sold`, signed(gr.profit));
+            return dots(confidence(c), `${Math.round((gr.hitRate ?? 0) * 100)}% sold`, amount(gr.profit, gr.invested));
           })
           .join("\n"),
       });
     const finished = r.trades.filter((t) => t.outcome !== "open").sort((a, b) => b.profit! - a.profit!);
     const line = (t: BacktestTrade) =>
-      dots(`${t.outcome === "sold" ? "✅" : "❌"} ${t.itemName}`, shortDay(t.at, tz), `**${signed(t.profit!)}**`, t.outcome === "sold" ? `sold in ${hoursText(t.hoursToSell!)}` : "never hit the price");
+      dots(`${t.outcome === "sold" ? "✅" : "❌"} ${t.itemName}`, shortDay(t.at, tz), `**${amount(t.profit!, t.cost)}**`, t.outcome === "sold" ? `sold in ${hoursText(t.hoursToSell!)}` : "never hit the price");
     if (finished.length) fields.push({ name: "🏆 Best", value: clip(finished.slice(0, 3).map(line).join("\n")) });
     const worst = finished.slice(3).filter((t) => t.profit! < 0).slice(-3).reverse();
     if (worst.length) fields.push({ name: "💸 Worst", value: clip(worst.map(line).join("\n")) });
   }
   fields.push({
     name: "ℹ️ How this works",
-    value: `Replays /deals once a day (top 5, up to ${g(budget)} each) using only the prices known that day. A deal counts as sold if the lowest price later reached its listing price within ${BACKTEST_HOLD_DAYS} days; if not, it is sold off at the last price. Live sources can't be replayed, so this checks the stored Blizzard hourly prices.`,
+    value: `Replays /deals once a day (top 5${inv.share ? "" : `, up to ${g(budget)} each`}) using only the prices known that day. A deal counts as sold if the lowest price later reached its listing price within ${BACKTEST_HOLD_DAYS} days; if not, it is sold off at the last price. Live sources can't be replayed, so this checks the stored Blizzard hourly prices.`,
   });
   const period = r.from && r.to ? `${shortDay(r.from, tz)} to ${shortDay(r.to, tz)} · ${r.runs} day${r.runs === 1 ? "" : "s"} replayed` : null;
   return {
@@ -1525,7 +1539,7 @@ async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
     embeds: [
       {
         title: `🧪 /deals track record · last ${days} days`,
-        description: [r.note ? `⏳ ${r.note}` : backtestVerdict(r), period].filter(Boolean).join("\n"),
+        description: [r.note ? `⏳ ${r.note}` : backtestVerdict(r, amount), period].filter(Boolean).join("\n"),
         color: r.note || done < BACKTEST_MIN_TRADES ? COLORS.info : (s.hitRate ?? 0) >= 0.7 && s.profit > 0 ? COLORS.ok : (s.hitRate ?? 0) >= 0.5 && s.profit > 0 ? COLORS.warn : COLORS.error,
         fields,
         footer: dots("Past results don't guarantee future ones", marketFooter(ctx, tz)),
@@ -1534,6 +1548,7 @@ async function backtest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<R
     controls: [
       [
         { kind: "button", id: cid("m", "deals"), label: "Deals now", emoji: "💰", style: "success" },
+        ...(s.trades ? [shareButton("backtest", days, asked ?? 0)] : []),
         { kind: "button", id: cid("hm"), label: "Browse", emoji: "🗂️", style: "primary" },
       ],
     ],
@@ -1547,7 +1562,8 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
   const result = findCraftOpportunities({
     recipes,
     character: { professions: u.character.professions, knownRecipeIds: u.character.knownRecipeIds },
-    holdings: unlisted,
+    // A shared copy prices every material as bought, and says nothing about the player's stock.
+    holdings: inv.share ? new Map() : unlisted,
     market: lookup,
     settings: u.settings,
     freshness: ctx.freshness,
@@ -1560,14 +1576,14 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
     embeds: [
       {
         title: "🔨 Craft opportunities",
-        description: result.actionable ? `${result.explanation}\n✅ recipe you know · ❔ you can learn it (not confirmed)` : `⚠️ ${result.explanation}`,
+        description: result.actionable ? inv.share ? result.explanation : `${result.explanation}\n✅ recipe you know · ❔ you can learn it (not confirmed)` : `⚠️ ${result.explanation}`,
         color: result.actionable ? COLORS.info : COLORS.warn,
         fields: result.opportunities.map((o, i) => ({
           name: `${i + 1}. ${o.crafts > 1 ? `${o.crafts}× ` : ""}${o.recipeName}`,
           value: clip(
             [
               dots(profitLine(o.expectedProfit ?? 0, o.roiBps), tip(trustTip(o.confidence))),
-              `${o.status === "known" ? "✅" : "❔"} ${o.profession} ${o.skillRequired} · makes ${o.outputQuantity}${o.outputName !== o.recipeName ? ` ${o.outputName}` : ""}`,
+              `${inv.share ? "📘" : o.status === "known" ? "✅" : "❔"} ${o.profession} ${o.skillRequired} · makes ${o.outputQuantity}${o.outputName !== o.recipeName ? ` ${o.outputName}` : ""}`,
               `🧱 ${o.materials.map((m) => `${m.needed} ${m.itemName}${m.fromStock ? ` (${m.fromStock} owned)` : ""}${m.source === "vendor" ? " (vendor)" : ""}`).join(", ")}`,
               `🛒 Spend ${gs(o.cashOutlay)}${o.stockOpportunityCost ? ` + ${gs(o.stockOpportunityCost)} of your stock` : ""}`,
               `🏷️ List at **${o.targetUnitPrice !== null ? g(o.targetUnitPrice) : "?"}** · ${o.competition.units} competing`,
@@ -1578,6 +1594,7 @@ async function craftOpportunities(env: CommandEnv, inv: Invocation, u: UserCtx):
       },
     ],
   };
+  if (result.opportunities.length) reply.controls = [[shareButton("crafts", int(inv, "crafts") ?? 1, str(inv, "profession"))]];
   const credit = creditsField(referenceCredits(lookup.referenceSources));
   if (credit) reply.embeds[0]!.fields = [...(reply.embeds[0]!.fields ?? []), credit];
   return withIcon(env, reply, result.opportunities[0]?.outputItemId);
@@ -1610,17 +1627,21 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
   });
   // Still the untouched starting bankroll: the plan is sized on a number the player never set.
   const defaultCash = cash === DEFAULT_STARTING_BANKROLL && u.preferences.startingBankrollCopper === DEFAULT_STARTING_BANKROLL;
+  const hide = inv.share === "safe";
+  if (inv.share && !plan.allocations.length) throw new UserError("There's nothing in your plan to share right now.");
+  const shareArgs = ["plan", money(inv, "budget") ?? 0, int(inv, "horizon") ?? 0] as const;
   if (inv.view !== "full" && plan.allocations.length) {
     const outputOf = new Map(recipes.map((r) => [r.id, r.outputItemId]));
     const iconId = (a: (typeof plan.allocations)[number]) => (a.kind === "craft" ? (outputOf.get(a.itemOrRecipeId) ?? null) : a.itemOrRecipeId);
     const top = plan.allocations;
     const icons = await iconImages(env.icons, top.slice(0, INVEST_ON_CARD).map(iconId).filter((x): x is number => x !== null), CARD_ICON_WAIT_MS, env.fetchIcon);
     const svg = investCardSvg({
+      hideGold: hide,
       budget: plan.budget,
       allocated: plan.allocated,
       unallocated: plan.unallocated,
       profit: plan.expectedProfit,
-      warning: !plan.actionable ? plan.explanation : defaultCash ? "Cash is still the default amount: set yours with /settings cash" : null,
+      warning: !plan.actionable ? plan.explanation : defaultCash && !inv.share ? "Cash is still the default amount: set yours with /settings cash" : null,
       footer: marketFooter(ctx, u.preferences.timezone),
       rows: top.map((a) => {
         const m = /^(.+?)\s+([\d,]+)\s*×\s*(.+?)(?:,.*)?$/.exec(a.label);
@@ -1633,7 +1654,7 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
           bucket: a.bucket as InvestBucket,
           capital: a.capital,
           profit: a.expectedProfit,
-          note: shortReason(a.reason),
+          note: shortReason(hide ? a.reason.replace(/ ?Reduced from .*$/, "") : a.reason),
         };
       }),
     });
@@ -1643,10 +1664,10 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
       ephemeral: true,
       embeds: [
         {
-          title: image.image ? "" : `🧭 Investment plan: ${signed(plan.expectedProfit)} est. profit`,
+          title: image.image ? "" : hide ? "🧭 Investment plan" : `🧭 Investment plan: ${signed(plan.expectedProfit)} est. profit`,
           description: [
-            `🧭 Spend **${gs(plan.allocated)}** of ${g(plan.budget)} in this order · keeps ${g(plan.reserve)} in reserve`,
-            ...(image.image ? [] : plan.allocations.map((a, i) => `${i + 1}. ${a.label}: ${gs(a.capital)} → **${signed(a.expectedProfit)}**`)),
+            hide ? "🧭 What to buy and craft, in this order. Gold amounts are hidden." : `🧭 Spend **${gs(plan.allocated)}** of ${g(plan.budget)} in this order · keeps ${g(plan.reserve)} in reserve`,
+            ...(image.image ? [] : plan.allocations.map((a, i) => hide ? `${i + 1}. ${allocationName(a.label)}: **${signedRoi(a.expectedProfit, a.capital)}**` : `${i + 1}. ${a.label}: ${gs(a.capital)} → **${signed(a.expectedProfit)}**`)),
             credits && `-# ${credits}`,
           ].filter(Boolean).join("\n"),
           color: plan.actionable ? COLORS.ok : COLORS.warn,
@@ -1658,7 +1679,8 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
       controls: [
         [
           { kind: "button", id: cid("m", "invest"), label: "Refresh", emoji: "🔄", style: "secondary" },
-          { kind: "button", id: cid("v", "i", money(inv, "budget") ?? undefined, int(inv, "horizon") ?? undefined), label: "Details", emoji: "📋", style: "secondary" },
+          { kind: "button", id: cid("v", "i", money(inv, "budget") ?? 0, int(inv, "horizon") ?? undefined), label: "Details", emoji: "📋", style: "secondary" },
+          shareChoiceButton(...shareArgs),
         ],
       ],
     });
@@ -1693,11 +1715,14 @@ async function invest(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
         footer: marketFooter(ctx, u.preferences.timezone),
       },
     ],
-    ...(plan.allocations.length ? { controls: [[{ kind: "button", id: cid("m", "invest"), label: "Picture", emoji: "🖼️", style: "secondary" }]] } : {}),
+    ...(plan.allocations.length ? { controls: [[{ kind: "button", id: cid("m", "invest"), label: "Picture", emoji: "🖼️", style: "secondary" }, shareChoiceButton(...shareArgs)]] } : {}),
   });
 }
 
 const INVEST_CARD = "invest.png";
+
+/** "Buy 40 × Copper Bar, …" → "Buy Copper Bar": what to do, without how many. */
+const allocationName = (label: string) => label.replace(/\s+[\d,]+\s*×\s*/, " ").replace(/,.*$/, "");
 
 /** "Eligible (unverified); safe bet; 26 competing unit(s) listed." → "safe bet · 26 rivals" */
 function shortReason(reason: string): string {
@@ -2013,21 +2038,29 @@ function portfolioWithoutGold(view: Awaited<ReturnType<typeof getPortfolioView>>
   };
 }
 
-/** Ask what to share from the portfolio before posting anything. */
-export function portfolioShareChoice(): Reply {
+const SHARE_CHOICES = {
+  o: { title: "📣 Share your portfolio", hidden: "shows what you hold and your returns in percent", full: "includes your cash, costs and profit" },
+  plan: { title: "📣 Share your plan", hidden: "shows what to buy and craft, with returns in percent", full: "includes your budget, quantities and profit" },
+  profit: { title: "📣 Share your profit", hidden: "shows your sales and returns in percent", full: "includes your costs and profit in gold" },
+} as const;
+
+/** Ask what to share from a screen about the player's own gold before posting anything. */
+export function shareChoice(kind = "o", ...args: string[]): Reply | null {
+  if (!Object.hasOwn(SHARE_CHOICES, kind)) return null;
+  const text = SHARE_CHOICES[kind as keyof typeof SHARE_CHOICES];
   return {
     ephemeral: true,
     embeds: [
       {
-        title: "📣 Share your portfolio",
-        description: "Everyone in the channel will see it.\n🙈 **Hide gold** shows what you hold and your returns in percent.\n💰 **Show everything** includes your cash, costs and profit.",
+        title: text.title,
+        description: `Everyone in the channel will see it.\n🙈 **Hide gold** ${text.hidden}.\n💰 **Show everything** ${text.full}.`,
         color: COLORS.info,
       },
     ],
     controls: [
       [
-        { kind: "button", id: cid("sh", "o", "h"), label: "Hide gold", emoji: "🙈", style: "primary" },
-        { kind: "button", id: cid("sh", "o", "f"), label: "Show everything", emoji: "💰", style: "secondary" },
+        { kind: "button", id: cid("sh", kind, "h", ...args), label: "Hide gold", emoji: "🙈", style: "primary" },
+        { kind: "button", id: cid("sh", kind, "f", ...args), label: "Show everything", emoji: "💰", style: "secondary" },
       ],
     ],
   };
@@ -2075,13 +2108,29 @@ async function profit(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
   const now = env.now();
   const r = await env.ledger.profit(u.userId, { since: new Date(now.getTime() - days * 86_400_000), timeZone: u.preferences.timezone });
   const p = await env.ledger.portfolio(u.userId);
+  const span = `last ${days} day${days === 1 ? "" : "s"}`;
+  const sales = `${r.total.sales} sale${r.total.sales === 1 ? "" : "s"}`;
+  if (inv.share === "safe") {
+    return {
+      ephemeral: true,
+      embeds: [
+        {
+          title: `${r.total.pnl >= 0 ? "📈" : "📉"} Profit, ${span}${r.total.cost > 0 ? `: ${signedRoi(r.total.pnl, r.total.cost)}` : ""}`,
+          description: [dots(sales, "gold amounts are hidden"), p.realized.costOfGoodsSold > 0 && `All-time return: **${signedRoi(p.realized.pnl, p.realized.costOfGoodsSold)}**. Unsold items aren't counted.`].filter(Boolean).join("\n"),
+          color: r.total.pnl >= 0 ? COLORS.ok : COLORS.warn,
+          fields: r.days.length ? [{ name: "By day", value: clip(dayBars(r.days.slice(-14), true)) }] : [],
+          footer: `Days in ${u.preferences.timezone}`,
+        },
+      ],
+    };
+  }
   return {
     ephemeral: true,
     embeds: [
       {
-        title: `${r.total.pnl >= 0 ? "📈" : "📉"} Profit, last ${days} day${days === 1 ? "" : "s"}: ${r.total.pnl > 0 ? "+" : ""}${g(r.total.pnl)}`,
+        title: `${r.total.pnl >= 0 ? "📈" : "📉"} Profit, ${span}: ${r.total.pnl > 0 ? "+" : ""}${g(r.total.pnl)}`,
         description: [
-          dots(`${r.total.sales} sale${r.total.sales === 1 ? "" : "s"}`, `proceeds ${g(r.total.proceeds)}`, `cost ${g(r.total.cost)}`, `expenses ${g(r.total.expenses)}`),
+          dots(sales, `proceeds ${g(r.total.proceeds)}`, `cost ${g(r.total.cost)}`, `expenses ${g(r.total.expenses)}`),
           `All-time: **${g(p.realized.pnl)}**. Unsold items aren't counted.`,
         ].join("\n"),
         color: r.total.pnl >= 0 ? COLORS.ok : COLORS.warn,
@@ -2089,6 +2138,7 @@ async function profit(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
         footer: `Days in ${u.preferences.timezone}`,
       },
     ],
+    ...(r.days.length || p.realized.pnl !== 0 ? { controls: [[shareChoiceButton("profit", days)]] } : {}),
   };
 }
 
@@ -2108,13 +2158,13 @@ async function undo(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Reply
 }
 
 /** One line per day with a bar scaled to the largest absolute day. */
-function dayBars(days: { day: string; pnl: number; sales: number }[]): string {
+function dayBars(days: { day: string; pnl: number; sales: number }[], hideGold = false): string {
   const max = Math.max(1, ...days.map((d) => Math.abs(d.pnl)));
   return days
     .map((d) => {
       const n = d.pnl === 0 ? 0 : Math.max(1, Math.round((Math.abs(d.pnl) / max) * 8));
       const bar = (d.pnl >= 0 ? "🟩" : "🟥").repeat(n) || "▫️";
-      return `\`${d.day.slice(5)}\` ${bar} ${d.pnl > 0 ? "+" : ""}${g(d.pnl)} (${d.sales})`;
+      return `\`${d.day.slice(5)}\` ${bar}${hideGold ? "" : ` ${d.pnl > 0 ? "+" : ""}${g(d.pnl)}`} (${d.sales})`;
     })
     .join("\n");
 }
@@ -2464,7 +2514,7 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
     const u = await userCtx(env, inv.caller);
     if (inv.name === "setup") return await setupStart(env, u);
     // The market board is the starting screen: /menu, 🏠 Home and /browse with no category all open it.
-    if (inv.name === "menu") return await marketBoard(env, u);
+    if (inv.name === "menu") return await marketBoard(env, u, !!inv.share);
     if (inv.name === "panel") return await createPanel(env, u, inv.caller.channelId, inv.caller.guildId, bool(inv, "gold"));
     switch (inv.name) {
       case "price":
@@ -2474,7 +2524,7 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
         return inv.options.stats ? await withStats(env, u, card, Number(inv.options.item)) : card;
       }
       case "market":
-        return await market(env, u);
+        return await market(env, u, !!inv.share);
       case "browse":
         return await browse(env, { category: str(inv, "category"), sort: str(inv, "sort"), page: int(inv, "page"), show: str(inv, "show") }, u);
       case "timing":
@@ -2482,16 +2532,16 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
       case "economy":
         return await economy(env, u);
       case "character":
-        return await characterCommand(env, { name: str(inv, "name"), show: inv.subcommand ?? str(inv, "show") }, u);
+        return await characterCommand(env, { name: str(inv, "name"), show: inv.subcommand ?? str(inv, "show"), share: !!inv.share }, u);
       case "source": {
         const item = reqStr(inv, "item");
         const id = Number(/^(?:item|quest):(\d+)$/.exec(item)?.[1]);
         if (inv.subcommand === "all" && id) return await itemSourceReply(env, id, u, { list: true });
-        if (item.startsWith("quest:") && id) return await questChainReply(env, id, u, int(inv, "reward"));
+        if (item.startsWith("quest:") && id) return await questChainReply(env, id, u, int(inv, "reward"), !!inv.share);
         return await sourceCommand(env, item, u);
       }
       case "deals":
-        return inv.subcommand === "vendor" ? await vendorFlips(env, u) : await deals(env, inv, u);
+        return inv.subcommand === "vendor" ? await vendorFlips(env, u, !!inv.share) : await deals(env, inv, u);
       case "backtest":
         return await backtest(env, inv, u);
       case "craft":

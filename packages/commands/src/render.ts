@@ -1,6 +1,7 @@
 import { formatAge, formatLocal, formatMoney } from "@fgl/core";
 import { formatBps, markupTip, speedTip, trustTip, type Confidence, type Tip } from "@fgl/engine";
 import type { MarketContext } from "@fgl/market";
+import { cid } from "./ids";
 
 export interface EmbedField {
   name: string;
@@ -52,6 +53,16 @@ export interface Reply {
    * and deletes the channel's previous panel message.
    */
   post?: { reply: Reply; panelId: number; replacesMessageId: string | null };
+}
+
+/** The 📣 Share button: posts a copy of the reply in the channel (see `share` in interactions.ts). */
+export function shareButton(...args: (string | number | undefined)[]): Control {
+  return { kind: "button", id: cid("sh", ...args), label: "Share", emoji: "📣", style: "secondary" };
+}
+
+/** The Share button of a screen about the player's own gold: asks first whether to hide the amounts. */
+export function shareChoiceButton(...args: (string | number | undefined)[]): Control {
+  return { kind: "button", id: cid("shO", ...args), label: "Share", emoji: "📣", style: "secondary" };
 }
 
 /** Embed edge colors, from the game: uncommon green, quest gold, error red and frame bronze. */
