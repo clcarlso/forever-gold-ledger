@@ -71,6 +71,7 @@ describe("/browse", () => {
     expect(ids(r)).toEqual(expect.arrayContaining([cid("br", "price", "ore", 1), cid("br", "price", "herb", 1), cid("br", "deal", "all", 1), cid("br", "over", "all", 1), cid("hm", "more")]));
     expect(ids(r)).not.toContain(cid("s"));
     expect(r.controls!.length).toBeLessThanOrEqual(4);
+    expect(ids(r)).toContain(cid("sh", "board"));
     for (const row of r.controls!) expect(row.length).toBeLessThanOrEqual(5);
   });
 
@@ -253,6 +254,20 @@ describe("filtering a category by type", () => {
     expect(names(r)).toHaveLength(3);
   });
 
+  it("shares the board and a table as public copies of the same view", async () => {
+    const board = await press(cid("sh", "board"));
+    expect(board).toMatchObject({ ephemeral: false });
+    expect(board.controls).toBeUndefined();
+    expect(board.embeds[0]!.image).toBe("market.png");
+    expect(renderText(board)).not.toMatch(/Tap a category/);
+    const table = await press(cid("bs", "ore"), ["supply"]);
+    expect(button(table, "Share")!.id).toBe(cid("sh", "browse", "supply", "ore", 1));
+    const copy = await press(button(table, "Share")!.id);
+    expect(copy.ephemeral).toBe(false);
+    expect(copy.embeds[0]!.image).toBe("browse.png");
+    expect(copy.files![0]!.data.equals(table.files![0]!.data)).toBe(true);
+  });
+
   it("switches weapons and armor between prices and stats, and keeps the view", async () => {
     const base = { slot: 17, quality: 3, itemLevel: 40, requiredLevel: 35, classMask: -1, armor: 0, dps: 30, budget: 40, stats: {}, speed: 3, spread: 0.4 };
     const item = (id: number, name: string, x: Partial<GearItem>): [number, GearItem] => [id, { id, name, itemClass: 2, subclass: 8, known: true, ...base, ...x }];
@@ -296,6 +311,12 @@ describe("filtering a category by type", () => {
     expect(text).toMatch(/Chance on hit: Burns the target/);
     expect(text).toMatch(/"Still warm\."/);
     expect(button(card, "Back to Two-hand swords")!.id).toBe(cid("br", "price", "weapon.8~s", 1));
+    // Sharing keeps the stats, on the table and on the card.
+    expect(button(r, "Share")!.id).toBe(cid("sh", "browse", "price", "weapon.8~s", 1));
+    expect(button(card, "Share")!.id).toBe(cid("sh", "p", 990002, 1, "s"));
+    const shared = await press(button(card, "Share")!.id);
+    expect(shared.ephemeral).toBe(false);
+    expect(renderText(shared)).toMatch(/Chance on hit: Burns the target/);
     // Other categories have no stats to show.
     expect(button(await run({ category: "ore", show: "stats" }), "Show prices")).toBeUndefined();
   });

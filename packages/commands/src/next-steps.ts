@@ -80,6 +80,12 @@ export function withNextSteps(command: string, subcommand: string | undefined, r
   const present = new Set(rows.flat().map((c) => c.id));
   const add = steps.map((s) => BUTTON[s]).filter((b) => !present.has(b.id));
   const browse = BUTTON.menu;
+  // A Share button with a row to itself moves in with the follow-ups.
+  const lone = rows[rows.length - 1];
+  if (lone?.length === 1 && /^fgl:shO?(:|$)/.test(lone[0]!.id)) {
+    lone.push(...add.slice(-4));
+    return { ...reply, controls: rows };
+  }
   if (rows.length < MAX_ROWS) {
     rows.push(add.slice(-5));
     return { ...reply, controls: rows };

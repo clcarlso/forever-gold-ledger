@@ -7,7 +7,7 @@
 import { BROWSE_PAGE_SIZE, GROUP_SUBTYPES, ITEM_GROUPS, browseGroup, gearDetails, gearReady, getItems, groupOf, itemGroup, itemSubtype, marketOverview, type BrowseGroupKey, type BrowseRow, type BrowseSort, type ItemGroupKey } from "@fgl/market";
 import type { CommandEnv, UserCtx } from "./handlers";
 import { cid } from "./ids";
-import { COLORS, clip, g, marketFooter, type Control, type Reply } from "./render";
+import { COLORS, clip, g, marketFooter, shareButton, type Control, type Reply } from "./render";
 import { iconImages, renderCardPng } from "./card";
 import { browseCardSvg, usualCell } from "./browse-card";
 import { gearListCardSvg } from "./gear-list-card";
@@ -73,7 +73,9 @@ export async function withStats(env: CommandEnv, u: UserCtx, reply: Reply, itemI
   const facts = (await readFacts(env.itemDetails, [itemId], await gearDetails(env.db, snapshot?.id ?? null, [itemId]))).get(itemId);
   if (!facts) return reply;
   const name = (await getItems(env.db, [itemId]))[0]?.name ?? "This item";
-  return { ...reply, embeds: [{ ...first, description: clip([factsText(name, facts), first.description].filter(Boolean).join("\n\n"), 4000) }, ...reply.embeds.slice(1)] };
+  // Its Share button posts the stats too.
+  const controls = reply.controls?.map((r) => r.map((c) => (c.id === cid("sh", "p", itemId, 1) ? { ...c, id: cid("sh", "p", itemId, 1, "s") } : c)));
+  return { ...reply, ...(controls ? { controls } : {}), embeds: [{ ...first, description: clip([factsText(name, facts), first.description].filter(Boolean).join("\n\n"), 4000) }, ...reply.embeds.slice(1)] };
 }
 
 /**
@@ -133,7 +135,7 @@ export const openGroupId = (key: BrowseGroupKey, sort: BrowseSort = key === "all
  * how many items are up, how many are cheap and how prices sit against usual;
  * a tap on a category opens its table.
  */
-export async function marketBoard(env: CommandEnv, u: UserCtx): Promise<Reply> {
+export async function marketBoard(env: CommandEnv, u: UserCtx, share = false): Promise<Reply> {
   const ctx = await u.market.context(env.now());
   const o = await marketOverview(env.db, ctx, { exclude: u.market.ignoredProviders });
   const byKey = new Map(o.groups.map((x) => [x.group, x]));
@@ -166,7 +168,7 @@ export async function marketBoard(env: CommandEnv, u: UserCtx): Promise<Reply> {
       lines.push(`${gr.emoji} **${gr.short}** · ${x.listed} up${x.below ? ` · 🟢 ${x.below} cheap` : ""}`);
     }
   }
-  lines.push("Tap a category to see every item in it, then tap an item for its full price card.");
+  if (!share) lines.push("Tap a category to see every item in it, then tap an item for its full price card.");
 
   const desc = (key: ItemGroupKey) => {
     const x = byKey.get(key)!;
@@ -206,6 +208,7 @@ export async function marketBoard(env: CommandEnv, u: UserCtx): Promise<Reply> {
         { kind: "button", id: openGroupId("all", "over"), label: "Over usual", emoji: "📈", style: "secondary" },
         { kind: "button", id: cid("m", "deals"), label: "Deals", emoji: "💰", style: "secondary" },
         { kind: "button", id: cid("hm", "more"), label: "More", emoji: "🧰", style: "secondary" },
+        ...(ctx.snapshot && o.listed ? [shareButton("board")] : []),
       ],
     ],
   };
@@ -326,6 +329,7 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
         ? { kind: "button", id: cid("br", sort, ref.slice(0, -STATS.length), r.page + 1), label: "Show prices", emoji: "💰", style: "success" }
         : { kind: "button", id: cid("br", sort, ref + STATS, r.page + 1), label: "Show stats", emoji: "📊", style: "success" },
     );
+  if (r.rows.length) buttons.push(shareButton("browse", sort, ref, r.page + 1));
   if (buttons.length) controls.push(buttons);
 
   return {
