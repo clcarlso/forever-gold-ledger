@@ -46,6 +46,12 @@ const caller = { discordUserId: "panel-owner", displayName: "Owner", guildId: "g
 const panelCmd = (options: Invocation["options"] = {}, c = caller): Invocation => ({ name: "panel", options, interactionId: `p-${++seq}`, caller: c });
 
 describe("panel buttons", () => {
+  it("have no Search, and fit two full rows", () => {
+    const rows = panelControls(7);
+    expect(rows.map((r) => r.length)).toEqual([5, 5]);
+    expect(rows.flat().map((c) => c.id)).not.toContain(cid("pS"));
+  });
+
   it("never edit the pinned panel, except 🔄", () => {
     for (const c of panelControls(7).flat()) {
       if (c.kind !== "button") throw new Error("buttons only");
@@ -59,7 +65,7 @@ describe("panel buttons", () => {
     }
   });
 
-  it("price check opens a form whose answer is a new private message", async () => {
+  it("the Search button on panels posted earlier still opens a form whose answer is a new private message", async () => {
     const form = formFor(cid("pS"))!;
     expect(form.id).toBe(cid("pSF"));
     expect(responseMode(parseCid(form.id)!.action)).toBe("new");
@@ -78,7 +84,7 @@ describe("/panel", () => {
     expect(panel.ephemeral).toBe(false);
     expect(panel.files?.[0]?.name).toBe(PANEL_FILE);
     expect(panel.files![0]!.data.subarray(1, 4).toString()).toBe("PNG");
-    expect(panel.controls?.flat().length).toBe(11);
+    expect(panel.controls?.flat().length).toBe(10);
     await setPanelMessage(env, first.post!.panelId, "msg-1");
 
     const second = await execute(env, panelCmd({ gold: true }));

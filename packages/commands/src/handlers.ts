@@ -308,7 +308,6 @@ async function itemPicker(env: CommandEnv, query: string, qty: number): Promise<
     embeds: [{ title: `🔎 ${rows.length}${rows.length === 25 ? "+" : ""} items match "${clip(query, 60)}"`, description: "Pick one below, or search again with more of the name.", color: COLORS.info }],
     controls: [
       [{ kind: "select", id: cid("pk", qty), placeholder: "Choose an item", options: rows.map((r) => ({ label: clip(r.name, 100), value: String(r.id), description: `Item ${r.id}` })) }],
-      [{ kind: "button", id: cid("s"), label: "Search again", emoji: "🔎", style: "secondary" }],
     ],
   };
 }
@@ -436,7 +435,7 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
   // One step: show the best match right away; other close matches become buttons.
   const ranked = await rankItems(env.db, query, 5);
   if (!ranked.length) {
-    return { ...errorReply(`No item matches "${query}". Try fewer words, e.g. "copper" instead of "copper bar x20".`), controls: [[{ kind: "button", id: cid("s"), label: "Search again", emoji: "🔎", style: "secondary" }]] };
+    return errorReply(`No item matches "${query}". Try fewer words, e.g. "copper" instead of "copper bar x20".`);
   }
   const item = ranked[0]!.item;
   const others = ranked.slice(1).filter((r) => r.score >= 50);
@@ -600,7 +599,6 @@ async function price(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Repl
         { kind: "button", id: cid("v", "p", item.id, qty), label: "Refresh", emoji: "🔄", style: "secondary" },
         { kind: "button", id: cid("pq", item.id, qty), label: "Quantity", emoji: "🔢", style: "secondary" },
         { kind: "button", id: cid("b", item.id, qty, quote.averageUnitPrice ?? quote.lowestUnitPrice ?? undefined), label: "I bought it", emoji: "🛒", style: "success" },
-        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
         { kind: "button", id: cid("sh", "p", item.id, qty), label: "Share", emoji: "📣", style: "secondary" },
       ],
       // Own row: Discord allows 5 buttons per row and the first row is full once Share is added.
@@ -1019,7 +1017,6 @@ async function timing(env: CommandEnv, inv: Invocation, u: UserCtx): Promise<Rep
     controls: [
       [
         { kind: "button", id: cid("pr", item.id, qty), label: "Price now", emoji: "💰", style: "primary" },
-        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
       ],
     ],
   }, item.id);
@@ -2061,7 +2058,6 @@ function menu(): Reply {
       ],
       [
         { kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" },
-        { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
         { kind: "button", id: cid("m", "character"), label: "Character", emoji: "🛡️", style: "secondary" },
         { kind: "button", id: cid("m", "character", "upgrades"), label: "Upgrades", emoji: "⬆️", style: "secondary" },
         { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },

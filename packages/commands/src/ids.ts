@@ -10,7 +10,7 @@ export const ID_PREFIX = "fgl";
 export type Action =
   /** Run a read-only command from the menu: m:<command>[:<subcommand>] */
   | "m"
-  /** Open the search form: s */
+  /** Open the search form: s (no button shows it any more; old messages still have it) */
   | "s"
   /** Search form submitted: sF */
   | "sF"
