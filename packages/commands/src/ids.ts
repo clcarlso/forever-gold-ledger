@@ -83,13 +83,23 @@ export type Action =
   /** The market board (the starting screen), replacing the message: hm; the 🧰 More menu: hm:more. */
   | "hm"
   /** Re-sort a browse table from its "Sort by" list: bs:<group> (value = sort), page 1. */
-  | "bs";
+  | "bs"
+  /** A page of the character card: ch:<g gear|a about|u upgrades>:<slug> */
+  | "ch"
+  /** Where an item comes from, as a new message: is[:<itemId>] (a select's value = item id) */
+  | "is"
+  /** Every source of an item, replacing the message: ib:<itemId> */
+  | "ib"
+  /** A whole quest chain: qc (value = <questId>[:<itemId>]) */
+  | "qc"
+  /** Item or quest picked from the /source list (value = item:<id> or quest:<id>): so */
+  | "so";
 
 export function cid(action: Action, ...args: (string | number | undefined)[]): string {
   return [ID_PREFIX, action, ...args.filter((a) => a !== undefined && a !== "")].join(":").slice(0, 100);
 }
 
-const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "vf", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp", "hm", "bs"]);
+const ACTIONS = new Set<string>(["m", "s", "sF", "pk", "pr", "tm", "pq", "pqF", "b", "db", "bF", "dr", "vf", "dB", "dBF", "sp", "slF", "lp", "lF", "po", "h", "sh", "shO", "pS", "pSF", "pR", "v", "it", "io", "br", "bp", "hm", "bs", "ch", "is", "ib", "qc", "so"]);
 
 /** Parse one of these ids; null for anything else (including the settings panel's own ids). */
 export function parseCid(id: string): { action: Action; args: string[] } | null {
@@ -133,6 +143,10 @@ export function responseMode(action: Action): "form" | "update" | "new" | "share
     case "bp":
     case "hm":
     case "bs":
+    case "ch":
+    case "ib":
+    case "qc":
+    case "so":
       return "update";
     default:
       return "new";

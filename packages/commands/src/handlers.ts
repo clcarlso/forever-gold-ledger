@@ -36,10 +36,11 @@ import {
   type TradingSettings,
 } from "@fgl/engine";
 import { DEFAULT_STARTING_BANKROLL, Ledger, LedgerError, type CharacterRow, type OpResult, type PreferencesRow } from "@fgl/ledger";
-import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy, type VendorPriceSource } from "@fgl/market";
+import { CharacterNotFoundError, characterSlug, countSnapshots, findMissingHours, getItems, getRecipes, policyFor, rankItems, resolveItem, searchItems, type CharacterSnapshot, type CharacterSource, type ItemIconCache, type ItemRow, type MarketContext, type MarketService, type ProviderId, type ProviderPolicy, type GearSource, type ItemDetailSource, type QuestSource, type VendorPriceSource } from "@fgl/market";
 import { findCommand } from "./spec";
-import { browse, marketBoard, withCategory } from "./browse";
+import { browse, marketBoard, withCategory, withStats } from "./browse";
 import { alertsCommand, handleAlertComponent, isAlertComponent, watchCommand } from "./alerts";
+import { characterCommand, itemSourceReply, questChainReply, sourceChoices, sourceCommand } from "./character";
 import { getPortfolioView } from "./dashboard";
 import { cid } from "./ids";
 import { withNextSteps } from "./next-steps";
@@ -86,6 +87,12 @@ export interface CommandEnv {
   icons?: ItemIconCache;
   /** Where vendor sell prices are downloaded from (unset = off). */
   vendorPrices?: VendorPriceSource;
+  /** Quests and item sources for /source (unset = off). */
+  quests?: QuestSource;
+  /** Gear stats for upgrades (unset = off). */
+  gear?: GearSource;
+  /** Exact stats of one item from Blizzard, to confirm upgrades. */
+  itemDetails?: ItemDetailSource;
   /** Downloads icon images for the picture cards (tests pass a stub). Default: global fetch. */
   fetchIcon?: typeof fetch;
 }
@@ -903,6 +910,7 @@ async function priceCard(
           ],
           [
             { kind: "button", id: cid("sh", "p", id, d.qty), label: "Share", emoji: "📣", style: "secondary" },
+            ...(env.quests ? [{ kind: "button", id: cid("is", id), label: "Where from", emoji: "📍", style: "secondary" } satisfies Control] : []),
           ],
         ],
   };
@@ -2032,7 +2040,7 @@ function menu(): Reply {
     embeds: [
       {
         title: "🧰 More",
-        description: "💰 **Deals** to flip now · 🏪 **Vendor flips** to buy and sell to a vendor · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 📒 **Portfolio** and 📈 **Profit** for what you hold and made · 📊 **Market** and 🏦 **Economy** for the big picture.",
+        description: "💰 **Deals** to flip now · 🏪 **Vendor flips** to buy and sell to a vendor · 🔨 **Crafts** worth making · 🧭 **Plan** for your gold · 📒 **Portfolio** and 📈 **Profit** for what you hold and made · 📊 **Market** and 🏦 **Economy** for the big picture · 🛡️ **Character** and ⬆️ **Upgrades** for your gear.",
         color: COLORS.info,
       },
     ],
@@ -2054,6 +2062,8 @@ function menu(): Reply {
       [
         { kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" },
         { kind: "button", id: cid("s"), label: "Search", emoji: "🔎", style: "secondary" },
+        { kind: "button", id: cid("m", "character"), label: "Character", emoji: "🛡️", style: "secondary" },
+        { kind: "button", id: cid("m", "character", "upgrades"), label: "Upgrades", emoji: "⬆️", style: "secondary" },
         { kind: "button", id: SETUP_START, label: "Setup", emoji: "🚀", style: "secondary" },
       ],
     ],
@@ -2458,16 +2468,28 @@ async function executeCommand(env: CommandEnv, inv: Invocation): Promise<Reply> 
     if (inv.name === "panel") return await createPanel(env, u, inv.caller.channelId, inv.caller.guildId, bool(inv, "gold"));
     switch (inv.name) {
       case "price":
-      case "search":
-        return await price(env, inv, u);
+      case "search": {
+        const card = await price(env, inv, u);
+        // Opened from a list of stats: what the item does comes first.
+        return inv.options.stats ? await withStats(env, u, card, Number(inv.options.item)) : card;
+      }
       case "market":
         return await market(env, u);
       case "browse":
-        return await browse(env, { category: str(inv, "category"), sort: str(inv, "sort"), page: int(inv, "page") }, u);
+        return await browse(env, { category: str(inv, "category"), sort: str(inv, "sort"), page: int(inv, "page"), show: str(inv, "show") }, u);
       case "timing":
         return await timing(env, inv, u);
       case "economy":
         return await economy(env, u);
+      case "character":
+        return await characterCommand(env, { name: str(inv, "name"), show: inv.subcommand ?? str(inv, "show") }, u);
+      case "source": {
+        const item = reqStr(inv, "item");
+        const id = Number(/^(?:item|quest):(\d+)$/.exec(item)?.[1]);
+        if (inv.subcommand === "all" && id) return await itemSourceReply(env, id, u, { list: true });
+        if (item.startsWith("quest:") && id) return await questChainReply(env, id, u, int(inv, "reward"));
+        return await sourceCommand(env, item, u);
+      }
       case "deals":
         return inv.subcommand === "vendor" ? await vendorFlips(env, u) : await deals(env, inv, u);
       case "backtest":
@@ -2515,7 +2537,8 @@ function ledgerMessage(err: LedgerError): string {
 }
 
 /** Autocomplete for item and recipe options (max 25 choices, per Discord). */
-export async function autocomplete(env: CommandEnv, kind: "item" | "recipe", query: string): Promise<{ name: string; value: string }[]> {
+export async function autocomplete(env: CommandEnv, kind: "item" | "recipe" | "source", query: string): Promise<{ name: string; value: string }[]> {
+  if (kind === "source") return sourceChoices(env, query);
   if (kind === "item") {
     const rows = await searchItems(env.db, query, 25);
     return rows.map((r) => ({ name: `${r.name} (${r.id})`.slice(0, 100), value: String(r.id) }));

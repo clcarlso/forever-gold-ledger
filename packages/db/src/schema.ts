@@ -85,6 +85,50 @@ export const recipeMaterials = pgTable(
   (t) => [primaryKey({ columns: [t.recipeId, t.itemId] }), check("recipe_materials_qty_pos", sql`${t.quantity} > 0`)],
 );
 
+// Game data for /character and /source: replaced as a whole when it is downloaded again.
+
+/** When each game data download last finished. */
+export const dataSyncs = pgTable("data_syncs", {
+  key: text("key").primaryKey(),
+  syncedAt: ts("synced_at").notNull(),
+});
+
+/** One quest: giver, chain links, faction (QuestData in @fgl/market). */
+export const quests = pgTable("quests", {
+  id: integer("id").primaryKey(),
+  name: text("name").notNull(),
+  data: jsonb("data").notNull(),
+});
+
+/** Where an item comes from: quests, drops, vendors, chests (ItemSources in @fgl/market). */
+export const itemSources = pgTable(
+  "item_sources",
+  {
+    itemId: integer("item_id").primaryKey(),
+    name: text("name").notNull(),
+    data: jsonb("data").notNull(),
+  },
+  (t) => [index("item_sources_name_lower_idx").on(sql`lower(${t.name})`)],
+);
+
+/** Stats of wearable items (GearItem in @fgl/market). */
+export const gearItems = pgTable("gear_items", {
+  itemId: integer("item_id").primaryKey(),
+  name: text("name").notNull(),
+  itemClass: integer("item_class").notNull(),
+  subclass: integer("subclass").notNull(),
+  slot: integer("slot").notNull(),
+  quality: integer("quality").notNull(),
+  requiredLevel: integer("required_level").notNull(),
+  data: jsonb("data").notNull(),
+});
+
+/** Random suffixes ("of the Bear") by bonus list id (GearSuffix in @fgl/market). */
+export const gearSuffixes = pgTable("gear_suffixes", {
+  id: integer("id").primaryKey(),
+  data: jsonb("data").notNull(),
+});
+
 export const sourceSnapshots = pgTable(
   "source_snapshots",
   {

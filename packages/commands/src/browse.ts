@@ -4,12 +4,14 @@
  * an item's price card, with a Back button at each step. All taps, no typing:
  * Search is there for the odd item, but never needed.
  */
-import { BROWSE_PAGE_SIZE, GROUP_SUBTYPES, ITEM_GROUPS, browseGroup, groupOf, itemGroup, itemSubtype, marketOverview, type BrowseGroupKey, type BrowseRow, type BrowseSort, type ItemGroupKey } from "@fgl/market";
+import { BROWSE_PAGE_SIZE, GROUP_SUBTYPES, ITEM_GROUPS, browseGroup, gearDetails, gearReady, getItems, groupOf, itemGroup, itemSubtype, marketOverview, type BrowseGroupKey, type BrowseRow, type BrowseSort, type ItemGroupKey } from "@fgl/market";
 import type { CommandEnv, UserCtx } from "./handlers";
 import { cid } from "./ids";
 import { COLORS, clip, g, marketFooter, type Control, type Reply } from "./render";
 import { iconImages, renderCardPng } from "./card";
 import { browseCardSvg, usualCell } from "./browse-card";
+import { gearListCardSvg } from "./gear-list-card";
+import { factsText, readFacts, type GearFacts } from "./gear-text";
 import { boardCardSvg } from "./board-card";
 
 const BROWSE_CARD = "browse.png";
@@ -54,6 +56,26 @@ function rowLine(r: BrowseRow): string {
   return parts.join(" · ");
 }
 
+/** "+19 strength, +10 stamina · Chance on hit: …", or what its suffixes are. */
+function briefly(f: GearFacts | undefined): string {
+  if (!f) return "";
+  const versions = f.versions.length ? `${f.versions.length} version${f.versions.length === 1 ? "" : "s"}: ${f.versions.slice(0, 2).map((v) => `${v.suffix} ${v.stats.join(", ")}`).join("; ")}` : "";
+  return [f.stats.join(", "), versions, ...f.effects].filter(Boolean).join(" · ") || [f.weapon, f.kind].filter(Boolean).join(" · ");
+}
+
+const statsLine = (r: BrowseRow, f: GearFacts | undefined) => clip([`**${r.name}**`, `**${g(r.price!)}**`, briefly(f)].filter(Boolean).join(" · "), 380);
+
+/** Put everything an item does on top of its price card, when it was opened from a stats list. */
+export async function withStats(env: CommandEnv, u: UserCtx, reply: Reply, itemId: number): Promise<Reply> {
+  const first = reply.embeds[0];
+  if (!itemId || !first || !(await gearReady(env.db))) return reply;
+  const snapshot = (await u.market.context(env.now())).snapshot;
+  const facts = (await readFacts(env.itemDetails, [itemId], await gearDetails(env.db, snapshot?.id ?? null, [itemId]))).get(itemId);
+  if (!facts) return reply;
+  const name = (await getItems(env.db, [itemId]))[0]?.name ?? "This item";
+  return { ...reply, embeds: [{ ...first, description: clip([factsText(name, facts), first.description].filter(Boolean).join("\n\n"), 4000) }, ...reply.embeds.slice(1)] };
+}
+
 /**
  * Whole-market lists (every category at once), by how they are sorted. A
  * select value "all:<sort>" opens one; the board lists them under the categories.
@@ -70,18 +92,25 @@ function allView(sort: BrowseSort): Shown {
   const s = BROWSE_SORTS.find((x) => x.value === sort)!;
   return { key: "all", label: `Every item, ${s.label.toLowerCase()}`, short: "Every item", emoji: "🌐" };
 }
+/** Categories that can show what an item does instead of how its price compares. */
+const STATS_GROUPS = new Set<string>(["weapon", "armor"]);
+/** Does this table ref show stats? */
+export const showsStats = (ref: string | undefined) => ref?.endsWith(STATS) ?? false;
+/** Ends a table's ref ("weapon.8~s") while it shows stats, so every button and list on it keeps the view. */
+const STATS = "~s";
+
 type Shown = { key: BrowseGroupKey; label: string; short: string; emoji: string };
 
 /** Categories, then the whole-market lists: one list to jump anywhere. Values are "<group>" or "all:<sort>". */
-function categoryOptions(current: { group?: string; sort?: BrowseSort } = {}, describe?: (key: ItemGroupKey) => string) {
+function categoryOptions(current: { group?: string; sort?: BrowseSort } = {}, describe?: (key: ItemGroupKey) => string, stats = false) {
   return [
-    ...ITEM_GROUPS.map((gr) => ({ label: gr.label, value: gr.key, emoji: gr.emoji, selected: gr.key === current.group, ...(describe ? { description: clip(describe(gr.key), 100) } : {}) })),
+    ...ITEM_GROUPS.map((gr) => ({ label: gr.label, value: stats && STATS_GROUPS.has(gr.key) ? gr.key + STATS : gr.key, emoji: gr.emoji, selected: gr.key === current.group, ...(describe ? { description: clip(describe(gr.key), 100) } : {}) })),
     ...ALL_VIEWS.map((v) => ({ label: v.label, value: `all:${v.sort}`, emoji: v.emoji, description: v.description, selected: current.group === "all" && current.sort === v.sort })),
   ].slice(0, 25);
 }
 
-function categorySelect(sort: BrowseSort, current: Shown): Control {
-  return { kind: "select", id: cid("br", sort), placeholder: "📂 Switch category…", options: categoryOptions({ group: current.key, sort }) };
+function categorySelect(sort: BrowseSort, current: Shown, stats: boolean): Control {
+  return { kind: "select", id: cid("br", sort), placeholder: "📂 Switch category…", options: categoryOptions({ group: current.key, sort }, undefined, stats) };
 }
 
 function sortSelect(group: string, sort: BrowseSort): Control {
@@ -186,25 +215,30 @@ export async function marketBoard(env: CommandEnv, u: UserCtx): Promise<Reply> {
 /**
  * What a table shows, from its id: "ore" (a category), "weapon.8" (a category
  * narrowed to one item subclass, e.g. two-hand swords) or "all" (every category).
+ * "~s" after weapons or armor shows stats instead of prices.
  * `ref` is the same string back, for the table's own ids.
  */
-function resolveTable(category: string | undefined, sort: BrowseSort): { shown: Shown; ref: string; subclass: number | null } | null {
-  if (category === "all") return { shown: allView(sort), ref: "all", subclass: null };
-  const [base, sub] = (category ?? "").split(".");
+function resolveTable(category: string | undefined, sort: BrowseSort): { shown: Shown; ref: string; subclass: number | null; stats: boolean } | null {
+  if (category === "all") return { shown: allView(sort), ref: "all", subclass: null, stats: false };
+  const wantsStats = category?.endsWith(STATS) ?? false;
+  const [base, sub] = (wantsStats ? category!.slice(0, -STATS.length) : (category ?? "")).split(".");
   const gr = base ? itemGroup(base) : undefined;
   if (!gr) return null;
   const st = sub !== undefined && /^\d+$/.test(sub) ? itemSubtype(gr.key, Number(sub)) : undefined;
-  if (!st) return { shown: gr, ref: gr.key, subclass: null };
-  return { shown: { key: gr.key, label: `${gr.short}: ${st.label}`, short: st.label, emoji: gr.emoji }, ref: `${gr.key}.${st.sub}`, subclass: st.sub };
+  const stats = wantsStats && STATS_GROUPS.has(gr.key);
+  const end = stats ? STATS : "";
+  if (!st) return { shown: gr, ref: gr.key + end, subclass: null, stats };
+  return { shown: { key: gr.key, label: `${gr.short}: ${st.label}`, short: st.label, emoji: gr.emoji }, ref: `${gr.key}.${st.sub}${end}`, subclass: st.sub, stats };
 }
 
 /** The "Type" list for categories that can be narrowed (weapon type, armor type, profession...). Values are "<group>" or "<group>.<subclass>". */
-function subtypeSelect(sort: BrowseSort, group: Shown, subclass: number | null, counts: Map<number, number>): Control | null {
+function subtypeSelect(sort: BrowseSort, group: Shown, subclass: number | null, counts: Map<number, number>, stats: boolean): Control | null {
   const types = group.key === "all" ? undefined : GROUP_SUBTYPES[group.key as ItemGroupKey];
   if (!types) return null;
   const listed = types.filter((t) => (counts.get(t.sub) ?? 0) > 0 || t.sub === subclass);
   if (!listed.length) return null;
   const gr = itemGroup(group.key)!;
+  const end = stats ? STATS : "";
   const all = [...counts.values()].reduce((a, b) => a + b, 0);
   return {
     kind: "select",
@@ -212,8 +246,8 @@ function subtypeSelect(sort: BrowseSort, group: Shown, subclass: number | null, 
     id: cid("br", sort, "t"),
     placeholder: `🔽 Filter ${gr.short.toLowerCase()} by type…`,
     options: [
-      { label: `All ${gr.short.toLowerCase()}`, value: gr.key, emoji: gr.emoji, description: `${all} up`, selected: subclass === null },
-      ...listed.slice(0, 24).map((t) => ({ label: t.label, value: `${gr.key}.${t.sub}`, description: `${counts.get(t.sub) ?? 0} up`, selected: t.sub === subclass })),
+      { label: `All ${gr.short.toLowerCase()}`, value: gr.key + end, emoji: gr.emoji, description: `${all} up`, selected: subclass === null },
+      ...listed.slice(0, 24).map((t) => ({ label: t.label, value: `${gr.key}.${t.sub}${end}`, description: `${counts.get(t.sub) ?? 0} up`, selected: t.sub === subclass })),
     ],
   };
 }
@@ -226,9 +260,9 @@ export function backToGroup(group: string | undefined, sort: string | undefined,
   return { kind: "button", id: cid("br", s, t.ref, Number(page) || 1), label: `Back to ${t.shown.short}`, emoji: "◀️", style: "primary" };
 }
 
-export async function browse(env: CommandEnv, opts: { category?: string; sort?: string; page?: number }, u: UserCtx): Promise<Reply> {
+export async function browse(env: CommandEnv, opts: { category?: string; sort?: string; page?: number; show?: string }, u: UserCtx): Promise<Reply> {
   const sort: BrowseSort = isSort(opts.sort) ? opts.sort : opts.category === "all" ? "deal" : "price";
-  const table = resolveTable(opts.category, sort);
+  const table = resolveTable(opts.show === "stats" && opts.category && !opts.category.endsWith(STATS) ? opts.category + STATS : opts.category, sort);
   if (!table) return marketBoard(env, u);
   const { shown: group, ref } = table;
   const ctx = await u.market.context(env.now());
@@ -237,26 +271,28 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
   const sortLabel = BROWSE_SORTS.find((s) => s.value === sort)!;
   const footer = marketFooter(ctx, u.preferences.timezone);
 
+  // What each item does, when that is asked for and its data is in.
+  const ready = table.stats && (await gearReady(env.db));
+  const facts: Map<number, GearFacts> | null = ready ? await readFacts(env.itemDetails, r.rows.map((x) => x.id), await gearDetails(env.db, ctx.snapshot?.id ?? null, r.rows.map((x) => x.id))) : null;
+
   // The table picture; without it (renderer missing) the rows fall back to text lines.
   let png: Buffer | null = null;
   if (r.rows.length) {
     const icons = await iconImages(env.icons, r.rows.map((x) => x.id), ICON_WAIT_MS, env.fetchIcon);
+    const top = { title: group.label, subtitle: `${r.listed} on the AH`, corner: [CORNER[sort], r.pages > 1 ? `page ${r.page + 1} of ${r.pages}` : ""].filter(Boolean).join(" · "), footer };
     png = await renderCardPng(
-      browseCardSvg({
-        title: group.label,
-        subtitle: `${r.listed} on the AH`,
-        corner: [CORNER[sort], r.pages > 1 ? `page ${r.page + 1} of ${r.pages}` : ""].filter(Boolean).join(" · "),
-        rows: r.rows.map((x) => ({ name: x.name, icon: icons.get(x.id) ?? null, price: x.price!, quantity: x.quantity, usual: x.usual, vsUsualBps: x.vsUsualBps })),
-        footer,
-      }),
+      facts
+        ? gearListCardSvg({ ...top, rows: r.rows.map((x) => ({ name: x.name, icon: icons.get(x.id) ?? null, price: x.price!, facts: facts.get(x.id) ?? null })) })
+        : browseCardSvg({ ...top, rows: r.rows.map((x) => ({ name: x.name, icon: icons.get(x.id) ?? null, price: x.price!, quantity: x.quantity, usual: x.usual, vsUsualBps: x.vsUsualBps })) }),
     );
   }
 
   const lines: string[] = [];
   if (!ctx.snapshot) lines.push(`⚠️ ${ctx.freshness.explanation}`);
   else if (!ctx.freshness.actionable) lines.push(`🟠 ${ctx.freshness.explanation}`);
-  if (r.rows.length && !png) lines.push(...r.rows.map(rowLine));
-  else if (ctx.snapshot) lines.push(r.total ? "Nothing in this category is on the auction house right now." : "No items in this category yet.");
+  if (table.stats && !ready) lines.push(env.gear ? "📊 Item stats are still downloading, so here are the prices. Try again in a few minutes." : "📊 Item stats are turned off (GAME_DATA=none in .env), so here are the prices.");
+  if (r.rows.length && !png) lines.push(...r.rows.map((x) => (facts ? statsLine(x, facts.get(x.id)) : rowLine(x))));
+  else if (!r.rows.length && ctx.snapshot) lines.push(r.total ? "Nothing in this category is on the auction house right now." : "No items in this category yet.");
   if (r.notListed.length) {
     const names = r.notListed.slice(0, 12).join(", ");
     lines.push("", `🚫 **Not on the AH now:** ${names}${r.notListed.length > 12 ? ` and ${r.notListed.length - 12} more` : ""}`);
@@ -268,23 +304,29 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
       {
         kind: "select",
         id: cid("bp", sort, ref, r.page + 1),
-        placeholder: "🔍 Tap an item for its price card…",
+        placeholder: facts ? "🔍 Tap an item for everything it does…" : "🔍 Tap an item for its price card…",
         options: r.rows.map((x) => ({
           label: clip(x.name, 100),
           value: String(x.id),
-          description: clip([`${g(x.price!)} now`, x.usual !== null ? `usual ${g(x.usual)}` : "", x.vsUsualBps !== null ? usualCell(x.vsUsualBps).label : ""].filter(Boolean).join(" · "), 100),
+          description: facts ? clip([g(x.price!), briefly(facts.get(x.id))].filter(Boolean).join(" · "), 100) : clip([`${g(x.price!)} now`, x.usual !== null ? `usual ${g(x.usual)}` : "", x.vsUsualBps !== null ? usualCell(x.vsUsualBps).label : ""].filter(Boolean).join(" · "), 100),
         })),
       },
     ]);
   }
-  controls.push([categorySelect(sort, group)]);
-  const types = subtypeSelect(sort, group, r.subclass, r.subtypeCounts);
+  controls.push([categorySelect(sort, group, table.stats)]);
+  const types = subtypeSelect(sort, group, r.subclass, r.subtypeCounts, table.stats);
   if (types) controls.push([types]);
   controls.push([sortSelect(ref, sort)]);
   // Paging; the follow-up buttons (Search, Deals, Browse) join this row.
   const buttons: Control[] = [];
   if (r.pages > 1 && r.page > 0) buttons.push({ kind: "button", id: cid("br", sort, ref, r.page), label: "Previous page", emoji: "◀️", style: "secondary" });
   if (r.pages > 1 && r.page < r.pages - 1) buttons.push({ kind: "button", id: cid("br", sort, ref, r.page + 2), label: "Next page", emoji: "▶️", style: "primary" });
+  if (STATS_GROUPS.has(group.key))
+    buttons.push(
+      table.stats
+        ? { kind: "button", id: cid("br", sort, ref.slice(0, -STATS.length), r.page + 1), label: "Show prices", emoji: "💰", style: "success" }
+        : { kind: "button", id: cid("br", sort, ref + STATS, r.page + 1), label: "Show stats", emoji: "📊", style: "success" },
+    );
   if (buttons.length) controls.push(buttons);
 
   return {
@@ -296,7 +338,9 @@ export async function browse(env: CommandEnv, opts: { category?: string; sort?: 
         color: ctx.freshness.actionable ? COLORS.info : COLORS.warn,
         ...(png ? { image: BROWSE_CARD } : {}),
         footer: png
-          ? "Price = cheapest each now · usual = last 7 days"
+          ? facts
+            ? "Price = cheapest each now · effects that grow with your level can differ a little in game"
+            : "Price = cheapest each now · usual = last 7 days"
           : [
               `${sortLabel.emoji} ${sortLabel.label}`,
               r.pages > 1 ? `page ${r.page + 1} of ${r.pages} (${BROWSE_PAGE_SIZE} a page)` : "",

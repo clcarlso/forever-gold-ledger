@@ -11,7 +11,7 @@ export interface OptionSpec {
   description: string;
   type: OptionType;
   required?: boolean;
-  autocomplete?: "item" | "recipe";
+  autocomplete?: "item" | "recipe" | "source";
   min?: number;
   max?: number;
   choices?: { name: string; value: string }[];
@@ -83,6 +83,32 @@ export const COMMANDS: CommandSpec[] = [
     ephemeral: true,
     defer: true,
   },
+  {
+    name: "character",
+    description: "Your character's gear, talents and reputations, and the best gear upgrades",
+    options: [
+      { name: "name", description: "First name and surname (default: your character)", type: "string" },
+      {
+        name: "show",
+        description: "Which page (default: gear)",
+        type: "string",
+        choices: [
+          { name: "Gear", value: "gear" },
+          { name: "Talents, professions and reputations", value: "about" },
+          { name: "Gear upgrades", value: "upgrades" },
+        ],
+      },
+    ],
+    ephemeral: true,
+    defer: true,
+  },
+  {
+    name: "source",
+    description: "Where an item comes from, with the whole quest chain and where it begins",
+    options: [{ name: "item", description: "Item or quest name", type: "string", required: true, autocomplete: "source" }],
+    ephemeral: true,
+    defer: true,
+  },
   { name: "market", description: "Market status, data age and top movers", ephemeral: true, defer: true },
   { name: "economy", description: "Forever Commodity Index: inflation, gold buying power and economy health", ephemeral: true, defer: true },
   {
@@ -92,6 +118,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "category", description: "What to list (leave out for the whole market board)", type: "string", choices: [...ITEM_GROUPS.map((gr) => ({ name: gr.label, value: gr.key })), { name: "Every item, all categories", value: "all" }] },
       { name: "sort", description: "Order (default: cheapest first)", type: "string", choices: BROWSE_SORT_CHOICES },
       { name: "page", description: "Page number, 10 items a page", type: "integer", min: 1, max: 500 },
+      { name: "show", description: "Weapons and armor: prices (default), or stats and effects", type: "string", choices: [{ name: "Prices", value: "prices" }, { name: "Stats and effects", value: "stats" }] },
     ],
     ephemeral: true,
     defer: true,
@@ -335,6 +362,9 @@ export const COMMANDS: CommandSpec[] = [
   },
 ];
 
+/** Left out of the /help pick lists, which hold at most 25 (the overview still shows them). */
+export const HELP_NOT_LISTED = new Set(["ping", "menu"]);
+
 // /help lists every command; craft's two subcommands get their own cards.
 COMMANDS.splice(2, 0, {
   name: "help",
@@ -344,7 +374,7 @@ COMMANDS.splice(2, 0, {
       name: "command",
       description: "Jump to one command's card",
       type: "string",
-      choices: COMMANDS.flatMap((c) => (c.name === "craft" ? (c.subcommands ?? []).map((s) => `craft ${s.name}`) : [c.name])).map((k) => ({ name: `/${k}`, value: k })),
+      choices: COMMANDS.flatMap((c) => (c.name === "craft" ? (c.subcommands ?? []).map((s) => `craft ${s.name}`) : [c.name])).filter((k) => !HELP_NOT_LISTED.has(k)).map((k) => ({ name: `/${k}`, value: k })),
     },
   ],
   ephemeral: true,

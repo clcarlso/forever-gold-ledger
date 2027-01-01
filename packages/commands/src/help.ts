@@ -5,7 +5,7 @@
  */
 import { cid } from "./ids";
 import { COLORS, type Control, type Reply } from "./render";
-import { COMMANDS } from "./spec";
+import { COMMANDS, HELP_NOT_LISTED } from "./spec";
 
 export interface HelpEntry {
   /** Command name, or "command subcommand". */
@@ -18,7 +18,7 @@ export interface HelpEntry {
   /** What the example does. */
   exampleMeans: string;
   /** Group on the overview card. */
-  group: "Start" | "Prices" | "Make gold" | "Record trades" | "Your gold" | "Settings";
+  group: "Start" | "Prices" | "Make gold" | "Record trades" | "Your gold" | "Character" | "Settings";
   /** The "Try it" button: a quick action id and its label. Omitted when there is nothing safe to run. */
   tryIt?: { id: string; label: string };
 }
@@ -32,6 +32,8 @@ export const HELP: HelpEntry[] = [
   { key: "price", emoji: "🏷️", group: "Prices", summary: "What buying a stack really costs, walking up the auction listings.", example: "/price item:Copper Bar quantity:20", exampleMeans: "Cost to buy 20 Copper Bars right now.", tryIt: { id: cid("s"), label: "Find an item" } },
   { key: "browse", emoji: "🗂️", group: "Prices", summary: "Every item of one kind with today's price: all ores, bars, herbs, cloth, potions...", example: "/browse category:Ores", exampleMeans: "All ores, cheapest first, with how each compares to its usual price.", tryIt: { id: cid("m", "browse"), label: "Browse" } },
   { key: "timing", emoji: "⏰", group: "Prices", summary: "Best hours and weekdays to buy and to list an item, in your time zone.", example: "/timing item:Copper Bar", exampleMeans: "When Copper Bars are usually cheapest and dearest.", tryIt: { id: cid("s"), label: "Find an item" } },
+  { key: "source", emoji: "📍", group: "Character", summary: "Where an item comes from: quests, drops, vendors or crafting. Quest items show the whole chain and where it begins.", example: "/source item:Dragon's Blood Necklace", exampleMeans: "The quest that gives it, from the first giver to the reward.", tryIt: { id: cid("m", "character"), label: "Pick from my gear" } },
+  { key: "character", emoji: "🛡️", group: "Character", summary: "Your gear, talents and reputations on one card, plus the best upgrades you can buy or earn.", example: "/character show:Gear upgrades", exampleMeans: "Auction house gear and quest rewards that beat what you wear.", tryIt: { id: cid("m", "character"), label: "Show my character" } },
   { key: "market", emoji: "📊", group: "Prices", summary: "Data age and the biggest price moves.", example: "/market", exampleMeans: "Shows today's top movers.", tryIt: { id: cid("m", "market"), label: "Show market" } },
   { key: "economy", emoji: "🏦", group: "Prices", summary: "Forever Commodity Index: is everything getting dearer, what gold is worth, and how healthy the economy is.", example: "/economy", exampleMeans: "Index, inflation, gold buying power and a health chart.", tryIt: { id: cid("m", "economy"), label: "Show economy" } },
   { key: "deals", emoji: "💰", group: "Make gold", summary: "Flips you can buy now and resell for profit.", example: "/deals budget:5g", exampleMeans: "Best flips you can afford with 5 gold.", tryIt: { id: cid("m", "deals"), label: "Show deals" } },
@@ -52,7 +54,7 @@ export const HELP: HelpEntry[] = [
   { key: "help", emoji: "❓", group: "Start", summary: "This card.", example: "/help command:deals", exampleMeans: "Jumps straight to the deals card." },
 ];
 
-const GROUPS: HelpEntry["group"][] = ["Start", "Prices", "Make gold", "Record trades", "Your gold", "Settings"];
+const GROUPS: HelpEntry["group"][] = ["Start", "Prices", "Make gold", "Record trades", "Your gold", "Character", "Settings"];
 
 /** The help entry for a command name ("craft" maps to its first entry) or a "command subcommand" key. */
 export function helpEntry(key: string): HelpEntry | undefined {
@@ -60,9 +62,11 @@ export function helpEntry(key: string): HelpEntry | undefined {
   return HELP.find((e) => e.key === k) ?? HELP.find((e) => e.key.split(" ")[0] === k);
 }
 
+const listed = (e: HelpEntry) => e.key !== "help" && !HELP_NOT_LISTED.has(e.key);
+
 /** Choices for /help command:<…> (Discord allows at most 25). */
 export function helpChoices(): { name: string; value: string }[] {
-  return HELP.filter((e) => e.key !== "help").map((e) => ({ name: `/${e.key}`, value: e.key }));
+  return HELP.filter(listed).map((e) => ({ name: `/${e.key}`, value: e.key }));
 }
 
 function picker(selected?: string): Control[] {
@@ -71,7 +75,7 @@ function picker(selected?: string): Control[] {
       kind: "select",
       id: cid("h"),
       placeholder: "Pick a command to see how it works",
-      options: HELP.filter((e) => e.key !== "help").map((e) => ({ label: `/${e.key}`, value: e.key, description: e.summary.slice(0, 100), emoji: e.emoji, selected: e.key === selected })),
+      options: HELP.filter(listed).map((e) => ({ label: `/${e.key}`, value: e.key, description: e.summary.slice(0, 100), emoji: e.emoji, selected: e.key === selected })),
     },
   ];
 }

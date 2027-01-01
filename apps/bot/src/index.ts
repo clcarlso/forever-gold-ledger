@@ -5,7 +5,7 @@
  */
 import { Client, Events, GatewayIntentBits, type Interaction } from "discord.js";
 import { autocomplete, authorize, createRuntime, errorReply, execute, findCommand, handleComponent, syncCharacters } from "@fgl/commands";
-import { selectedMarkets, syncVendorPrices } from "@fgl/market";
+import { selectedMarkets, syncGear, syncSources, syncVendorPrices } from "@fgl/market";
 import { handleQuickAction, isQuickAction } from "./components";
 import { EPHEMERAL, invocationFromInteraction, modalFields, toDiscordModal, toDiscordReply } from "./discord";
 import { alertCheck, startAlertDelivery } from "./alerts";
@@ -30,6 +30,7 @@ client.once(Events.ClientReady, (c) => {
   startLiveBatches();
   startCharacterSync();
   startVendorPrices();
+  startGameData();
   // Alert DMs are queued by the hourly check (here or in the worker) and sent from here.
   stopAlerts = startAlertDelivery(c, commandEnv);
   stopPanels = startPanelRefresh(c, commandEnv);
@@ -109,6 +110,35 @@ function startVendorPrices(): void {
   vendorTimer = setInterval(() => void run(), 60 * 60_000);
 }
 
+/**
+ * Quests, item sources and gear stats: downloaded on first start and then weekly,
+ * here because the bot owns the database. A failed download keeps the old data and
+ * is tried again an hour later.
+ */
+let gameDataTimer: NodeJS.Timeout | null = null;
+function startGameData(): void {
+  const { gear, quests } = commandEnv;
+  if (!gear && !quests) return;
+  let running = false;
+  const step = async (what: string, work: () => Promise<object | null>) => {
+    try {
+      const r = await work();
+      if (r) log("info", what, { ...r });
+    } catch (err) {
+      log("error", `${what} failed`, { error: String(err) });
+    }
+  };
+  const run = async () => {
+    if (running) return;
+    running = true;
+    if (gear) await step("gear stats", () => syncGear(handle.db, gear));
+    if (quests) await step("quest data", () => syncSources(handle.db, quests));
+    running = false;
+  };
+  void run();
+  gameDataTimer = setInterval(() => void run(), 60 * 60_000);
+}
+
 client.on(Events.InteractionCreate, async (interaction: Interaction) => {
   try {
     if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && isQuickAction(interaction.customId)) {
@@ -180,6 +210,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     if (batchTimer) clearInterval(batchTimer);
     if (characterTimer) clearInterval(characterTimer);
     if (vendorTimer) clearInterval(vendorTimer);
+    if (gameDataTimer) clearInterval(gameDataTimer);
     stopIngest?.();
     stopAlerts?.();
     stopPanels?.();

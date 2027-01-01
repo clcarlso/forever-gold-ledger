@@ -3,7 +3,7 @@ import { authorize, execute, portfolioShareChoice, type Caller, type Invocation,
 import { cid, parseCid, responseMode, type Action } from "./ids";
 import { helpCard, helpOverview } from "./help";
 import { refreshPanel } from "./panel";
-import { backToGroup, withBack } from "./browse";
+import { backToGroup, showsStats, withBack } from "./browse";
 import { TAB_BY_CODE } from "./stock";
 import { COLORS, errorReply, type ModalSpec, type Reply } from "./render";
 
@@ -19,7 +19,7 @@ export interface ComponentEvent {
   caller: Caller;
 }
 
-const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "deals vendor", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "economy", "browse", "settings view", "watch list", "alerts view"]);
+const MENU_COMMANDS = new Set(["menu", "setup", "ping", "help", "deals", "deals vendor", "character", "character upgrades", "backtest", "craft opportunities", "invest", "portfolio", "profit", "market", "economy", "browse", "settings view", "watch list", "alerts view"]);
 
 const n = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
 const money = (copper: string | undefined) => (copper && Number(copper) > 0 ? formatMoney(Number(copper)) : undefined);
@@ -123,7 +123,7 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
     case "bs":
       return run("browse", { category: args[0], sort: ev.values?.[0], page: 1 });
     case "bp": {
-      const card = await run("price", { item: ev.values?.[0], quantity: 1 });
+      const card = await run("price", { item: ev.values?.[0], quantity: 1, ...(showsStats(args[1]) ? { stats: 1 } : {}) });
       return withBack(card, backToGroup(args[1], args[0], args[2]));
     }
     case "hm":
@@ -158,6 +158,22 @@ export async function interact(env: Parameters<typeof execute>[0], ev: Component
     case "io":
       if (!ev.values?.[0]) break;
       return run("price", { item: ev.values[0], quantity: 1 });
+    case "ch":
+      return run("character", { show: args[0], name: args[1] });
+    case "is":
+    case "ib": {
+      const item = args[0] || ev.values?.[0];
+      if (!item) break;
+      return run("source", { item: `item:${item}` }, action === "ib" ? "all" : undefined);
+    }
+    case "qc": {
+      const [quest, item] = (ev.values?.[0] ?? "").split(":");
+      if (!quest) break;
+      return run("source", { item: `quest:${quest}`, reward: n(item) });
+    }
+    case "so":
+      if (!ev.values?.[0]) break;
+      return run("source", { item: ev.values[0] });
     case "v":
       if (args[0] === "p") return run("price", { item: args[1], quantity: n(args[2]) ?? 1 }, undefined, "full");
       if (args[0] === "d") return run("deals", { budget: money(args[1]) }, undefined, "full");

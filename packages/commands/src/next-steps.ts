@@ -6,7 +6,7 @@
 import { cid } from "./ids";
 import type { Control, Reply } from "./render";
 
-type Step = "search" | "deals" | "vendor" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "menu";
+type Step = "search" | "deals" | "vendor" | "crafts" | "plan" | "portfolio" | "profit" | "market" | "economy" | "settings" | "character" | "upgrades" | "menu";
 
 // Icon plus a word: the same button opens the same view everywhere (🏠 Menu, 💰 Deals, 📒 Portfolio…).
 const BUTTON: Record<Step, Control> = {
@@ -20,6 +20,8 @@ const BUTTON: Record<Step, Control> = {
   market: { kind: "button", id: cid("m", "market"), label: "Market", emoji: "📊", style: "secondary" },
   economy: { kind: "button", id: cid("m", "economy"), label: "Economy", emoji: "🏦", style: "secondary" },
   settings: { kind: "button", id: cid("m", "settings", "view"), label: "Settings", emoji: "⚙️", style: "secondary" },
+  character: { kind: "button", id: cid("m", "character"), label: "Character", emoji: "🛡️", style: "secondary" },
+  upgrades: { kind: "button", id: cid("m", "character", "upgrades"), label: "Upgrades", emoji: "⬆️", style: "secondary" },
   // Browse is the market board (every category, tap to dive in). It is on
   // every reply, last, and replaces the message like the Back buttons.
   menu: { kind: "button", id: cid("hm"), label: "Browse", emoji: "🗂️", style: "primary" },
@@ -45,7 +47,9 @@ const NEXT: Record<string, Step[]> = {
   portfolio: ["deals", "plan"],
   profit: ["portfolio", "deals"],
   undo: ["portfolio", "profit"],
-  settings: ["deals", "plan"],
+  settings: ["character", "deals", "plan"],
+  character: ["deals", "portfolio"],
+  source: ["character", "upgrades"],
   timing: ["search", "deals"],
   backtest: ["deals", "plan"],
   watch: ["deals", "portfolio"],

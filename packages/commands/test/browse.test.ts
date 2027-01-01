@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cid, execute, interact, renderText, responseMode, type CommandEnv, type Reply } from "@fgl/commands";
-import { items, marketPrices, openMigratedDb, type DbHandle } from "@fgl/db";
+import { items, marketListings, marketPrices, openMigratedDb, type DbHandle } from "@fgl/db";
 import { Ledger } from "@fgl/ledger";
 import { browseCardSvg, usualCell } from "../src/browse-card";
 import { boardCardSvg, boardMood } from "../src/board-card";
-import { FixtureAdapter, ITEM_GROUPS, MarketService, groupOf, marketOverview, seedFromFixture } from "@fgl/market";
+import { gearListCardSvg } from "../src/gear-list-card";
+import { FixtureAdapter, ITEM_GROUPS, MarketService, groupOf, marketOverview, saveGear, seedFromFixture, type GearItem } from "@fgl/market";
 
 const clock = new Date("2026-12-20T06:23:00Z");
 let h: DbHandle;
@@ -240,5 +241,76 @@ describe("filtering a category by type", () => {
   it("a weapon's price card offers its own type", async () => {
     const p = await execute(env, { name: "price", options: { item: "990003", quantity: 1 }, interactionId: `t-${++seq}`, caller });
     expect(p.controls!.flat().find((c) => c.kind === "button" && c.label === "All two-hand swords")?.id).toBe(cid("br", "price", "weapon.8", 1));
+  });
+
+  const button = (r: Reply, label: string) => r.controls!.flat().find((c) => c.kind === "button" && c.label === label);
+  const press = (customId: string, values?: string[]) => interact(env, { customId, values, interactionId: `t-${++seq}`, caller });
+
+  it("says so and shows prices while item stats aren't there", async () => {
+    const r = await run({ category: "weapon", show: "stats" });
+    expect(renderText(r)).toMatch(/Item stats are turned off/);
+    expect(names(r)).toHaveLength(3);
+  });
+
+  it("switches weapons and armor between prices and stats, and keeps the view", async () => {
+    const base = { slot: 17, quality: 3, itemLevel: 40, requiredLevel: 35, classMask: -1, armor: 0, dps: 30, budget: 40, stats: {}, speed: 3, spread: 0.4 };
+    const item = (id: number, name: string, x: Partial<GearItem>): [number, GearItem] => [id, { id, name, itemClass: 2, subclass: 8, known: true, ...base, ...x }];
+    const snapshotId = (await env.market.context(clock)).snapshot!.id;
+    await saveGear(
+      h.db,
+      {
+        items: new Map([
+          item(990002, "Test Claymore", { stats: { stamina: 9, strength: 12 }, effects: ["Chance on hit: Burns the target for 20 damage."], flavor: "Still warm.", classMask: 3 }),
+          item(990003, "Test Greatsword", { known: false, quality: 2 }),
+        ]),
+        suffixes: new Map([[500, { id: 500, name: "of the Bear", shares: { strength: 5000, stamina: 5000 } }]]),
+      },
+      clock,
+    );
+    const bear = JSON.stringify([["bonus_lists", [500]]]);
+    await h.db.insert(marketListings).values([80_00, 70_00].map((unitPriceCopper, i) => ({ snapshotId, itemId: 990003, variant: bear, auctionId: `bear-${i}`, quantity: 1, unitPriceCopper })));
+
+    const prices = await run({ category: "weapon.8" });
+    const r = await press(button(prices, "Show stats")!.id);
+    expect(names(r)).toEqual(["Test Greatsword", "Test Claymore"]);
+    const items = r.controls!.flat().find((c) => c.kind === "select" && c.id.startsWith("fgl:bp"));
+    expect(items && items.kind === "select" && items.options.map((o) => o.description)).toEqual(["70s · 1 version: of the Bear +20 strength, +20 stamina", "90s · +12 strength, +9 stamina · Chance on hit: Burns the target for 20 damage."]);
+    // Sorting, types, categories and the way back all stay on stats.
+    expect(sel(r, "fgl:bs")!.id).toBe(cid("bs", "weapon.8~s"));
+    const values = (id: string) => { const s = sel(r, id); return s?.kind === "select" ? s.options.map((o) => o.value) : []; };
+    expect(values(cid("br", "price", "t"))).toContain("weapon.8~s");
+    expect(values(cid("br", "price"))).toEqual(expect.arrayContaining(["armor~s", "ore"]));
+    expect(button(r, "Show prices")!.id).toBe(cid("br", "price", "weapon.8", 1));
+    for (const row of r.controls!) expect(row.length).toBeLessThanOrEqual(5);
+    expect(r.controls!.length).toBeLessThanOrEqual(5);
+
+    // Page and sort stay when the view switches, both ways.
+    const sorted = await press(cid("bs", "weapon.8"), ["priceDesc"]);
+    expect(button(sorted, "Show stats")!.id).toBe(cid("br", "priceDesc", "weapon.8~s", 1));
+
+    const card = await press(items!.id, ["990002"]);
+    const text = renderText(card);
+    expect(text).toMatch(/Two-hand sword · item level 40 · requires level 35 · Warrior, Paladin only/);
+    expect(text).toMatch(/30\.0 dps · 72–108 damage · speed 3\.0/);
+    expect(text).toMatch(/Chance on hit: Burns the target/);
+    expect(text).toMatch(/"Still warm\."/);
+    expect(button(card, "Back to Two-hand swords")!.id).toBe(cid("br", "price", "weapon.8~s", 1));
+    // Other categories have no stats to show.
+    expect(button(await run({ category: "ore", show: "stats" }), "Show prices")).toBeUndefined();
+  });
+
+  it("asks Blizzard about an item the tables don't have", async () => {
+    const detail = { id: 990001, name: "Test Broadsword", kind: "WEAPON", itemClass: 2, subclass: 7, quality: 4, stats: { agility: 8 }, otherStats: ["+18 Attack Power vs Beasts"], armor: 0, dps: 21.4, enchants: [], effects: ["Equip: Glows."] };
+    const r = await execute({ ...env, itemDetails: { detail: async (id) => (id === 990001 ? detail : null) } }, { name: "browse", options: { category: "weapon.7", show: "stats" }, interactionId: `t-${++seq}`, caller });
+    const list = r.controls!.flat().find((c) => c.kind === "select" && c.id.startsWith("fgl:bp"));
+    expect(list && list.kind === "select" && list.options[0]!.description).toBe("50s · +8 agility, +18 Attack Power vs Beasts · Equip: Glows.");
+  });
+
+  it("draws rows as tall as what an item does", () => {
+    const facts = { quality: 4, kind: "Ring", weapon: "", stats: ["+5 stamina"], versions: [], effects: [], set: null, flavor: null, note: null };
+    const svg = (effects: string[]) => gearListCardSvg({ title: "Armor", subtitle: "1 on the AH", corner: "Cheapest first", footer: "f", rows: [{ name: "Band", icon: null, price: 100, facts: { ...facts, effects } }] });
+    const height = (s: string) => Number(/height="(\d+)"/.exec(s)![1]);
+    expect(svg(["Use: Glows."])).toContain("Use: Glows.");
+    expect(height(svg(["Use: Glows.", "Equip: Hums."]))).toBeGreaterThan(height(svg([])));
   });
 });
