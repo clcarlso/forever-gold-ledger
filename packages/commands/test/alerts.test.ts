@@ -108,7 +108,13 @@ describe("vendor flips", () => {
 
   it("lists only items under the vendor price, and DMs them once", async () => {
     await h.db.update(items).set({ vendorSellCopper: 1_000_000 }).where(eq(items.name, "Copper Bar"));
-    const text = renderText(await vendor("vendor-1"));
+    const mine = await vendor("vendor-1");
+    const text = renderText(mine);
+    expect(mine.controls!.flat().map((c) => c.id)).toContain(cid("sh", "vendor"));
+    const copy = await interact(env, { customId: cid("sh", "vendor"), interactionId: `v-${++seq}`, caller: { discordUserId: "vendor-1", displayName: "P", guildId: "guild-1" } });
+    expect(copy.ephemeral).toBe(false);
+    expect(copy.controls).toBeUndefined();
+    expect(renderText(copy)).not.toMatch(/buy \d|[+-]\d+[gsc]/);
     expect(text).toMatch(/sell to any vendor/);
     expect(text).toMatch(/1\. Copper Bar/);
 

@@ -10,7 +10,7 @@ export const ID_PREFIX = "fgl";
 export type Action =
   /** Run a read-only command from the menu: m:<command>[:<subcommand>] */
   | "m"
-  /** Open the search form: s */
+  /** Open the search form: s (no button shows it any more; old messages still have it) */
   | "s"
   /** Search form submitted: sF */
   | "sF"
@@ -52,11 +52,18 @@ export type Action =
   | "h"
   /**
    * Post a copy of a reply in the channel for everyone:
-   * sh:p:<itemId>:<qty> (price), sh:d[:<budgetCopper>] (deals),
-   * sh:o:h (portfolio, gold hidden), sh:o:f (portfolio, everything).
+   * sh:p:<itemId>:<qty>[:s] (price; s = with what the item does on top),
+   * sh:d[:<budgetCopper>] (deals), sh:vendor (vendor flips),
+   * sh:char:<g|i|a|u>:<slug> (character page), sh:source:<itemId> (every source),
+   * sh:quest:<questId>[:<itemId>] (quest chain), sh:board (market board),
+   * sh:browse:<sort>:<group>:<page> (category table), sh:timing:<itemId>,
+   * sh:market, sh:economy, sh:crafts:<crafts>[:<profession>],
+   * sh:backtest:<days>:<budgetCopper, 0 = none given>.
+   * With h (gold hidden) or f (everything): sh:o:<h|f> (portfolio),
+   * sh:plan:<h|f>:<budgetCopper>:<hours> (plan), sh:profit:<h|f>:<days>.
    */
   | "sh"
-  /** Ask what to share from the portfolio: shO */
+  /** Ask what to share from a screen about your own gold: shO (portfolio), shO:plan:<budgetCopper>:<hours>, shO:profit:<days> */
   | "shO"
   /** Pinned panel: open the price-check form (its answer is a new private message): pS */
   | "pS"

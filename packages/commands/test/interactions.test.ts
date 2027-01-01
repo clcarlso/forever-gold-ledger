@@ -43,7 +43,8 @@ describe("interaction ids", () => {
 describe("menu and search", () => {
   it("/menu shows buttons for every view and /search opens a form", async () => {
     const menu = await execute(env, { name: "menu", options: {}, interactionId: "m1", caller });
-    expect(ids(menu)).toEqual(expect.arrayContaining([cid("s"), cid("m", "deals"), cid("hm", "more")]));
+    expect(ids(menu)).toEqual(expect.arrayContaining([cid("m", "deals"), cid("hm", "more")]));
+    expect(ids(menu)).not.toContain(cid("s"));
     const search = await execute(env, { name: "search", options: {}, interactionId: "s1", caller });
     expect(search.modal?.title).toBe("Find an item");
   });
@@ -71,10 +72,10 @@ describe("menu and search", () => {
     expect(ids(r)).toContain(cid("pr", 2840, 20));
   });
 
-  it("a search with no match says so and offers to search again", async () => {
+  it("a search with no match says so and offers Browse, not another search", async () => {
     const r = await interact(env, ev(cid("sF"), { fields: { query: "zzzz" } }));
     expect(renderText(r)).toMatch(/No item matches/);
-    expect(ids(r)).toContain(cid("s"));
+    expect(ids(r)).toEqual([cid("hm")]);
   });
 });
 
@@ -160,7 +161,7 @@ describe("help card", () => {
     expect(ids(card)).toContain(cid("m", "deals"));
     expect(renderText(await interact(env, ev(cid("m", "deals"))))).toMatch(/deals/);
 
-    expect(ids(await execute(env, { name: "help", options: { command: "search" }, interactionId: "h2", caller }))).toContain(cid("s"));
+    expect(ids(await execute(env, { name: "help", options: { command: "search" }, interactionId: "h2", caller }))).not.toContain(cid("s"));
     expect(renderText(await interact(env, ev(cid("h"))))).toMatch(/How to use/);
     expect(responseMode("h")).toBe("update");
   });
@@ -234,6 +235,56 @@ describe("share to channel", () => {
     expect(full.ephemeral).toBe(false);
     expect(text(full)).toMatch(/Cash \*\*/);
     expect(full.controls).toBeUndefined();
+  });
+
+  it("every other market screen has a Share button that posts a public copy", async () => {
+    for (const [name, subcommand, options, id] of [
+      ["market", undefined, {}, cid("sh", "market")],
+      ["economy", undefined, {}, cid("sh", "economy")],
+      ["timing", undefined, { item: "Copper Bar" }, cid("sh", "timing", 2840)],
+      ["craft", "opportunities", { crafts: 2 }, cid("sh", "crafts", 2)],
+      ["backtest", undefined, { days: 7, budget: "3g" }, cid("sh", "backtest", 7, 30_000)],
+    ] as const) {
+      const mine = await execute(env, { name, subcommand, options, interactionId: `every-${++seq}`, caller });
+      // The sample data has too little history for best times, so there is nothing to offer yet.
+      if (name !== "timing") expect(ids(mine), name).toContain(id);
+      for (const row of mine.controls!) expect(row.length).toBeLessThanOrEqual(5);
+      const copy = await interact(env, ev(id));
+      expect(copy.ephemeral, name).toBe(false);
+      expect(copy.controls).toBeUndefined();
+      expect(copy.embeds[0]?.footer).toMatch(/^📣 Shared by Clicker/);
+      expect(text(copy)).not.toMatch(/Providers|owned|of your stock|up to 3g/);
+      if (name === "backtest") expect(text(copy)).not.toMatch(/[+-]\d+[gsc]\b|spent/);
+    }
+  });
+
+  it("the plan and profit ask first, and hide gold unless the player picks Show everything", async () => {
+    const owner = { ...caller, discordUserId: "planner", displayName: "Planner" };
+    const as = (id: string, extra: Partial<ComponentEvent> = {}) => interact(env, { ...ev(id, extra), caller: owner });
+    const noGold = /\d+[gsc]\b/;
+
+    const plan = await execute(env, { name: "invest", options: { horizon: 24 }, interactionId: "plan-1", caller: owner });
+    expect(ids(plan)).toContain(cid("shO", "plan", 0, 24));
+    // Details keeps the hours even when no budget was typed.
+    expect(ids(plan)).toContain(cid("v", "i", 0, 24));
+    expect(ids(await as(cid("shO", "plan", 0, 24)))).toEqual([cid("sh", "plan", "h", 0, 24), cid("sh", "plan", "f", 0, 24)]);
+    const hidden = await as(cid("sh", "plan", "h", 0, 24));
+    expect(hidden.ephemeral).toBe(false);
+    expect(hidden.files?.map((f) => f.name)).toEqual(["invest.png"]);
+    expect(text(hidden)).not.toMatch(noGold);
+    expect(text(await as(cid("sh", "plan", "f", 0, 24)))).toMatch(/Spend \*\*/);
+
+    await as(cid("bF", 2840), { fields: { quantity: "10", price: "1s 40c", notes: "" } });
+    await as(cid("slF", 2840), { fields: { quantity: "10", price: "3s" } });
+    const mine = await as(cid("m", "profit"));
+    expect(ids(mine)).toContain(cid("shO", "profit", 7));
+    const safe = await as(cid("sh", "profit", "h", 7));
+    expect(safe.ephemeral).toBe(false);
+    expect(text(safe)).toMatch(/last 7 days: \+\d+%/);
+    expect(text(safe)).not.toMatch(noGold);
+    expect(text(await as(cid("sh", "profit", "f", 7)))).toMatch(/proceeds 28s 50c/);
+    expect((await as(cid("sh", "profit", "x", 7))).ephemeral).toBe(true);
+    expect((await as(cid("shO", "constructor"))).ephemeral).toBe(true);
   });
 
   it("a share that fails stays private", async () => {

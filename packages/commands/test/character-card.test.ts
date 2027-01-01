@@ -16,7 +16,12 @@ import {
   type GearItem,
   type ItemSources,
   type QuestData,
+  type TalentSource,
+  type WornItem,
 } from "@fgl/market";
+import { wornFacts } from "../src/gear-text";
+import { talentPanels } from "../src/talent-card";
+import { wornCardSvg } from "../src/worn-card";
 
 const NOW = new Date("2026-12-20T18:30:00Z");
 const SUMMARY = { name: "Aria", surname: "Stonefield", level: 42, faction: { type: "HORDE" }, race: { name: "Undead" }, character_class: { name: "Warrior" }, ruleset: { name: "Normal" }, last_login_timestamp: NOW.getTime() - 3_600_000 };
@@ -31,7 +36,7 @@ const sheetOf = (slug: string) =>
     summary: SUMMARY,
     equipment: EQUIPMENT,
     statistics: { health: 2100, power: 1000, power_type: { name: "Rage" }, strength: { effective: 120 }, melee_crit: { value: 7.25 } },
-    specializations: { specialization_groups: [{ is_active: false, specializations: [] }, { is_active: true, specializations: [{ specialization_name: "Fury", spent_points: 5, talents: [{ talent: { name: "Cruelty" }, talent_rank: 5 }] }, { specialization_name: "Arms", spent_points: 28, talents: [] }] }] },
+    specializations: { specialization_groups: [{ is_active: false, specializations: [] }, { is_active: true, specializations: [{ specialization_name: "Fury", spent_points: 5, talents: [{ talent: { id: 71, name: "Cruelty" }, talent_rank: 5, spell_tooltip: { description: "More crit." } }] }, { specialization_name: "Arms", spent_points: 28, talents: [] }] }] },
     professions: { primaries: [{ profession: { name: "Mining" }, tiers: [{ skill_points: 186, max_skill_points: 225 }] }] },
     reputations: { reputations: [{ faction: { name: "Undercity" }, standing: { name: "Honored", tier: 5, value: 300, max: 12000 } }] },
     quests: { in_progress: [{ id: 2, name: "The Old Mill" }] },
@@ -163,6 +168,71 @@ describe("/character and /source", () => {
     expect(renderText(await run("source", { item: `item:${listedId}` }))).toMatch(/On the auction house from/);
     const other = await run("source", { item: "quest:4" });
     expect(renderText(other)).toMatch(/can't do it: Alliance only/);
+  });
+
+  it("lists every worn item with what it gives", async () => {
+    const r = await run("character", { show: "items" });
+    expect(r.embeds[0]?.image).toBe("character.png");
+    expect(ids(r)).toContain(cid("is"));
+    expect((r.controls ?? [])[0]!.map((c) => c.kind === "button" && c.label)).toEqual(["Gear", "Item stats", "Talents & rep", "Upgrades", "Share"]);
+    const item = (x: Partial<WornItem>): WornItem => ({ id: 1, name: "Wrench", slot: "MAIN_HAND", kind: "WEAPON", itemClass: 2, subclass: 4, quality: 3, stats: { strength: 5 }, armor: 0, dps: 14.4, enchants: [], effects: [], set: null, ...x });
+    const facts = wornFacts(item({ damage: [17, 32], speed: 1.7, requiredLevel: 17, effects: ["Equip: Sparks."] }), gear(1, "Wrench", 21, 99, { itemLevel: 22, effects: ["Equip: Old text."] }));
+    // Blizzard's numbers win; the tables only fill in the item level.
+    expect(facts).toMatchObject({ kind: "One-hand mace · item level 22 · requires level 17", weapon: "14.4 dps · 17–32 damage · speed 1.7", stats: ["+5 strength"], effects: ["Equip: Sparks."], note: null });
+    const svg = wornCardSvg({ name: "A", className: "warrior", line: "", totals: ["+5 strength"], items: [{ name: "Wrench", icon: null, facts, enchants: ["Stamina +4"] }], sets: [{ name: "Kit (2/3)", bonuses: [{ pieces: 2, text: "+100 Armor.", on: true }] }], footer: "f" });
+    for (const words of ["Enchant: Stamina +4", "Equip: Sparks.", "(2) +100 Armor.", "without enchants"]) expect(svg).toContain(words);
+  });
+
+  it("draws the talent trees, and falls back to names without them", async () => {
+    const node = (id: number, name: string, row: number, unlocks: number[] = []) => ({ id, name, row, col: 1, maxRank: 5, icon: null, unlocks });
+    const trees = [{ id: 1, name: "Arms", nodes: [node(70, "Deflect", 0)] }, { id: 2, name: "Fury", nodes: [node(71, "Cruelty", 0, [72]), node(72, "Rage", 2)] }];
+    const about = (talents?: TalentSource) => execute({ ...env, talents }, { name: "character", options: { show: "about" }, interactionId: `sheet-${++n}`, caller });
+    const size = (r: Reply) => r.files![0]!.data.readUInt32BE(20);
+    const plain = await about();
+    const drawn = await about({ trees: async () => trees });
+    expect(size(drawn)).not.toBe(size(plain));
+    // Slow or failing pages, or a talent the trees don't have, leave the list of names.
+    expect(size(await about({ trees: () => Promise.reject(new Error("down")) }))).toBe(size(plain));
+    expect(size(await about({ trees: async () => [trees[0]!] }))).toBe(size(plain));
+    const svg = talentPanels(0, 0, 1100, [{ name: "Fury", points: 5, nodes: [{ ...node(71, "Cruelty", 0, [72]), rank: 5, image: null }, { ...node(72, "Rage", 2), rank: 0, image: null }] }]).svg;
+    expect(svg).toContain("5/5");
+    expect(svg).not.toContain("0/5");
+    expect(svg.match(/<path [^>]*stroke-width="6"/g)).toHaveLength(1);
+
+    const menu = select(drawn, "ct")!;
+    expect(menu.options).toMatchObject([{ label: "Cruelty 5", value: "71", description: "More crit." }]);
+    expect(renderText(await click(cid("ct", "aria-stonefield"), ["71"]))).toMatch(/Cruelty[\s\S]*Fury · 5 points[\s\S]*More crit\./);
+    expect(renderText(await click(cid("ct", "aria-stonefield"), ["999"]))).toMatch(/doesn't have that talent any more/);
+  });
+
+  it("shares each page of a character, and never the gold you track", async () => {
+    for (const [show, code] of [["gear", "g"], ["items", "i"], ["about", "a"], ["upgrades", "u"]] as const) {
+      const id = cid("sh", "char", code, "aria-stonefield");
+      expect(ids(await run("character", { show }))).toContain(id);
+      const r = await click(id);
+      expect(r.ephemeral).toBe(false);
+      expect(r.controls).toBeUndefined();
+      expect(r.embeds[0]?.footer).toMatch(/^📣 Shared by Player/);
+      expect(r.embeds[0]?.image).toBe(show === "upgrades" ? "upgrades.png" : "character.png");
+    }
+    await run("settings", { amount: "1c" }, "cash");
+    expect(renderText(await click(cid("sh", "char", "u", "aria-stonefield")))).not.toMatch(/you track|more gold|afford/);
+    await run("settings", { amount: "50g" }, "cash");
+    expect(renderText(await click(cid("sh", "char", "u", "aria-stonefield")))).not.toMatch(/you track|50g/);
+  });
+
+  it("shares a quest chain and an item's sources without your own progress", async () => {
+    const chain = await click(cid("is"), ["9100"]);
+    expect(ids(chain)).toContain(cid("sh", "quest", 3, 9100));
+    const r = await click(cid("sh", "quest", 3, 9100));
+    expect(r.ephemeral).toBe(false);
+    expect(r.embeds[0]?.image).toBe("quest-chain.png");
+    expect(renderText(r)).toMatch(/Miller's Belt\*\* comes from the quest[\s\S]*A Torn Map/);
+    expect(renderText(r)).not.toMatch(/✅|📖|Next for you|in your log/);
+    expect(ids(await click(cid("ib", 9100)))).toContain(cid("sh", "source", 9100));
+    const source = await click(cid("sh", "source", 9100));
+    expect(source).toMatchObject({ ephemeral: false });
+    expect(source.embeds[0]?.image).toBe("source.png");
   });
 
   it("keeps within Discord's limits", () => {
